@@ -50,6 +50,55 @@ export function sectionBeyond(mesh, axis, plane, dir) {
   return box;
 }
 
+const SIDE_DEF = {
+  '+X': { axis: 0, along: 1, dir: 1 }, '-X': { axis: 0, along: 1, dir: -1 },
+  '+Y': { axis: 1, along: 0, dir: 1 }, '-Y': { axis: 1, along: 0, dir: -1 },
+};
+export const PORT_SIDES = Object.keys(SIDE_DEF);
+
+/**
+ * Bileşenin o duvara en yakın yüzünün iç duvara uzaklığı (mm; < 0: duvara giriyor). Yalnızca duvarın yükseklik
+ * aralığına (zRange) giren gövdeler sayılır; hiçbiri girmiyorsa null.
+ */
+export function partWallGap(analysis, part, side, cav, zRange) {
+  const s = SIDE_DEF[side];
+  if (!s || !part || part.isBoard) return null;
+  const plane = s.dir > 0 ? cav.max[s.axis] : cav.min[s.axis];
+  let front = s.dir > 0 ? -Infinity : Infinity;
+  for (const mi of part.meshIdx || []) {
+    const b = analysis.meshBoxes?.[mi];
+    if (!b || b.max[2] <= zRange[0] || b.min[2] >= zRange[1]) continue;
+    front = s.dir > 0 ? Math.max(front, b.max[s.axis]) : Math.min(front, b.min[s.axis]);
+  }
+  if (!Number.isFinite(front)) return null;
+  return { front, gap: s.dir > 0 ? plane - front : front - plane };
+}
+
+/**
+ * Kullanıcının eklediği port: otomatik bulunmayan (duvardan uzak ya da adı konnektöre benzemeyen) bir bileşen için
+ * seçilen duvarda açıklık. Kesit, bileşenin duvar yükseklik aralığındaki gövdelerinin o duvara izdüşümüdür (sınır
+ * kutuları; geri çekilmiş bir konnektörde fişin geçeceği yolun tamamı). Dönüş detectPorts öğesiyle aynı biçimde.
+ */
+export function manualPort(analysis, part, side, cav, zRange) {
+  const s = SIDE_DEF[side];
+  const g = partWallGap(analysis, part, side, cav, zRange);
+  if (!s || !g) return null;
+  const sec = emptyBox();
+  for (const mi of part.meshIdx || []) {
+    const b = analysis.meshBoxes[mi];
+    if (b.max[2] <= zRange[0] || b.min[2] >= zRange[1]) continue;
+    expand(sec, b.min[0], b.min[1], Math.max(b.min[2], zRange[0]));
+    expand(sec, b.max[0], b.max[1], Math.min(b.max[2], zRange[1]));
+  }
+  if (isEmpty(sec)) return null;
+  return {
+    key: `${part.id}|${side}`, partId: part.id, name: part.name, side, axis: s.axis, along: s.along, dir: s.dir,
+    axisName: AX[s.axis], connectorLike: isConnectorName(part.name), crossing: false, pulledIn: false, manual: true,
+    front: g.front, a0: sec.min[s.along], a1: sec.max[s.along], z0: sec.min[2], z1: sec.max[2],
+    width: sec.max[s.along] - sec.min[s.along], height: sec.max[2] - sec.min[2],
+  };
+}
+
 /**
  * analysis: analyzeAssembly çıktısı (meshes ve meshBoxes dahil)
  * cav: { min:[x,y], max:[x,y] } iç cep sınırı; zRange: [alt, üst] duvarın yükseklik aralığı

@@ -14,7 +14,7 @@
  * "Güncel" karşılaştırması geometrinin parmak iziyle yapılır (muafiyet, süzgeç gibi geometri dışı değişiklikler
  * yeniden oluşturma tetiklemez).
  */
-import { defaultParams, paramHint, pickScrew, screwTable, libraryTypes, resolveRecess, LID_MODES, PARAM_FIELDS, rfZoneParts, isRfLossy, isRfConductive } from './design.js';
+import { defaultParams, paramHint, pickScrew, screwTable, libraryTypes, resolveRecess, LID_MODES, PARAM_FIELDS, rfZoneParts, isRfLossy, isRfConductive, PORT_ADJ_LIMITS } from './design.js';
 import { buildSheets, exportPdf } from './drawing.js';
 import { createToolbox, headIcon, insertIcon, panelIcon } from './toolbox.js';
 import { FACE_LABEL, holeText } from './panel.js';
@@ -154,7 +154,7 @@ const lvlIcon = (lvl) => `<svg class="lvl-ico ${lvl}" viewBox="0 0 20 20" aria-h
 const LOCK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
 const UNLOCK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/></svg>';
 // Düğme etiketinin son sözcüğü (bütün sözcük) bir eylemse etiket olduğu gibi kullanılır; değilse "Uygula: …" öneki alır
-const VERB_END = /^(uygula|yap|seç|ekle|aç|kapat|al|geç|kaldır|çıkar|kullan|kullanma|değiştir|büyüt|artır|ver|getir|çevir|taşı|azalt|düşür|koy)$/i;
+const VERB_END = /^(uygula|yap|seç|ekle|aç|kapat|al|geç|kaldır|çıkar|kullan|kullanma|değiştir|büyüt|artır|ver|getir|çevir|taşı|azalt|düşür|koy|gir)$/i;
 
 /**
  * ui: main.js'in bildirim ve gezinme yardımcıları
@@ -191,7 +191,8 @@ export function createDesignUI({ viewer, ui }) {
     cornerAxis: 'auto',
     cornerSpec: null, // köşe kapak vidaları (null: PCB vidasıyla aynı tip, boyut otomatik)
     selectedHoles: new Set(),
-    portOverrides: new Map(),
+    portOverrides: new Map(), // "partId|kenar" → { enabled, style, add (elle eklenen), pad, plugW, plugH, plugDu, plugDz }
+    portEdit: new Set(), // düzeltme alanları açık port satırları (yalnızca arayüz)
     sealingIndex: null,
     sealing: 'none',
     drawingId: null,
@@ -1152,11 +1153,53 @@ export function createDesignUI({ viewer, ui }) {
 
   /* ---------- Port açıklıkları ---------- */
 
-  function renderPorts(d) {
+  // Port düzeltme alanları: [anahtar, etiket, ekran okuyucu açıklaması]; duvar boyunca eksen kenara göre (±X duvarında Y)
+  const PORT_ADJ_FIELDS = (p) => {
+    const al = p.side[1] === 'X' ? 'Y' : 'X';
+    return [
+      ['pad', 'Ek pay', 'her yanda, kural boşluğuna eklenir'],
+      ['plugW', 'Fiş eni', `karşı fişin gövdesi (kılıf), duvar boyunca ${al}; boş: konnektör kesiti`],
+      ['plugH', 'Fiş yüksekliği', 'karşı fişin gövdesi (kılıf), düşey; boş: konnektör kesiti'],
+      ['plugDu', `Fiş kaydır ${al}`, `fiş merkezinin konnektör merkezinden ${al} yönünde kayması`],
+      ['plugDz', 'Fiş kaydır Z', 'fiş merkezinin konnektör merkezinden yukarı kayması'],
+    ];
+  };
+  const PORT_ADJ_KEYS = Object.keys(PORT_ADJ_LIMITS);
+  const hasPortAdj = (ov) => PORT_ADJ_KEYS.some((k) => Number.isFinite(Number(ov?.[k])) && Math.abs(Number(ov[k])) > 1e-9);
+
+  // Düzeltme değeri "change" ile uygulanırken liste o anda çizilmez: Sekme ile odak değişirken alanlar yeniden
+  // oluşturulursa tarayıcı odağı yeni oluşan aynı alana geri götürür. Odak yerine oturunca force ile çizilir.
+  let portAdjHold = false;
+  function renderPorts(d, { force = false } = {}) {
     const ports = d.ports || [];
     $('#ports-summary').textContent = ports.length ? `${ports.filter((p) => p.enabled).length} / ${ports.length} açık` : 'yok';
-    $('#port-list').innerHTML = ports.length
-      ? ports.map((p) => `
+    // Düzeltme alanına yazılırken liste yeniden çizilmez (değer "change" ile uygulanınca force ile çizilir)
+    if (!force && (portAdjHold || document.activeElement?.closest?.('#port-list input[data-port-adj]'))) return;
+    const keys = new Set(ports.map((p) => p.key));
+    for (const k of [...state.portEdit]) if (!keys.has(k)) state.portEdit.delete(k);
+    let html = ports.length
+      ? ports.map((p, i) => {
+        const open = state.portEdit.has(p.key);
+        const ov = state.portOverrides.get(p.key) || {};
+        const meta = [p.crossing ? 'duvardan geçiyor' : p.manual ? 'elle eklendi' : 'duvara dayalı',
+          !p.crossing && !p.manual && p.connectorLike ? 'konnektör' : null, p.autoNotch ? 'üstte ince duvar kaldığı için çentik' : null,
+          p.adj ? 'düzeltildi' : null].filter(Boolean).join(' · ');
+        const editor = !open ? '' : `
+          <div class="port-edit" id="port-edit-${i}" role="group" aria-label="${esc(p.name)}: açıklık düzeltmesi">
+            <div class="pp-fields">${PORT_ADJ_FIELDS(p).map(([k, label, sr]) => {
+              const [lo, hi] = PORT_ADJ_LIMITS[k];
+              const ph = k === 'plugW' ? f2(p.sec.a1 - p.sec.a0) : k === 'plugH' ? f2(p.sec.z1 - p.sec.z0) : '0';
+              return `<label class="pp-f num"><span>${label}<span class="vh"> (${sr}; ${f2(lo)}…${f2(hi)} mm)</span></span>` +
+                `<input type="text" inputmode="decimal" data-port-adj="${k}" data-key="${esc(p.key)}" value="${inputText(Number(ov[k]) || NaN)}" placeholder="${ph}" aria-invalid="false"></label>`;
+            }).join('')}</div>
+            <div class="port-edit-info small muted">Konnektör kesiti ${f2(p.sec.a1 - p.sec.a0)} × ${f2(p.sec.z1 - p.sec.z0)} mm` +
+              `${p.plug ? ` · fiş gövdesi ${f2(p.plug.a1 - p.plug.a0)} × ${f2(p.plug.z1 - p.plug.z0)} mm` : ''} → açıklık ${f2(p.openWidth)} × ${f2(p.openHeight)} mm ` +
+              `(her yanda kural boşluğu ${f2(state.rules?.cutout_clearance_xy)} / ${f2(state.rules?.cutout_clearance_z)} mm${p.adj?.pad ? ` + ${f2(p.adj.pad)} mm ek pay` : ''}). ` +
+              `Ön yüz dış yüzeyden ${p.recess >= 0 ? `${f2(p.recess)} mm içeride` : `${f2(-p.recess)} mm dışarıda`}.</div>
+            <div class="port-edit-msg small t-err" aria-live="polite"></div>
+            ${hasPortAdj(ov) ? `<div><button type="button" class="link-btn" data-port-reset="${esc(p.key)}">Düzeltmeyi sıfırla<span class="vh">: ${esc(p.name)}</span></button></div>` : ''}
+          </div>`;
+        return `
         <div class="port-row ${p.enabled ? '' : 'off'}" data-part="${p.partId}">
           <label class="port-main"><input type="checkbox" data-port="${esc(p.key)}" ${p.enabled ? 'checked' : ''}>
             <span class="port-name" title="${esc(p.name)}">${esc(p.name)}</span></label>
@@ -1166,37 +1209,143 @@ export function createDesignUI({ viewer, ui }) {
             <option value="notch" ${p.style === 'notch' ? 'selected' : ''}>Çentik</option>
             ${p.crossing ? '<option value="enclose">İçeri al (açıklık yok)</option>' : ''}
           </select>
-          <span class="port-meta"><span class="pill side">${esc(p.side)}</span>${p.crossing ? 'duvardan geçiyor' : 'duvara dayalı'}` +
-          `${!p.crossing && p.connectorLike ? ' · konnektör' : ''}${p.autoNotch ? ' · üstte ince duvar kaldığı için çentik' : ''}</span>
-        </div>`).join('')
+          <span class="port-meta"><span class="pill side">${esc(p.side)}</span>${meta}
+            <span class="port-acts"><button type="button" class="link-btn" data-port-edit="${esc(p.key)}" aria-expanded="${open}"${open ? ` aria-controls="port-edit-${i}"` : ''}>Ayarla<span class="vh">: ${esc(p.name)} açıklığı</span></button>` +
+            `${p.manual ? `<button type="button" class="link-btn" data-port-del="${esc(p.key)}">Kaldır<span class="vh">: ${esc(p.name)} açıklığı</span></button>` : ''}</span></span>
+          ${editor}
+        </div>`;
+      }).join('')
       : '<div class="hole-empty">Duvara değen veya dayalı bileşen yok.</div>';
     // Kartın dışına taşıp kutunun içine alınan parçalar (anten kendiliğinden ya da "İçeri al" ile)
     const enc = d.enclosed || [];
     if (enc.length) {
-      $('#port-list').innerHTML += `<div class="enc-list"><span class="muted small">Kutunun içine alınanlar (taşan, açıklık yok):</span>${enc.map((en) =>
+      html += `<div class="enc-list"><span class="muted small">Kutunun içine alınanlar (taşan, açıklık yok):</span>${enc.map((en) =>
         `<div class="enc-row" data-part="${en.partId}"><span class="port-name" title="${esc(en.name)}">${esc(en.name)}</span><span class="muted small">${en.auto ? 'anten' : 'elle'}</span>` +
         `<button type="button" class="link-btn" data-unenclose="${en.partId}">Duvardan çıkar<span class="vh">: ${esc(en.name)}</span></button></div>`).join('')}</div>`;
     }
+    // Otomatik bulunmayan bir bileşen için açıklık: bileşen ve duvar seçilir (varsayılan en yakın duvar)
+    const cands = (d.portCandidates || []).slice(0, 300);
+    if (cands.length) {
+      const prevPart = $('#port-add-part')?.value || '';
+      const prevSide = $('#port-add-side')?.value || '';
+      html += `<div class="port-add" role="group" aria-labelledby="port-add-lbl">
+        <span class="small muted" id="port-add-lbl">Listede olmayan bir bileşene açıklık</span>
+        <div class="pp-fields">
+          <label class="pp-f"><span>Bileşen</span><select id="port-add-part">${cands.map((c) =>
+            `<option value="${c.partId}" ${String(c.partId) === prevPart ? 'selected' : ''}>${esc(c.name)} · ${esc(c.side)} ${c.gap < 0 ? 'duvardan geçiyor' : `${f2(c.gap)} mm`}</option>`).join('')}</select></label>
+          <label class="pp-f"><span>Duvar</span><select id="port-add-side"><option value="">En yakın</option>${['-X', '+X', '-Y', '+Y'].map((s) =>
+            `<option value="${s}" ${s === prevSide ? 'selected' : ''}>${esc(FACE_LABEL[s])}</option>`).join('')}</select></label>
+          <button type="button" class="btn sm" id="port-add-btn">Açıklık ekle</button>
+        </div>
+      </div>`;
+    }
+    rerender($('#port-list'), html);
+  }
+
+  /** Port geçersiz kılmasını güncelle (boş alanlar silinir) ve tasarımı yenile */
+  function setPortOverride(key, mutate, label) {
+    const ov = { ...(state.portOverrides.get(key) || {}) };
+    mutate(ov);
+    for (const k of Object.keys(ov)) if (ov[k] === undefined || ov[k] === null) delete ov[k];
+    state.portOverrides = new Map(state.portOverrides);
+    if (Object.keys(ov).length) state.portOverrides.set(key, ov); else state.portOverrides.delete(key);
+    state.actionLabel = label;
+    update();
+  }
+
+  /** Bulgudaki "Fiş ölçüsü gir": Tasarım aşaması, Port açıklıkları kartı ve portun düzeltme alanları açılır */
+  function openPortEditor(key) {
+    state.portEdit.add(String(key));
+    ui.selectStage('design');
+    const card = document.querySelector('#side .card[data-cat="port"]');
+    const tg = card?.querySelector('.card-toggle');
+    if (tg && tg.getAttribute('aria-expanded') !== 'true') tg.click();
+    if (state.design) renderPorts(state.design, { force: true });
+    const inp = document.querySelector(`#port-list input[data-port-adj="plugW"][data-key="${CSS.escape(String(key))}"]`);
+    if (inp) { inp.scrollIntoView({ block: 'nearest' }); inp.focus(); }
   }
 
   $('#port-list').addEventListener('change', (e) => {
+    const adjEl = e.target.closest('input[data-port-adj]');
+    if (adjEl) {
+      const key = adjEl.dataset.key;
+      const k = adjEl.dataset.portAdj;
+      const raw = String(adjEl.value).trim();
+      const v = raw === '' ? null : parseInput(raw);
+      const [lo, hi] = PORT_ADJ_LIMITS[k] || [0, 0];
+      const msg = adjEl.closest('.port-edit')?.querySelector('.port-edit-msg');
+      if (v !== null && (!Number.isFinite(v) || v < lo - 1e-9 || v > hi + 1e-9)) {
+        adjEl.setAttribute('aria-invalid', 'true');
+        // Görünen etiket (ekran okuyucu açıklaması olmadan)
+        const lbl = adjEl.closest('label')?.querySelector('span')?.firstChild?.textContent?.trim();
+        if (msg) msg.textContent = `${lbl || 'Değer'}: ${f2(lo)}…${f2(hi)} mm arasında bir sayı girilmeli; değer uygulanmadı.`;
+        return;
+      }
+      adjEl.setAttribute('aria-invalid', 'false');
+      if (msg) msg.textContent = '';
+      portAdjHold = true;
+      try {
+        setPortOverride(key, (ov) => { ov[k] = v === null || Math.abs(v) < 1e-9 ? undefined : v; }, 'Port açıklığı düzeltmesi');
+      } finally {
+        // Odak yerine oturduktan sonra (Sekme ile sonraki alan ya da Enter ile aynı alan) liste yeni ölçülerle çizilir; odak korunur
+        setTimeout(() => { portAdjHold = false; if (state.design) renderPorts(state.design, { force: true }); }, 0);
+      }
+      return;
+    }
     const cb = e.target.closest('input[data-port]');
     const sel = e.target.closest('select[data-port-style]');
     const key = cb ? cb.dataset.port : sel ? sel.dataset.portStyle : null;
     if (!key) return;
     // "İçeri al": taşan parça kutunun içine alınır (kavite büyür, açıklık açılmaz)
     if (sel && sel.value === 'enclose') { setEnclose(Number(String(key).split('|')[0]), true); return; }
-    const ov = { ...(state.portOverrides.get(key) || {}) };
-    if (cb) ov.enabled = cb.checked;
-    if (sel) ov.style = sel.value;
-    state.portOverrides = new Map(state.portOverrides);
-    state.portOverrides.set(key, ov);
-    state.actionLabel = 'Port açıklığı';
-    update();
+    setPortOverride(key, (ov) => {
+      if (cb) ov.enabled = cb.checked;
+      if (sel) ov.style = sel.value;
+    }, 'Port açıklığı');
   });
   $('#port-list').addEventListener('click', (e) => {
     const b = e.target.closest('[data-unenclose]');
-    if (b) setEnclose(Number(b.dataset.unenclose), false);
+    if (b) { setEnclose(Number(b.dataset.unenclose), false); return; }
+    const ed = e.target.closest('[data-port-edit]');
+    if (ed) {
+      const key = ed.dataset.portEdit;
+      if (state.portEdit.has(key)) state.portEdit.delete(key); else state.portEdit.add(key);
+      renderPorts(state.design, { force: true });
+      document.querySelector(`#port-list [data-port-edit="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+      return;
+    }
+    const rs = e.target.closest('[data-port-reset]');
+    if (rs) {
+      const key = rs.dataset.portReset;
+      setPortOverride(key, (ov) => { for (const k of PORT_ADJ_KEYS) delete ov[k]; }, 'Port düzeltmesi sıfırlandı');
+      toastUndo('Port açıklığı düzeltmesi sıfırlandı.');
+      document.querySelector(`#port-list [data-port-edit="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+      return;
+    }
+    const del = e.target.closest('[data-port-del]');
+    if (del) {
+      const key = del.dataset.portDel;
+      const name = del.closest('.port-row')?.querySelector('.port-name')?.textContent || 'Port';
+      state.portEdit.delete(key);
+      setPortOverride(key, (ov) => { for (const k of Object.keys(ov)) delete ov[k]; }, `${name} açıklığı kaldırıldı`);
+      toastUndo(`${name} açıklığı kaldırıldı.`);
+      setTimeout(() => $('#port-add-btn')?.focus({ preventScroll: true }), 0);
+      return;
+    }
+    if (e.target.closest('#port-add-btn')) {
+      const pid = $('#port-add-part')?.value;
+      const cand = (state.design?.portCandidates || []).find((c) => String(c.partId) === pid);
+      if (!cand) return;
+      const side = $('#port-add-side')?.value || cand.side;
+      const key = `${cand.partId}|${side}`;
+      const exists = (state.design?.ports || []).some((p) => p.key === key);
+      // Otomatik bulunmuş bir port zaten varsa yalnızca açılır; yoksa elle eklenir
+      setPortOverride(key, (ov) => { if (!exists) ov.add = true; ov.enabled = true; }, `${cand.name} için açıklık eklendi`);
+      state.portEdit.add(key);
+      renderPorts(state.design, { force: true });
+      toastUndo(exists ? `${cand.name} (${side}) açıklığı açıldı.` : `${cand.name} için ${FACE_LABEL[side] || side} açıklığı eklendi.`);
+      document.querySelector(`#port-list [data-port-edit="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+    }
   });
   function setEnclose(partId, on) {
     state.encloseOverrides = new Map(state.encloseOverrides);
@@ -2069,6 +2218,8 @@ export function createDesignUI({ viewer, ui }) {
   async function fixFinding(fd, fi = 0) {
     const fix = fixList(fd)[fi] || fd.fix;
     if (!fix) return;
+    // Ayar değiştirmeyen yönlendirme: portun düzeltme alanları açılır, değer kullanıcıdan
+    if (fix.key === 'portEdit') { openPortEditor(fix.value); return; }
     const before = numericFixText(fix);
     state.actionLabel = `Düzeltme: ${fd.title}`;
     // Geri alma kaydı düzeltmenin adını taşır (alt işlevler kendi genel etiketlerini yazsa da)
@@ -3136,6 +3287,7 @@ export function createDesignUI({ viewer, ui }) {
       ports: d.ports.map((p) => ({
         name: p.name, side: p.side, crossing: p.crossing, enabled: p.enabled, style: p.style,
         openWidth: p.openWidth, openHeight: p.openHeight, recess: p.recess,
+        ...(p.manual ? { manual: true } : {}), ...(p.adj ? { adj: p.adj, plug: p.plug } : {}),
       })),
       lidMode: state.lidMode,
       sealing: d.sealing,

@@ -609,6 +609,13 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100v
 .port-row .port-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .port-row .port-size { font-family: var(--mono); font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; }
 .port-row .port-meta { grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; font-size: var(--fs-xs); color: var(--text-2); flex-wrap: wrap; }
+.port-row .port-acts { margin-left: auto; display: inline-flex; gap: 10px; }
+.port-row .port-edit { grid-column: 1 / -1; display: grid; gap: 6px; padding-top: 6px; border-top: 1px dashed var(--border-subtle); }
+.port-edit-info { line-height: 1.35; }
+.port-edit-msg:empty { display: none; }
+.port-add { display: grid; gap: 4px; margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--border-subtle); }
+.port-add .pp-fields { align-items: end; }
+.port-add .pp-f select { max-width: 210px; }
 .enc-list { display: grid; gap: 4px; margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--border-subtle); }
 .enc-row { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); }
 .enc-row .port-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -20,7 +20,7 @@ export const isAntennaName = (name) => /(anten|antenna|chip_?ant|pcb_?ant)/i.tes
 export const isRfName = (name) => RF_SUBSTR.test(name) ||
   String(name).toLowerCase().split(/[^a-z0-9]+/).some((t) => RF_TOKENS.has(t));
 
-import { detectPorts, isConnectorName } from './ports.js';
+import { detectPorts, isConnectorName, manualPort, partWallGap, PORT_SIDES } from './ports.js';
 import { planPanel } from './panel.js';
 import { planMount } from './mount.js';
 import { planEdgeHold } from './edgehold.js';
@@ -395,6 +395,43 @@ export function combiWasher(ttype, size) {
   };
 }
 
+/**
+ * Port açıklığı düzeltmesi sınırları (mm). pad: her yanda kural boşluğuna eklenen pay; plugW/plugH: karşı fişin gövdesi
+ * (kılıf) en × yükseklik, 0 = konnektör kesiti; plugDu/plugDz: fiş merkezinin konnektör kesiti merkezinden kayması
+ * (duvar boyunca eksenin artı yönü / yukarı).
+ */
+export const PORT_ADJ_LIMITS = { pad: [0, 10], plugW: [0, 100], plugH: [0, 100], plugDu: [-30, 30], plugDz: [-30, 30] };
+
+/** Port geçersiz kılmasındaki düzeltme alanları: sayı olmayan alan yok sayılır, aralık dışı değer sınıra çekilir; hepsi 0 ise null */
+export function portAdjust(ov) {
+  if (!ov || typeof ov !== 'object') return null;
+  const out = {};
+  for (const [k, [lo, hi]] of Object.entries(PORT_ADJ_LIMITS)) {
+    const v = Number(ov[k]);
+    out[k] = ov[k] === null || ov[k] === undefined || ov[k] === '' || !Number.isFinite(v) ? 0 : Math.min(hi, Math.max(lo, v));
+  }
+  return Object.values(out).some((v) => Math.abs(v) > 1e-9) ? out : null;
+}
+
+/**
+ * Düzeltmeli kesit: fiş gövdesi dikdörtgeni (verildiyse; boyutu verilmeyen eksende konnektör kesiti) konnektör
+ * kesitiyle birleştirilir, sonra her yanda pad kadar büyütülür. Açıklık konnektör kesitini her durumda içerir.
+ */
+function adjustedSection(pt, adj) {
+  let { a0, a1, z0, z1 } = pt;
+  let plug = null;
+  if (adj.plugW > 0 || adj.plugH > 0 || Math.abs(adj.plugDu) > 1e-9 || Math.abs(adj.plugDz) > 1e-9) {
+    const ca = (pt.a0 + pt.a1) / 2 + adj.plugDu;
+    const cz = (pt.z0 + pt.z1) / 2 + adj.plugDz;
+    const hw = (adj.plugW > 0 ? adj.plugW : pt.a1 - pt.a0) / 2;
+    const hh = (adj.plugH > 0 ? adj.plugH : pt.z1 - pt.z0) / 2;
+    plug = { a0: ca - hw, a1: ca + hw, z0: cz - hh, z1: cz + hh };
+    a0 = Math.min(a0, plug.a0); a1 = Math.max(a1, plug.a1);
+    z0 = Math.min(z0, plug.z0); z1 = Math.max(z1, plug.z1);
+  }
+  return { a0: a0 - adj.pad, a1: a1 + adj.pad, z0: z0 - adj.pad, z1: z1 + adj.pad, plug };
+}
+
 function distToBoxXY(box, x, y) {
   const nx = Math.max(box.min[0], Math.min(x, box.max[0]));
   const ny = Math.max(box.min[1], Math.min(y, box.max[1]));
@@ -720,10 +757,36 @@ export function computeDesign(analysis, rules, params, options = {}) {
     for (let i = 0; i < 8 && g.r < rr - 1e-4; i++) { rr = g.r; g = openGeom(pt, sty, rr); }
     return g;
   };
-  const ports = (analysis.meshes ? detectPorts(analysis, cav, [floorTop, cavTop], portGrow) : []).map((pt) => {
-    const ov = portOverrides.get(pt.key) || {};
-    const enabled = ov.enabled ?? (pt.crossing || pt.pulledIn || pt.connectorLike);
+  const detected = analysis.meshes ? detectPorts(analysis, cav, [floorTop, cavTop], portGrow) : [];
+  // Kullanıcının eklediği portlar ("partId|kenar" → { add: true }): otomatik bulunmayan bileşenler için açıklık
+  const known = new Set(detected.map((pt) => pt.key));
+  for (const [k, ov] of portOverrides) {
+    if (!ov?.add || known.has(k)) continue;
+    const [pid, side] = String(k).split('|');
+    const part = (analysis.parts || []).find((q) => String(q.id) === pid);
+    const mp = part && PORT_SIDES.includes(side) ? manualPort(analysis, part, side, cav, [floorTop, cavTop]) : null;
+    if (mp) { detected.push(mp); known.add(k); }
+  }
+  // Port eklenebilecek bileşenler: her biri için duvara en yakın kenar (kullanıcının "açıklık ekle" listesi)
+  const portCandidates = [];
+  for (const part of analysis.parts || []) {
+    if (part.isBoard) continue;
+    let best = null;
+    for (const side of PORT_SIDES) {
+      const g = partWallGap(analysis, part, side, cav, [floorTop, cavTop]);
+      if (g && (!best || g.gap < best.gap)) best = { side, gap: g.gap };
+    }
+    if (best) portCandidates.push({ partId: part.id, name: part.name, side: best.side, gap: Math.round(best.gap * 100) / 100 });
+  }
+  portCandidates.sort((x, y) => x.gap - y.gap);
+  const ports = detected.map((pt0) => {
+    const ov = portOverrides.get(pt0.key) || {};
+    const enabled = ov.enabled ?? (pt0.crossing || pt0.pulledIn || pt0.connectorLike || !!pt0.manual);
     let style = ov.style || defaultStyle;
+    // Kullanıcı düzeltmesi (ek pay, fiş gövdesi): açıklık geometrisi düzeltilmiş kesitten, konnektör kesiti (sec) değişmez
+    const adj = portAdjust(ov);
+    const as = adj ? adjustedSection(pt0, adj) : null;
+    const pt = as ? { ...pt0, a0: as.a0, a1: as.a1, z0: as.z0, z1: as.z1 } : pt0;
     // Pencere geometrisi: üstte kalan duvar (bridge) ve fiş yolunun üst kenarı bundan
     const gw = settleGeom(pt, 'window');
     const bridge = cavTop - gw.zHi;
@@ -750,7 +813,9 @@ export function computeDesign(analysis, rules, params, options = {}) {
     // Çentikte kesme aracı ağzın r + 0,5 mm üstüne kadar uzar ki aracın üst köşe yayları duvarda malzeme bırakmasın.
     // sec: konnektörün duvardaki kesiti (açıklık bundan boşluk ve köşe payı kadar büyük; test ve doğrulama için)
     // pathTop: fişin geçtiği açıklığın (pencere) üst kenarı, çentikte de; kapak dili planı için
-    return { ...pt, sec: { a0: pt.a0, a1: pt.a1, z0: pt.z0, z1: pt.z1 }, enabled, style, autoNotch, clippedBottom, a0, a1, zLo, zHi: style === 'notch' ? cavTop + Math.max(1, r + 0.5) : g.zHi,
+    // adj: uygulanan düzeltme (sınırlanmış değerler), plug: fiş gövdesi dikdörtgeni (duvar boyunca a, düşey z)
+    return { ...pt, sec: { a0: pt0.a0, a1: pt0.a1, z0: pt0.z0, z1: pt0.z1 }, adj, plug: as?.plug || null, manual: !!pt0.manual,
+      enabled, style, autoNotch, clippedBottom, a0, a1, zLo, zHi: style === 'notch' ? cavTop + Math.max(1, r + 0.5) : g.zHi,
       pathTop: gw.zHi, reliefR: g.reliefR, openWidth: a1 - a0, openHeight, bridge, inner, outerPlane, recess, cornerGap, r };
   });
   const cutouts = ports.filter((pt) => pt.enabled).map((pt) => ({
@@ -2212,7 +2277,10 @@ export function computeDesign(analysis, rules, params, options = {}) {
       }
       continue;
     }
-    add('ok', `${pt.name}: ${pt.side} duvarında ${styleText(pt.style)} açıklık ${f(pt.openWidth)} × ${f(pt.openHeight)} mm.`, null, focus, 'PORT-OPEN');
+    // Kullanıcı düzeltmesi metinde: elle eklenen port, ek pay, fiş gövdesi
+    const adjText = [pt.manual ? 'elle eklendi' : null, pt.adj?.pad > 0 ? `her yanda ${f(pt.adj.pad)} mm ek pay` : null,
+      pt.adj && (pt.adj.plugW > 0 || pt.adj.plugH > 0) ? `fiş gövdesi ${f(pt.plug.a1 - pt.plug.a0)} × ${f(pt.plug.z1 - pt.plug.z0)} mm` : null].filter(Boolean).join(', ');
+    add('ok', `${pt.name}: ${pt.side} duvarında ${styleText(pt.style)} açıklık ${f(pt.openWidth)} × ${f(pt.openHeight)} mm${adjText ? ` (${adjText})` : ''}.`, null, focus, 'PORT-OPEN');
     if (pt.autoNotch) {
       add('info', `${pt.name}: açıklığın üstünde yalnızca ${f(Math.max(pt.bridge, 0))} mm duvar kalacağı için açıklık üst kenara kadar uzatıldı; kapak üstünü kapatır.`, null, focus, 'PORT-AUTO-NOTCH',
         { measured: num(Math.max(pt.bridge, 0)), limit: num(minBridge), op: '>=', unit: 'mm' });
@@ -2269,8 +2337,15 @@ export function computeDesign(analysis, rules, params, options = {}) {
         cures.push('açıklık fiş ölçüsüne göre büyütülmeli');
         pulledWhy = `${causes.length ? ` Kavite ${causes.join(', ')} büyütüldü${pt.pulledIn ? '; konnektör duvara ulaşmıyor' : ''}.` : ''}${wallPart} ${cures.join(' ya da ').replace(/^./, (c) => c.toLocaleUpperCase('tr'))}.`;
       }
-      add('warn', `${pt.name}: ön yüzü dış yüzeyden ${f(pt.recess)} mm içeride; fiş gövdesi duvara takılabilir.${pulledWhy}`, recessFix, focus, 'PORT-RECESS',
-        { measured: num(pt.recess), limit: 1.5, op: '<=', unit: 'mm' });
+      if (pt.adj && (pt.adj.plugW > 0 || pt.adj.plugH > 0)) {
+        // Açıklık kullanıcının girdiği fiş gövdesine (ve boşluğuna) göre açıldı: fiş gövdesi duvardan geçer
+        add('info', `${pt.name}: ön yüzü dış yüzeyden ${f(pt.recess)} mm içeride; açıklık girilen fiş gövdesine (${f(pt.plug.a1 - pt.plug.a0)} × ${f(pt.plug.z1 - pt.plug.z0)} mm) göre açıldı, fiş gövdesi duvardan geçer.`,
+          null, focus, 'PORT-RECESS', { measured: num(pt.recess), unit: 'mm' });
+      } else {
+        add('warn', `${pt.name}: ön yüzü dış yüzeyden ${f(pt.recess)} mm içeride; fiş gövdesi duvara takılabilir.${pulledWhy}`,
+          recessFix || { key: 'portEdit', value: pt.key, label: 'Fiş ölçüsü gir' }, focus, 'PORT-RECESS',
+          { measured: num(pt.recess), limit: 1.5, op: '<=', unit: 'mm' });
+      }
     } else if (pt.recess < -0.05) {
       add('info', `${pt.name}: ön yüzü dış yüzeyden ${f(-pt.recess)} mm dışarı taşıyor.`, null, focus, 'PORT-RECESS', { measured: num(pt.recess), unit: 'mm' });
     }
@@ -2531,6 +2606,7 @@ export function computeDesign(analysis, rules, params, options = {}) {
     enclosed,
     sealing: seal ? { id: seal.id, label: seal.label, cord_d: seal.cord_d, squeeze: seal.squeeze, groove, cordLength } : null,
     ports,
+    portCandidates,
     lipBars,
     lipRemoved,
     lipSplit,

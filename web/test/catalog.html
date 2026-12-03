@@ -35,7 +35,7 @@
 import { RULES, ruleInfo, CATEGORIES, LEVELS, PROCESSES, TREAT_RULE_IDS } from '../js/dfm/catalog.js';
 import { findingsFromChecks, reviewBuild, summarize, fingerprint, mergeBuildFindings, staleWaivers } from '../js/dfm/review.js';
 import { runDesignLoop, baseParams, AUTO_KEYS } from '../js/dfm/loop.js';
-import { defaultParams, libraryTypes, usesTapOverrun, hexCornerFit, computeDesign, paramHint } from '../js/design.js';
+import { defaultParams, libraryTypes, usesTapOverrun, hexCornerFit, computeDesign, paramHint, portAdjust } from '../js/design.js';
 import { treatmentFor, nutMaxTool, nutDogboneR, cncToolDiameter, concaveMinR, lidTubeDraft, stdCutterAtMost, bossRoot, cncDepthMachinable, stdCutterForDepth, cncCornerLimits } from '../js/treat.js';
 import * as fitsMod from '../js/fits.js';
 
@@ -950,8 +950,9 @@ for (const [rid, extra] of cases) {
   const recR6 = pR6.findings.find((fd) => fd.rule === 'PORT-RECESS' && fd.focus?.partId === usbOf(pR6)?.partId);
   const pAx = runDesignLoop(anP, pla, { userParams: {} }, opts({ lidMode: 'corner', cornerAxis: 'x' }));
   const recAx = pAx.findings.find((fd) => fd.rule === 'PORT-RECESS' && fd.focus?.partId === usbOf(pAx)?.partId);
-  check('dfm4: PORT-RECESS kilitli R6 (frezeden gelmiyor): neden radyüs payı, freze önerisi ve düzeltmesi yok; köşe payı eksenindeki port: köşe vidası payı ve eksen önerisi',
-    recR6 && /iç köşe radyüsü için her yanda/.test(recR6.text) && !/freze/.test(recR6.text) && !recR6.fix && /Açıklık fiş ölçüsüne göre büyütülmeli/.test(recR6.text) &&
+  // V2.2: freze düzeltmesi yok; yerine portun fiş ölçüsü alanlarına yönlendirme (portEdit)
+  check('dfm4: PORT-RECESS kilitli R6 (frezeden gelmiyor): neden radyüs payı, freze önerisi ve düzeltmesi yok (yalnızca "Fiş ölçüsü gir"); köşe payı eksenindeki port: köşe vidası payı ve eksen önerisi',
+    recR6 && /iç köşe radyüsü için her yanda/.test(recR6.text) && !/freze/.test(recR6.text) && recR6.fix?.key === 'portEdit' && /Açıklık fiş ölçüsüne göre büyütülmeli/.test(recR6.text) &&
     recAx && /köşe vidası boss'ları için bu eksende/.test(recAx.text) && /öşe payı ekseni değiştiril/.test(recAx.text), `${recR6?.text} || ${recAx?.text}`);
 }
 
@@ -1242,6 +1243,80 @@ for (const [rid, extra] of cases) {
   check('tb22: arama "pozidriv", "Pozidriv", "PZ", "phillips", "Phillips" → 9 yıldız izli tip; "10673" ve "ISO 10673" → ISO 10644; "965" değişmedi',
     ['pozidriv', 'Pozidriv', 'PZ', 'phillips', 'Phillips'].every((q) => hits(q) === CROSS9) && hits('10673') === 'iso10644' && hits('ISO 10673') === 'iso10644' &&
     hits('965') === 'iso7046' && hits('torx pozidriv') === '', `pozidriv: ${hits('pozidriv')} · 10673: ${hits('10673')}`);
+}
+
+// ---------- V2.2 Port düzeltme: ek pay, fiş gövdesi, elle eklenen açıklık ----------
+{
+  const boxMesh = (bx) => {
+    const [x0, y0, z0] = bx.min; const [x1, y1, z1] = bx.max;
+    return { position: new Float32Array([x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1]),
+      index: new Uint32Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]) };
+  };
+  const usbBox = { min: [-1, 20, 1.6], max: [7.3, 29, 4.8] }; // kart kenarından 1 mm taşan USB-C (−X)
+  const portDef = [...partsDef, { name: 'USB_C_Receptacle', box: usbBox, edges: [{ side: '-X', kind: 'overhang', value: 1 }] }];
+  const anP = { ...analysis, parts: portDef.map((p, i) => ({ id: i, name: p.name, meshIdx: [i], box: p.box, isBoard: !!p.isBoard, edges: p.edges || [] })),
+    meshBoxes: portDef.map((p) => p.box), meshes: portDef.map((p) => boxMesh(p.box)) };
+  const petg = await rulesFor('fdm/petg');
+  const usbKey = `${portDef.length - 1}|-X`;
+  const run = (entries) => runDesignLoop(anP, petg, { userParams: {} }, opts({ portOverrides: new Map(entries) }));
+  const portOf = (L, key) => (L.design.ports || []).find((p) => p.key === key);
+  const near = (a, b, e = 1e-6) => Math.abs(a - b) <= e;
+  const cxy = petg.cutout_clearance_xy;
+  const czc = petg.cutout_clearance_z;
+
+  const L0 = run([]);
+  const u0 = portOf(L0, usbKey);
+  const L1 = run([[usbKey, { pad: 1 }]]);
+  const u1 = portOf(L1, usbKey);
+  check('v22: ek pay 1 mm açıklığı duvar boyunca her yanda 1 mm büyütür; konnektör kesiti (sec) değişmez; bulgu metninde ek pay',
+    u0 && u1 && near(u1.a0, u0.a0 - 1) && near(u1.a1, u0.a1 + 1) && near(u1.sec.a0, u0.sec.a0) && near(u1.sec.z1, u0.sec.z1) && u1.adj?.pad === 1 && !u0.adj &&
+    L1.findings.some((fd) => fd.rule === 'PORT-OPEN' && /1 mm ek pay/.test(fd.text)),
+    u0 && u1 ? `a ${u0.a0.toFixed(2)}…${u0.a1.toFixed(2)} → ${u1.a0.toFixed(2)}…${u1.a1.toFixed(2)}` : 'port yok');
+
+  const L2 = run([[usbKey, { plugW: 12, plugH: 6.5 }]]);
+  const u2 = portOf(L2, usbKey);
+  const ca = (usbBox.min[1] + usbBox.max[1]) / 2;
+  const cz = (usbBox.min[2] + usbBox.max[2]) / 2;
+  check('v22: fiş gövdesi 12 × 6,5 mm konnektör merkezinde; açıklık fiş ± kural boşluğunu kapsar, merkez aynı',
+    u2 && near(u2.plug.a0, ca - 6) && near(u2.plug.a1, ca + 6) && near(u2.plug.z0, cz - 3.25) && near(u2.plug.z1, cz + 3.25) &&
+    u2.a0 <= ca - 6 - cxy + 1e-6 && u2.a1 >= ca + 6 + cxy - 1e-6 && near((u2.a0 + u2.a1) / 2, ca) && u2.zLo <= cz - 3.25 - czc + 1e-6 &&
+    (u2.style === 'notch' || u2.zHi >= cz + 3.25 + czc - 1e-6),
+    u2 ? `açıklık ${u2.openWidth.toFixed(2)} × ${u2.openHeight.toFixed(2)} ${u2.style}` : 'port yok');
+
+  const L3 = run([[usbKey, { plugW: 12, plugH: 6.5, plugDz: 1, plugDu: -2 }]]);
+  const u3 = portOf(L3, usbKey);
+  check('v22: fiş kaydırma (Y −2, Z +1) fiş dikdörtgenini taşır; açıklık konnektör kesitini yine kapsar',
+    u3 && near(u3.plug.z1, u2.plug.z1 + 1) && near(u3.plug.a0, u2.plug.a0 - 2) && u3.a0 <= u2.a0 - 2 + 1e-6 && u3.a1 >= usbBox.max[1] + cxy - 1e-6,
+    u3 ? `fiş ${u3.plug.a0.toFixed(2)}…${u3.plug.a1.toFixed(2)} / ${u3.plug.z0.toFixed(2)}…${u3.plug.z1.toFixed(2)}` : 'port yok');
+
+  const pa = portAdjust({ pad: -5, plugW: 'abc', plugH: 500, plugDu: 40, plugDz: null });
+  check('v22: düzeltme alanları sınırlanır (pay ≥ 0, fiş ≤ 100, kaydırma ±30); sayı olmayan yok sayılır; hepsi 0 → null',
+    pa && pa.pad === 0 && pa.plugW === 0 && pa.plugH === 100 && pa.plugDu === 30 && pa.plugDz === 0 && portAdjust({}) === null && portAdjust({ pad: 0, enabled: true }) === null,
+    JSON.stringify(pa));
+
+  // Elle eklenen açıklık: duvardan uzak elektrolitik kondansatör (−Y duvarına ~15 mm)
+  const capKey = '1|-Y';
+  const cand = (L0.design.portCandidates || []).find((c) => c.partId === 1);
+  const L4 = run([[capKey, { add: true }]]);
+  const c4 = portOf(L4, capKey);
+  const rec4 = L4.findings.find((fd) => fd.rule === 'PORT-RECESS' && fd.focus?.partId === 1);
+  check('v22: aday listesinde bileşenin en yakın duvarı ve uzaklığı; elle eklenen port açık, kesit bileşenin izdüşümü, kesim sayısı bir artar',
+    cand?.side === '-Y' && cand.gap > 10 && !portOf(L0, capKey) && c4?.manual && c4.enabled && !c4.crossing && near(c4.sec.a0, 30) && near(c4.sec.a1, 40) &&
+    L4.design.geometry.cutouts.length === L0.design.geometry.cutouts.length + 1 && L4.findings.some((fd) => fd.rule === 'PORT-OPEN' && /elle eklendi/.test(fd.text)),
+    `aday ${JSON.stringify(cand)} · port ${c4 ? `${c4.a0.toFixed(1)}…${c4.a1.toFixed(1)} recess ${c4.recess.toFixed(1)}` : 'yok'}`);
+  check('v22: geri çekilmiş elle eklenen port PORT-RECESS uyarısı verir ve "Fiş ölçüsü gir" yönlendirmesi taşır',
+    rec4?.level === 'warn' && rec4.fix?.key === 'portEdit' && rec4.fix.value === capKey, rec4 ? `${rec4.level} ${JSON.stringify(rec4.fix)}` : 'bulgu yok');
+  const L5 = run([[capKey, { add: true, plugW: 14, plugH: 8 }]]);
+  const rec5 = L5.findings.find((fd) => fd.rule === 'PORT-RECESS' && fd.focus?.partId === 1);
+  check('v22: fiş gövdesi girilince PORT-RECESS bilgiye iner (açıklık fiş gövdesine göre açıldı)',
+    rec5?.level === 'info' && /fiş gövdesine/.test(rec5.text) && !rec5.fix, rec5 ? rec5.text : 'bulgu yok');
+  const L6 = run([['999|+X', { add: true }], ['1|Z', { add: true }], [capKey, { add: true, enabled: false }]]);
+  check('v22: olmayan bileşen ya da geçersiz kenar yok sayılır; kapatılan elle eklenen port kesim üretmez',
+    L6.design.geometry.cutouts.length === L0.design.geometry.cutouts.length && portOf(L6, capKey)?.enabled === false && !portOf(L6, '999|+X'),
+    `${L6.design.geometry.cutouts.length} kesim`);
+  const L7 = run([]);
+  check('v22: düzeltme yokken portlar ve kesimler değişmez (aynı girdi, aynı sonuç)',
+    JSON.stringify(L7.design.geometry.cutouts) === JSON.stringify(L0.design.geometry.cutouts) && JSON.stringify(portOf(L7, usbKey)) === JSON.stringify(u0), '');
 }
 
 // ---------- Sonuç ----------

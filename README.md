@@ -63,7 +63,7 @@ indirmeden önce açık hatalar listelenip onay istenir. Alttaki durum çubuğu 
 "Geri al" düğmeli bildirimler, kaydedilmemiş tasarımda dosya değiştirmeden önce onay, açık / koyu / sistem teması,
 WCAG 2.2 AA renk ve odak belirteçleri, zorlanmış renk modu, klavyeyle tam kullanım (aşama çubuğu ve seçim gruplarında ok tuşları).
 
-## Şu anki durum: V2.1 (kaynaklı DFM incelemesi ve düzeltme döngüsü + Toolbox: 18 vida tipi, Phillips / Pozidriv, eski DIN karşılıkları + malzeme kütüphanesi + proje dosyası + kutunun sabitlenmesi + kapak malzemesi + kart kenarı tutucu + DIN ray klipsi)
+## Şu anki durum: V2.2 (kaynaklı DFM incelemesi ve düzeltme döngüsü + port düzeltme: ek pay, fiş gövdesi, elle açıklık + Toolbox: 18 vida tipi, Phillips / Pozidriv, eski DIN karşılıkları + malzeme kütüphanesi + proje dosyası + kutunun sabitlenmesi + kapak malzemesi + kart kenarı tutucu + DIN ray klipsi)
 
 **Analiz**
 - STEP (.step / .stp) yükleme: dosya seçme ya da sürükle-bırak
@@ -98,6 +98,13 @@ WCAG 2.2 AA renk ve odak belirteçleri, zorlanmış renk modu, klavyeyle tam kul
   enjeksiyonda yan maça gerektirmemesi için varsayılan çentik. CNC'de köşe radyüsü takım yarıçapına göre
 - Kontroller: konnektör ön yüzünün duvar içinde kalma payı, köşeye yakınlık, komşu açıklıklar arası duvar,
   FDM köprü uzunluğu, kapalı bırakılmış ama duvardan geçen bileşen
+- Port düzeltme (V2.2): "Ayarla" ile her yanda ek pay (0–10 mm, kural boşluğuna eklenir), karşı fişin gövdesi
+  (en × yükseklik; boş: konnektör kesiti) ve fiş merkezinin kaydırılması (±30 mm). Açıklık konnektör kesiti ile fiş
+  gövdesinin birleşimini kapsar, konnektörden küçük olmaz. PORT-RECESS uyarısındaki "Fiş ölçüsü gir" bu alanları açar;
+  fiş ölçüsü girilince bulgu bilgiye döner
+- Otomatik bulunmayan bileşene elle açıklık: "Açıklık ekle" ile bileşen (duvara uzaklığıyla listelenir) ve duvar
+  (varsayılan en yakın) seçilir, açıklık bileşenin o duvara izdüşümüyle açılır; "Kaldır" ile silinir.
+  Düzeltmeler geri al / yinele, proje dosyası ve JSON raporuna girer
 - DFM paneli: kategorilere ayrılmış kontroller (genel, süreç, port, kapak, bağlantı, kutunun sabitlenmesi, panel, IP, RF,
   katı model), seviye sayaçları,
   üzerine gelince ilgili bileşenin 3B'de vurgulanması
@@ -354,7 +361,8 @@ Dişli burçlar `web/rules/toolbox/inserts.json`: insert varyantları (boy, dı�
 | V1.13 | Kart kenarı tutucu (alt destek + kapak baskısı), taşan anten/parçaları kutunun içine alma |
 | V1.14 | DIN ray klipsi (EN 60715 TS35): ayrı parça, esnek kilit dili, kutuya içeriden 2 × M3 |
 | V2.0 | Kaynaklı DFM kural kataloğu, inceleme ve güvenli otomatik düzeltme döngüsü, katı modelde kenar işlemleri ve kalıp çıkma açısı, son inceleme, muafiyetler, DFM rapor paftası, freze takım çapı seçimi |
-| **V2.1** | Toolbox 18 vida tipine: ISO 7047 bombeli havşa, ISO 7048 silindir, DIN 7985 (geri çekilmiş), ISO 10644 kombi vida (takılı pul), ISO 7051 bombeli havşa sac vidası; Phillips (H) / Pozidriv (Z) iz seçimi; eski DIN karşılıkları ve DIN numarasıyla arama |
+| V2.1 | Toolbox 18 vida tipine: ISO 7047 bombeli havşa, ISO 7048 silindir, DIN 7985 (geri çekilmiş), ISO 10644 kombi vida (takılı pul), ISO 7051 bombeli havşa sac vidası; Phillips (H) / Pozidriv (Z) iz seçimi; eski DIN karşılıkları ve DIN numarasıyla arama |
+| **V2.2** | Port düzeltme: açıklığa ek pay, karşı fiş gövdesi ölçüsü ve kayması; otomatik bulunmayan bileşene elle açıklık ekleme ve kaldırma; PORT-RECESS uyarısından düzeltme alanlarına geçiş |
 
 ## Yerelde çalıştırma
 
