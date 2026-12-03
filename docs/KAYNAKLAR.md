@@ -381,6 +381,12 @@ Bu gruptaki kaynaklar sayısal eşik değil, yöntem ve sunum ilkesi için kulla
   Kullanım: karar kaydı.
 - **[A28]** Boothroyd Dewhurst, Inc. — *Part Consolidation*. <https://www.dfma.com/resources/part-consolidation.asp>
   Kullanım: DFA en az parça sayısı testi (sonraki aşama).
+- **[A29]** Wikipedia — *Best-first search* (J. Pearl, *Heuristics*, 1984 tanımıyla). <https://en.wikipedia.org/wiki/Best-first_search>
+  Kullanım: anında tasarımda en umut verici adayın önce genişletilmesi (§6.10). Durum: tanım kaynakta okundu (V2.5).
+- **[A30]** Wikipedia — *Branch and bound* (A. Land, A. Doig, 1960). <https://en.wikipedia.org/wiki/Branch_and_bound>
+  Kullanım: çözüm bulunduktan sonra daha iyi sonuç veremeyecek dalların budanması (§6.10). Durum: tanım kaynakta okundu (V2.5).
+- **[A31]** Wikipedia — *Lexicographic optimization*. <https://en.wikipedia.org/wiki/Lexicographic_optimization>
+  Kullanım: hata, uyarı ve karar bedelinin öncelik sırasıyla karşılaştırılması (§6.10). Durum: tanım kaynakta okundu (V2.5).
 
 ## Geometri çekirdeği
 

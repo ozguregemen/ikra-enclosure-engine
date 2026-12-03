@@ -252,13 +252,26 @@
               </div>
             </section>
           </div>
+          <div class="instant-box">
+            <button type="button" class="btn primary block" id="instant-btn" data-instant disabled aria-describedby="instant-desc"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z"/></svg><span>Anında tasarım</span></button>
+            <p class="muted small" id="instant-desc">Seçilen üretim yöntemi ve gereksinimlerle kararları kendisi verir: montaj delikleri, kapak bağlantısı, vida ve gövde tarafı, freze çapı, port açıklığı. Hatasız ve uyarısız (yoksa en az uyarılı) tasarımı uygular; tek adımda geri alınır, ayrıntılar sonra elle değiştirilebilir.</p>
+          </div>
           <button type="button" class="btn block next-btn" data-goto="design">Tasarıma geç <span aria-hidden="true">→</span></button>
         </div>
 
         <!-- 3 · TASARIM (otomatik) -->
         <div class="stage-panel hidden" role="tabpanel" id="panel-design" aria-labelledby="tab-design" tabindex="-1">
-          <div class="sp-head"><h2>Tasarım</h2><span class="sp-sub">kural setinden otomatik</span></div>
+          <div class="sp-head"><h2>Tasarım</h2><span class="sp-sub">kural setinden otomatik</span><button type="button" class="btn sm sp-act" data-instant disabled title="Kararları yeniden ara ve uygula"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z"/></svg><span>Anında tasarım</span></button></div>
           <p class="lead">Ölçüler kurallardan üretilir. <b>Otomatik</b> alanları inceleme döngüsü ayarlar; yazılan değer <b>Kilitli</b> olur ve döngü onu değiştirmez.</p>
+          <section class="instant-report" id="instant-report" hidden aria-labelledby="instant-title">
+            <div class="ir-head">
+              <h3 id="instant-title">Anında tasarım</h3>
+              <span class="ir-sum" id="instant-sum"></span>
+              <button type="button" class="icon-btn sm" id="instant-close" aria-label="Anında tasarım özetini kapat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+            </div>
+            <ul class="notes" id="instant-list"></ul>
+            <p class="muted small ir-foot" id="instant-foot"></p>
+          </section>
           <div class="cards" id="design-panel">
             <section class="card" data-cat="baglanti">
               <h3 class="card-head"><button type="button" class="card-toggle" data-disclosure aria-expanded="true" aria-controls="card-baglanti-body"><span class="disc-chev" aria-hidden="true"></span><span class="card-title">Kartın tutulması</span> <span class="card-dot" aria-hidden="true"></span> <span class="card-sum" id="holes-summary"></span></button></h3>

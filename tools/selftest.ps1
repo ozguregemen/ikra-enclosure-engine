@@ -6,6 +6,8 @@
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File tools/selftest.ps1 -Sample raspberry-pi-4b -Cfg '{"process":"fdm","material":"petg"}'
   powershell -NoProfile -ExecutionPolicy Bypass -File tools/selftest.ps1 -Sample esp32-devkitc -Build 0 -OutFile out.json
+  # Aninda tasarimi da calistirir (sonucta "instant" alani):
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools/selftest.ps1 -Sample nucleo-64 -Build 0 -Instant 1 -Cfg '{"process":"cnc","material":"pom"}'
   # JSON'i komut satirindan gecirmek tirnaklari bozabilir; dosyadan verin:
   powershell -NoProfile -ExecutionPolicy Bypass -File tools/selftest.ps1 -Sample nucleo-64 -CfgFile cfg.json
 #>
@@ -14,6 +16,7 @@ param(
     [string]$Cfg = '{}',
     [string]$CfgFile = '',
     [int]$Build = 1,
+    [int]$Instant = 0,
     [int]$Port = 0,
     [int]$TimeoutSec = 200,
     [string]$Root = (Join-Path $PSScriptRoot '..'),
@@ -41,7 +44,7 @@ try {
     }
     if (-not $ok) { throw "Yerel sunucu $Port portunda acilmadi." }
 
-    $url = "http://localhost:$Port/web/index.html?selftest=$([uri]::EscapeDataString($Sample))&build=$Build&cfg=$([uri]::EscapeDataString($Cfg))"
+    $url = "http://localhost:$Port/web/index.html?selftest=$([uri]::EscapeDataString($Sample))&build=$Build&instant=$Instant&cfg=$([uri]::EscapeDataString($Cfg))"
     $browser = Start-Process -FilePath $edge -ArgumentList '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', "--user-data-dir=$tmp\prof", '--enable-logging=stderr', '--v=0', '--window-size=1440,900', $url -RedirectStandardError $errFile -RedirectStandardOutput $outFileEdge -PassThru -WindowStyle Hidden
 
     $deadline = (Get-Date).AddSeconds($TimeoutSec)

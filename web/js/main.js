@@ -9,7 +9,7 @@ import { Viewer } from './viewer.js';
 import { analyzeAssembly } from './analysis.js';
 import { createDesignUI } from './design-ui.js';
 
-const APP_VERSION = '0.25.0 (V2.4)';
+const APP_VERSION = '0.26.0 (V2.5)';
 
 const LARGE_FILE_MB = 50;
 
@@ -920,8 +920,8 @@ function downloadReport() {
 }
 
 /* ---------- Otomatik test kancası (tools/selftest.ps1) ----------
- * index.html?selftest=<örnek-kart-id>&cfg=<JSON tasarım ayarları>&build=0|1
- * Örnek kart yüklenir, ayarlar proje dosyası gibi uygulanır, (build=1 ise) katı model üretilir;
+ * index.html?selftest=<örnek-kart-id>&cfg=<JSON tasarım ayarları>&build=0|1&instant=0|1
+ * Örnek kart yüklenir, ayarlar proje dosyası gibi uygulanır, (instant=1 ise) anında tasarım çalışır, (build=1 ise) katı model üretilir;
  * sonuç konsola "IKRA-SELFTEST-RESULT <json>" ve ardından "IKRA-SELFTEST-DONE" olarak yazılır.
  */
 (() => {
@@ -929,6 +929,8 @@ function downloadReport() {
   const sample = q.get('selftest');
   if (!sample) return;
   const wantBuild = q.get('build') !== '0';
+  const wantInstant = q.get('instant') === '1';
+  let instantState = wantInstant ? 'pending' : 'done'; // pending → running → done
   let cfg = {};
   try { cfg = q.get('cfg') ? JSON.parse(q.get('cfg')) : {}; } catch (err) { console.log('IKRA-SELFTEST-ERROR cfg ' + err.message); }
   let done = false;
@@ -943,7 +945,8 @@ function downloadReport() {
   window.addEventListener('error', (e) => console.log('IKRA-SELFTEST-ERROR ' + (e.message || e.error)));
   window.addEventListener('unhandledrejection', (e) => console.log('IKRA-SELFTEST-ERROR ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason)));
   // Yalnızca güncel tasarımın katı modeli sonucu bitirir (eskimiş ara oluşturmalar değil)
-  document.addEventListener('ikra:built', (e) => { if (!e.detail || e.detail.current !== false) finish('built'); });
+  // Anında tasarım istenmişse ondan önceki tasarımın katı modeli sonucu bitirmez
+  document.addEventListener('ikra:built', (e) => { if (instantState === 'done' && (!e.detail || e.detail.current !== false)) finish('built'); });
   document.addEventListener('ikra:build-error', () => finish('build-error'));
   pendingProject = { name: 'selftest', design: { process: 'fdm', material: 'pla', ...cfg } };
   loadSample(sample, { ask: false });
@@ -959,6 +962,19 @@ function downloadReport() {
   const poll = setInterval(() => {
     if (done) { clearInterval(poll); return; }
     if (!designUI.hasDesign() || !projectApplied || waiting) return;
+    if (instantState === 'pending') {
+      instantState = 'running';
+      waiting = true;
+      designUI.runInstant({ quiet: true })
+        .catch((err) => console.log('IKRA-SELFTEST-ERROR instant ' + (err && (err.stack || err.message))))
+        .finally(() => {
+          instantState = 'done';
+          waiting = false;
+          // Kararlar geometriyi değiştirmediyse yeni katı model oluşmaz: güncel model varsa sonuç hemen yazılır
+          if (wantBuild && designUI.selfTest().built) finish('built');
+        });
+      return;
+    }
     if (!wantBuild || blockedNow()) {
       waiting = true;
       setTimeout(() => {

@@ -39,6 +39,7 @@ import { defaultParams, libraryTypes, usesTapOverrun, hexCornerFit, computeDesig
 import { treatmentFor, nutMaxTool, nutDogboneR, cncToolDiameter, concaveMinR, lidTubeDraft, stdCutterAtMost, bossRoot, cncDepthMachinable, stdCutterForDepth, cncCornerLimits } from '../js/treat.js';
 import * as fitsMod from '../js/fits.js';
 import { SNAP_STRAIN, SNAP_FALLBACK, snapAllow, armStrain, armLength, SNAP_FRICTION, SNAP_FRICTION_ROW, snapFriction, armForce, snapForce } from '../js/snap.js';
+import { runInstant, minHolesKept, applyMove, instantBase, instantCost, instantPorts, instantOptions, INSTANT_KEYS } from '../js/dfm/instant.js';
 
 const results = [];
 const check = (name, pass, detail = '') => results.push({ name, pass: !!pass, detail: String(detail).slice(0, 600) });
@@ -670,8 +671,8 @@ for (const [rid, extra] of cases) {
   check('dfm3: döngü önbelleği freze çapını ayırt eder', runDesignLoop(analysis, pom, { userParams: {} }, opts({ toolDiameter: 4 })).design.geometry.toolDiameter === 4 &&
     runDesignLoop(analysis, pom, { userParams: {} }, opts({ toolDiameter: 2 })).design.geometry.toolDiameter === 2);
   const nf3 = runDesignLoop(analysis, pom, { userParams: {} }, opts({ insertSpec: nutSpec }));
-  check('dfm3: düzeltme seçenekleri (fixes) döngü önbelleğinden bağımsız kopya', (() => { const a = nf3.findings.find((fd) => fd.fixes); a.fixes[1].value = 99;
-    return runDesignLoop(analysis, pom, { userParams: {} }, opts({ insertSpec: nutSpec })).findings.find((fd) => fd.fixes)?.fixes[1].value === 2.5; })());
+  check('dfm3: düzeltme seçenekleri (fixes) döngü önbelleğinden bağımsız kopya', (() => { const a = nf3.findings.find((fd) => fd.rule === 'CNC-NUT-POCKET-TOOL' && fd.fixes); a.fixes[1].value = 99;
+    return runDesignLoop(analysis, pom, { userParams: {} }, opts({ insertSpec: nutSpec })).findings.find((fd) => fd.rule === 'CNC-NUT-POCKET-TOOL' && fd.fixes)?.fixes[1].value === 2.5; })());
 
   // 9.4 Kapak borusu çıkma açısı (enjeksiyon kapağı, uzun borular): katı model politikası ön inceleme sınırıyla aynı
   const tallList = [{ name: 'TEST_PCB', box: boardBox, isBoard: true }, { name: 'CP_Elec_Tall', box: { min: [30, 15, 1.6], max: [42, 27, 31.6] } }];
@@ -1481,6 +1482,122 @@ for (const [rid, extra] of cases) {
     !NE.design.snap?.force && nf?.level === 'info' && /hesaplanmadı/.test(nf.text) && JSON.stringify(NE.design.snap.arms) === JSON.stringify(sd.arms), nf?.text);
   const AL = runS(await rulesFor('cnc/al6061'));
   check('v24: metal kapakta kanca yok, kuvvet bulgusu da yok', !AL.design.snap?.force && !byR(AL, 'LID-SNAP-FORCE').length, '');
+}
+
+// ---------- V2.5 Anında tasarım (dfm/instant.js): kesikli kararlarda belirlenimci en-iyi-önce arama ----------
+{
+  const pom = await rulesFor('cnc/pom');
+  const petg = await rulesFor('fdm/petg');
+  const pla = await rulesFor('fdm/pla');
+  const abs = await rulesFor('injection/abs');
+  // Arayüzün instantContext() karşılığı: gereksinimler opts()'tan, 4 montaj deliği, port girdisi yok
+  const ctxOf = (an, rules, extra = {}) => ({
+    analysis: an, rules, options: opts(), userLocks: extra.locks || {}, waivers: extra.waivers || {}, mountHoles: [0, 1, 2, 3], basePorts: [],
+    cnc: rules.process === 'cnc', toolFixed: false, toolDiameter: null,
+    ruleTool: rules.process === 'cnc' ? Number(rules.process_params?.tool_diameter) || 3 : null, ...(extra.ctx || {}),
+  });
+  const mv = (r) => r.decisions.flatMap((d) => d.moves);
+  const desc = (r) => `${r.before.errors}/${r.before.warns} → ${r.after.errors}/${r.after.warns} (bedel ${r.after.cost}, ${r.evaluations} hesap): ` +
+    (r.decisions.map((d) => d.moves.map((m) => `${m.key}=${m.value}`).join('+')).join(' · ') || 'karar yok') + ` | kalan ${r.remaining.map((fd) => fd.rule).join(', ') || '-'}`;
+  const notWorse = (r) => r.after.errors < r.before.errors || (r.after.errors === r.before.errors && r.after.warns <= r.before.warns);
+  // Anten modülü yerine kart üstünde başka bileşenler (parça kimlikleri 0–2 aynı kalır)
+  const withParts = (extra) => {
+    const defs = [...partsDef.slice(0, 3), ...extra];
+    return { ...analysis, parts: defs.map((p, i) => ({ id: i, name: p.name, meshIdx: [i], box: p.box, isBoard: !!p.isBoard, edges: p.edges || [] })), meshBoxes: defs.map((p) => p.box) };
+  };
+
+  check('v25: minHolesKept: ≤ 3 delikte hepsi, 4 → 3, 5–6 → 4, 8 → 5 (yarısı + 1)',
+    [0, 1, 2, 3, 4, 5, 6, 8].map(minHolesKept).join() === '0,1,2,3,3,4,4,5', [0, 1, 2, 3, 4, 5, 6, 8].map(minHolesKept).join());
+
+  const cP = ctxOf(analysis, pom);
+  const b = instantBase(cP);
+  const cFix = ctxOf(analysis, pom, { ctx: { toolFixed: true, toolDiameter: 3 } });
+  const h1 = applyMove(cP, b, { key: 'holeOff', value: 1 });
+  check('v25: applyMove: 4 delikten biri bırakılır, ikincisi en az 3 delik tabanına takılır; kullanıcı kilidine setParam, CNC dışında ya da elle yazılmış frezede freze hamlesi, değiştirmeyen ve bilinmeyen hamle null',
+    h1?.holes.join() === '0,2,3' && applyMove(cP, h1, { key: 'holeOff', value: 2 }) === null &&
+    applyMove(ctxOf(analysis, pom, { locks: { wall: 2.1 } }), b, { key: 'setParam', value: 'wall:3' }) === null &&
+    applyMove(cP, b, { key: 'setParam', value: 'wall:3.004' })?.locks.wall === 3 &&
+    applyMove(ctxOf(analysis, petg), instantBase(ctxOf(analysis, petg)), { key: 'toolDiameter', value: 6 }) === null &&
+    applyMove(cFix, instantBase(cFix), { key: 'toolDiameter', value: 6 }) === null && instantBase(cFix).tool === 3 &&
+    applyMove(cP, b, { key: 'toolDiameter', value: 6 })?.tool === 6 &&
+    applyMove(cP, b, { key: 'lidMode', value: 'screw' }) === null && applyMove(cP, b, { key: 'portEdit', value: 'x' }) === null, h1?.holes.join());
+
+  const cst = (patch) => instantCost({ ...b, ...patch, screw: { ...b.screw, ...(patch.screw || {}) } }, b, cP);
+  check('v25: karar bedeli: kullanılmayan delik 3, köşe vidası 2, geçme 3, vidasız 6, vida boyutu/malzemesi 2, kural değerinden küçük freze 2, diğerleri (vida tipi, büyük freze, port biçimi, kilit) 1',
+    cst({}) === 0 && cst({ holes: [1, 2, 3] }) === 3 && cst({ lidMode: 'corner' }) === 2 && cst({ lidMode: 'snap' }) === 3 && cst({ lidMode: 'none' }) === 6 &&
+    cst({ screw: { size: 'M2' } }) === 2 && cst({ screw: { material: 'pa66' } }) === 2 && cst({ screw: { type: 'iso7049' } }) === 1 &&
+    cst({ tool: 2 }) === 2 && cst({ tool: 6 }) === 1 && cst({ ports: { 'a|b': { style: 'notch' } }, locks: { wall: 3 } }) === 2, '');
+
+  const pm = instantPorts({ basePorts: [['USB|0', { margin: 0.5, enabled: true }]] }, { ports: { 'USB|0': { style: 'notch' }, 'RJ|1': { style: 'notch' } } });
+  check('v25: instantPorts: kullanıcının port girdileri (ek pay, açık/kapalı) korunur, aramanın biçim seçimi eklenir',
+    pm.size === 2 && pm.get('USB|0')?.margin === 0.5 && pm.get('USB|0').enabled === true && pm.get('USB|0').style === 'notch' && pm.get('RJ|1')?.style === 'notch', '');
+
+  // CNC POM: anten yakınında iki metal vida (RF-KEEPOUT-METAL), 21 mm cep Ø3 frezeyle (CNC-POCKET-DEPTH, CNC-CORNER-DEPTH)
+  let ticks = 0;
+  const r1 = await runInstant(cP, { tick: async () => { ticks++; } });
+  const r2 = await runInstant(cP);
+  check('v25: CNC POM: 3 uyarı → uyarısız; Ø6 freze (CNC-POCKET-DEPTH, köşe derinliğini de giderir) ve PA66 vida (RF-KEEPOUT-METAL), bedel 1 + 2; delikler korunur',
+    r1.before.errors === 0 && r1.before.warns === 3 && r1.solved && r1.changed && r1.after.cost === 3 && r1.spec.tool === 6 && r1.spec.screw.material === 'pa66' &&
+    mv(r1).some((m) => m.key === 'toolDiameter' && m.src?.rule === 'CNC-POCKET-DEPTH') && mv(r1).some((m) => m.key === 'screwMaterial' && m.src?.rule === 'RF-KEEPOUT-METAL') &&
+    r1.spec.holes.length === 4 && !r1.remaining.length && !r1.exhausted, desc(r1));
+  check('v25: belirlenimci (aynı girdi aynı sonuç), tick her hesaptan sonra beklenir, karar anahtarları INSTANT_KEYS içinde, her adım en az bir bulguyu giderir',
+    JSON.stringify(r1) === JSON.stringify(r2) && ticks === r1.evaluations && mv(r1).every((m) => INSTANT_KEYS.includes(m.key)) &&
+    r1.decisions.every((d) => d.resolved.length > 0), `${ticks} tick / ${r1.evaluations} hesap`);
+  const Lr = runDesignLoop(analysis, pom, { userParams: { ...r1.spec.locks }, waivers: {} }, instantOptions(cP, r1.spec));
+  check('v25: seçilen kararlar tasarım döngüsünde aynı sonucu verir (hata/uyarı sayısı ve ölçüler)',
+    Lr.findings.filter((fd) => !fd.waived && (fd.level === 'error' || fd.level === 'warn')).length === r1.after.errors + r1.after.warns &&
+    JSON.stringify(Lr.params) === JSON.stringify(r1.params), Lr.findings.filter((fd) => fd.level === 'warn' || fd.level === 'error').map((fd) => fd.rule).join(', '));
+  const rb = await runInstant(cP, { budget: 1 });
+  check('v25: bütçe 1: yalnızca kök hesaplanır, kararlar değişmez, bütçenin tükendiği bildirilir',
+    rb.evaluations === 1 && !rb.changed && rb.exhausted && !rb.decisions.length && rb.remaining.length === 3, desc(rb));
+
+  const rF = await runInstant(cFix);
+  check('v25: elle yazılmış freze çapı (Ø3) değişmez; köşe derinliği kilitli radyüs önerisiyle (setParam R ≥ 2,65) giderilir, cep derinliği uyarısı kalır',
+    rF.spec.tool === 3 && !mv(rF).some((m) => m.key === 'toolDiameter') && rF.spec.locks.cornerRadius >= 2.65 - 1e-9 &&
+    rF.remaining.length === 1 && rF.remaining[0].rule === 'CNC-POCKET-DEPTH' && notWorse(rF), desc(rF));
+  const rL = await runInstant(ctxOf(analysis, pom, { locks: { cornerRadius: 1.95 } }));
+  check('v25: kullanıcı kilidi (R1,95) korunur: Ø6 frezenin gerektirdiği büyük iç köşe uygulanamadığından freze değişmez',
+    rL.spec.tool === null && !('cornerRadius' in rL.spec.locks) && rL.params.cornerRadius === 1.95 && rL.spec.screw.material === 'pa66' && rL.after.warns === 2, desc(rL));
+  const rfF = runDesignLoop(analysis, pom, { userParams: {} }, opts()).findings.find((fd) => fd.rule === 'RF-KEEPOUT-METAL');
+  const rW = await runInstant(ctxOf(analysis, pom, { waivers: { [rfF.id]: { reason: 'test' } } }));
+  check('v25: muaf bulgu açık sayılmaz: RF-KEEPOUT-METAL muafken PA66 seçilmez, yalnızca Ø6 freze (bedel 1)',
+    rW.before.warns === 2 && rW.solved && rW.after.cost === 1 && rW.spec.screw.material === 'auto' && rW.spec.tool === 6, desc(rW));
+
+  const Lp = runDesignLoop(analysis, pom, { userParams: {} }, opts());
+  const pd = Lp.findings.find((fd) => fd.rule === 'CNC-POCKET-DEPTH' && fd.part !== 'lid' && fd.level === 'warn');
+  const depth = Lp.design.z.cavTop - Lp.design.z.floorTop;
+  check('v25: CNC-POCKET-DEPTH uyarısı: oranı ≤ 4×D yapan en küçük standart freze önerilir (21,2 mm cep: Ø6; Ø5 4,24×D), otomatik değil',
+    pd?.fix?.key === 'toolDiameter' && pd.fix.value === 6 && depth / pd.fix.value <= 4 + 1e-9 && depth / 5 > 4 && pd.fix.auto === false, `${pd?.text} → ${JSON.stringify(pd?.fix)}`);
+
+  // Anten yakınında iki delik: plastik vida, deliği bırakmak ya da ikisi
+  const kP = runDesignLoop(analysis, pla, { userParams: {} }, opts()).findings.find((fd) => fd.rule === 'RF-KEEPOUT-METAL');
+  check('v25: RF-KEEPOUT-METAL seçenekleri: plastik vida ve en yakın metal parçanın deliğini kullanmamak',
+    kP?.fixes?.some((x) => x.key === 'screwMaterial' && x.value === 'pa66') && kP.fixes.some((x) => x.key === 'holeOff' && x.value === 1), JSON.stringify(kP?.fixes));
+  const rP = await runInstant(ctxOf(analysis, pla));
+  check('v25: FDM PLA: PA66 vida pirinç insertleri kaldırmaz, antene yakın iki delikten yalnızca biri bırakılabilir → uyarı giderilemez, kararlar değişmez',
+    !rP.changed && !rP.decisions.length && rP.after.warns === 1 && rP.remaining[0]?.rule === 'RF-KEEPOUT-METAL' && rP.evaluations > 1, desc(rP));
+  const rA = await runInstant(ctxOf(analysis, abs));
+  check('v25: enjeksiyon ABS: sac vidası (ISO 7049) FAS-SCREW-PROCESS uyarısını giderir; INJ-BOSS-WALL (düzeltmesi yok) ve RF-KEEPOUT-METAL (sac vidası plastik değil) kalır',
+    rA.spec.screw.type === 'iso7049' && rA.before.warns === 3 && rA.after.warns === 2 &&
+    rA.remaining.map((fd) => fd.rule).sort().join() === 'INJ-BOSS-WALL,RF-KEEPOUT-METAL', desc(rA));
+
+  // Vida başı kart üstündeki bileşene değiyor (FAS-HEAD-CLEAR)
+  const anNear = withParts([{ name: 'Buzzer_Tall', box: { min: [6.2, 0.5, 1.6], max: [10, 6, 6] } }]);
+  const hc = runDesignLoop(anNear, petg, { userParams: {} }, opts()).findings.find((fd) => fd.rule === 'FAS-HEAD-CLEAR');
+  check('v25: FAS-HEAD-CLEAR: başı sığan en büyük boyut (M2) ve deliği kullanmamak seçenek olarak önerilir',
+    hc?.level === 'warn' && hc.fix?.key === 'screwSize' && hc.fix.value === 'M2' && hc.fixes?.some((x) => x.key === 'holeOff' && x.value === 0), JSON.stringify(hc?.fixes));
+  const rH = await runInstant(ctxOf(anNear, petg));
+  check('v25: bileşen 2,7 mm uzakta: M2 vida (bedel 2) deliği bırakmaktan (bedel 3) önce gelir; uyarısız, 4 delik',
+    rH.solved && rH.spec.screw.size === 'M2' && rH.spec.holes.length === 4 && rH.after.cost === 2, desc(rH));
+  const anClose = withParts([{ name: 'Buzzer_A', box: { min: [5, 0.5, 1.6], max: [10, 6, 6] } }]);
+  const hcC = runDesignLoop(anClose, petg, { userParams: {} }, opts()).findings.find((fd) => fd.rule === 'FAS-HEAD-CLEAR');
+  const rC = await runInstant(ctxOf(anClose, petg));
+  check('v25: bileşen 1,5 mm uzakta (hiçbir baş sığmaz): yalnızca deliği kullanmamak önerilir; anında tasarım delik 0\'ı bırakır, uyarısız',
+    hcC?.fix?.key === 'holeOff' && hcC.fix.value === 0 && !hcC.fixes && rC.solved && rC.spec.holes.join() === '1,2,3' && rC.decisions[0]?.moves[0]?.key === 'holeOff', desc(rC));
+  const anTwo = withParts([{ name: 'Buzzer_A', box: { min: [5, 0.5, 1.6], max: [10, 6, 6] } }, { name: 'Buzzer_B', box: { min: [70, 0.5, 1.6], max: [75, 6, 6] } }]);
+  const rT = await runInstant(ctxOf(anTwo, petg));
+  check('v25: iki delikte baş engelli: en az 3 delik korunur, biri bırakılır, diğerinin uyarısı kalır',
+    rT.spec.holes.length === 3 && !rT.solved && rT.after.warns === 1 && rT.remaining[0]?.rule === 'FAS-HEAD-CLEAR' && notWorse(rT), desc(rT));
 }
 
 // ---------- Sonuç ----------

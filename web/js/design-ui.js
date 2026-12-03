@@ -24,6 +24,7 @@ import { assemblyItems } from './assembly.js';
 import { FIT_CLASSES, toleranceOf } from './fits.js';
 import { MOUNT_TYPES, MOUNT_SIZES } from './mount.js';
 import { runDesignLoop, baseParams, AUTO_KEYS } from './dfm/loop.js';
+import { runInstant, instantPorts, minHolesKept, INSTANT_BUDGET, INSTANT_KEYS } from './dfm/instant.js';
 import { reviewBuild, summarize, toFinding, mergeBuildFindings, staleWaivers, applyWaiver } from './dfm/review.js';
 import { ruleInfo } from './dfm/catalog.js';
 import { treatmentFor } from './treat.js';
@@ -230,6 +231,8 @@ export function createDesignUI({ viewer, ui }) {
     openSecs: new Set(['sec:changes']),
     silent: false,
     actionLabel: null,
+    instant: null, // son anında tasarım: { res (dfm/instant.js sonucu), ms, snap (uygulandığı andaki geçmiş anlık görüntüsü) }
+    instantBusy: false,
     hist: { undo: [], redo: [], present: null, saved: null, seq: 0, busy: Promise.resolve() },
     commitTimer: null,
     paramsRendering: false, // parametre alanları yeniden çiziliyor: kaldırılan alanın blur/change olayı uygulanmaz
@@ -1150,6 +1153,215 @@ export function createDesignUI({ viewer, ui }) {
     return true;
   }
 
+  /* ---------- Anında tasarım (dfm/instant.js) ---------- */
+
+  /** Kartın montaj deliklerinin indeksleri (analiz sırası; "Delik k" numarası bu sıradadır) */
+  const mountHoleIdx = () => (state.analysis?.holes || []).map((h, i) => (h.mount ? i : -1)).filter((i) => i >= 0);
+  /** Kullanıcının port girdileri (ek pay, fiş gövdesi, elle port, açık/kapalı) korunur; çentik/pencere seçimi aramaya kalır */
+  const basePortEntries = () => [...state.portOverrides.entries()]
+    .map(([k, v]) => { const { style, ...rest } = v || {}; return [k, rest]; })
+    .filter(([, v]) => Object.keys(v).length);
+  /** Açık (muaf olmayan) hata ve uyarılar: son inceleme (katı model güncelse onun bulguları da) */
+  const openFindings = () => (state.review?.findings || []).filter((fd) => !fd.waived && (fd.level === 'error' || fd.level === 'warn'));
+
+  /**
+   * Aramanın girdisi. Gereksinimler sabittir: süreç, malzeme, kapak malzemesi, IP, kutunun sabitlenmesi, panel elemanları,
+   * toleranslar, kilitli ölçüler, muafiyetler, elle yazılmış freze çapı ve port girdileri. Kararlar varsayılandan aranır.
+   */
+  function instantContext() {
+    const toolFixed = usesCnc() && state.toolDiameter !== null;
+    return {
+      analysis: state.analysis, rules: state.rules, options: designOptions(), userLocks: lockedParams(), waivers: state.waivers,
+      mountHoles: mountHoleIdx(), basePorts: basePortEntries(), cnc: usesCnc(), toolFixed,
+      toolDiameter: toolFixed ? state.toolDiameter : null, ruleTool: ruleToolD(),
+      normalizeScrew: normalizeSpec, validTool: validToolD, recess: state.screwSpec?.recess || null,
+    };
+  }
+
+  function setInstantBusy(busy) {
+    document.querySelectorAll('[data-instant]').forEach((b) => {
+      b.disabled = busy || !hasDesign();
+      b.setAttribute('aria-busy', String(busy));
+    });
+  }
+
+  /**
+   * Anında tasarım: kararları arar, en iyisini tek geri alma adımıyla uygular ve özetini gösterir. Arama ana iş parçacığında
+   * küçük parçalarla yürür (arayüz donmaz); arama sürerken tasarım değişirse sonuç uygulanmaz.
+   */
+  async function runInstantDesign({ quiet = false } = {}) {
+    if (state.instantBusy || !hasDesign() || !state.design) return null;
+    if (state.design.error) { ui.alert(`Anında tasarım çalışamaz: ${state.design.error}`); return null; }
+    const before = snap();
+    state.instantBusy = true;
+    setInstantBusy(true);
+    const t0 = performance.now();
+    let last = t0;
+    let res = null;
+    try {
+      ui.progress('Anında tasarım: kararlar aranıyor…');
+      await new Promise((r) => setTimeout(r, 0));
+      res = await runInstant(instantContext(), {
+        budget: INSTANT_BUDGET,
+        tick: async (n, total) => {
+          const now = performance.now();
+          if (now - last < 40) return;
+          last = now;
+          ui.progress(`Anında tasarım: ${n}/${total} aday değerlendirildi…`);
+          await new Promise((r) => setTimeout(r, 0));
+        },
+      });
+    } catch (err) {
+      console.error(err);
+      ui.alert(`Anında tasarım tamamlanamadı: ${err.message}`);
+      return null;
+    } finally {
+      state.instantBusy = false;
+      ui.progress(null);
+      setInstantBusy(false);
+    }
+    if (snap() !== before) {
+      ui.toast('Anında tasarım uygulanmadı: arama sürerken tasarım değişti; yeniden deneyin.');
+      return null;
+    }
+    applyInstant(res, Math.round(performance.now() - t0), before);
+    if (!quiet) ui.selectStage('design');
+    return res;
+  }
+
+  /** Arama sonucunu uygula: kararlar tek adımda (Ctrl+Z ile geri alınır); kilitli değerler ve gereksinimler korunur */
+  function applyInstant(res, ms, before) {
+    const s = res.spec;
+    state.lidMode = s.lidMode;
+    state.cornerAxis = s.cornerAxis;
+    state.cornerSpec = null;
+    state.snapSpec = normalizeSnapSpec(s.snap);
+    state.selectedHoles = new Set(s.holes);
+    state.portOverrides = new Map([...instantPorts({ basePorts: basePortEntries() }, s)].filter(([, v]) => Object.keys(v).length));
+    state.screwSpec = normalizeSpec(s.screw) || state.screwSpec;
+    state.insertSpec = { ...s.insert };
+    state.fits = { ...state.fits, lid: s.fitLid };
+    state.edgeHold = s.edgeHold;
+    if (s.mountAxis) state.mount = { ...state.mount, axis: s.mountAxis };
+    if (usesCnc() && state.toolDiameter === null) state.toolDiameter = s.tool;
+    for (const [k, v] of Object.entries(s.locks)) { state.params[k] = v; state.locks.add(k); }
+    renderFastening();
+    renderParams();
+    state.actionLabel = 'Anında tasarım';
+    update();
+    state.instant = { res, ms, snap: state.hist.present };
+    renderInstantReport();
+    const n = res.decisions.reduce((a, d) => a + d.moves.length, 0);
+    const open = openFindings();
+    const nE = open.filter((fd) => fd.level === 'error').length;
+    const left = open.length ? `${nE ? `${nE} hata, ` : ''}${open.length - nE} uyarı kaldı` : 'hata ve uyarı kalmadı';
+    if (state.hist.present === before) ui.toast(`Anında tasarım: mevcut kararlar zaten en iyisi; ${left}.`);
+    else toastUndo(`Anında tasarım: ${n} karar uygulandı; ${left}.`);
+    ui.announce(`Anında tasarım tamamlandı: ${n} karar, ${left}.`);
+  }
+
+  /** Arama kararının okunur adı */
+  function describeMove(m) {
+    const v = m.value;
+    const portName = (key) => (state.design?.ports || []).find((p) => p.key === key)?.name || key;
+    switch (m.key) {
+      case 'holeOff': {
+        const i = Number(v);
+        const h = state.analysis?.holes?.[i];
+        return `Delik ${mountHoleIdx().indexOf(i) + 1}${h ? ` (${f2(h.x)}; ${f2(h.y)})` : ''} kullanılmadı`;
+      }
+      case 'lidMode': return `Kapak bağlantısı: ${LID_MODES.find((x) => x.id === v)?.label || v}`;
+      case 'cornerAxis': return `Köşe payı ekseni: ${String(v).toUpperCase()}`;
+      case 'snapRelease': return `Kanca tipi: ${SNAP_RELEASE[v]?.label || v}`;
+      case 'snapCount': return `Kanca sayısı: ${v === 'auto' ? 'otomatik' : v}`;
+      case 'screwType': {
+        const t = toolboxTypes().find((x) => x.id === v);
+        return `Vida: ${t ? `${t.code}${t.short ? ` (${t.short})` : ''}` : v}`;
+      }
+      case 'screwSize': return `Vida boyutu: ${v}`;
+      case 'screwLength': return `Vida boyu: ${fx(Number(v))} mm`;
+      case 'screwMaterial': return `Vida malzemesi: ${(state.fmaterials?.materials || []).find((x) => x.id === v)?.label || v}`;
+      case 'washer': return v === 'none' ? 'Pul kullanılmadı' : `Pul: ${washerTypes().find((x) => x.id === v)?.code || v}`;
+      case 'insertType': return `Gövde tarafı: ${insertTypes().find((x) => x.id === v)?.short || v}`;
+      case 'nutType': return `Gövde tarafı: somun cebi (${nutTypes().find((x) => x.id === v)?.code || v})`;
+      case 'standoffType': return `Gövde tarafı: aralayıcı (${standoffTypes().find((x) => x.id === v)?.short || v})`;
+      case 'fitLid': return `Kapak geçmesi: ${FIT_CLASSES.find((x) => x.id === v)?.label || v}`;
+      case 'edgeHold': return `Kart kenarı tutucu: ${v === 'on' ? 'açık' : v === 'off' ? 'kapalı' : 'otomatik'}`;
+      case 'mountAxis': return `Montaj ekseni: ${String(v).toUpperCase()}`;
+      case 'toolDiameter': return `Freze: Ø${fx(Number(v))} mm${m.with?.cornerRadius ? ` ve en az R${fx(m.with.cornerRadius)} mm iç köşe` : ''}`;
+      case 'portStyle': {
+        const [pid, side, st] = String(v).split('|');
+        return `${portName(`${pid}|${side}`)}: ${st === 'notch' ? 'çentik açıklık' : st === 'window' ? 'pencere açıklık' : st}`;
+      }
+      case 'portEnable': { const [pid, side] = String(v).split('|'); return `${portName(`${pid}|${side}`)}: açıklık açıldı`; }
+      case 'setParam': { const [k, pv] = String(v).split(':'); return `${PARAM_LABEL[k] || k}: ${fx(Number(pv))} mm (kilitli)`; }
+      default: return m.label || m.key;
+    }
+  }
+
+  /** Kalan hata/uyarının neden giderilemediği (arama hangi karar alanlarına bakar) */
+  function remainingWhy(fd) {
+    if (POST_ONLY_RULES.has(fd.rule)) return 'Katı model incelemesinin bulgusu; arama yalnızca ön incelemeyi değerlendirir.';
+    if (fd.rule === 'REQ-TEMP') return 'Malzeme gereksinimi: arama süreç ve malzemeyi değiştirmez.';
+    const fixes = fd.fixes?.length ? fd.fixes : fd.fix ? [fd.fix] : [];
+    const user = fixes.find((x) => x && !INSTANT_KEYS.includes(x.key) && !AUTO_KEYS.includes(x.key));
+    if (user) return `Kullanıcı girdisi gerekir: ${user.label || user.key}.`;
+    if (fixes.some((x) => x?.key === 'holeOff') && state.selectedHoles.size <= minHolesKept(mountHoleIdx().length)) {
+      return `Kart tutması için en az ${minHolesKept(mountHoleIdx().length)} montaj deliği korunur.`;
+    }
+    if (fixes.length) return 'Önerilen çözüm denendi; toplamda daha iyi sonuç vermedi.';
+    return 'Bu kararlarla giderilemiyor (gereksinim ya da kart geometrisi).';
+  }
+
+  /** Anında tasarım özeti: yalnızca uygulanan sonuç hâlâ güncelse (sonra değişiklik yapılınca gizlenir, yinelemede döner) */
+  function renderInstantReport() {
+    const box = $('#instant-report');
+    if (!box) return;
+    const st = state.instant;
+    const show = !!(st && st.snap === state.hist.present && state.design);
+    box.hidden = !show;
+    if (!show) return;
+    const { res, ms } = st;
+    // İlk cümle: nokta + boşluk + büyük harf; koordinattaki "15,24; 50,80" ve "ör. M3" gibi kısaltmalar bölünmez
+    const firstSentence = (t) => {
+      const parts = String(t || '').split(/(?<=\.)\s+(?=[A-ZÇĞİÖŞÜ])/u);
+      let s = parts[0];
+      for (let i = 1; i < parts.length && /(?:^|[\s(])(?:ör|vb|bkz|yak)\.$/u.test(s); i++) s += ` ${parts[i]}`;
+      return s.length > 170 ? `${s.slice(0, 167)}…` : s;
+    };
+    const items = [];
+    for (const d of res.decisions) {
+      // Kaynaksız (önleyici) hamle birleşik adımdaysa diğer hamlelerin kaynak kuralları ona yazılmaz
+      const srcRules = new Set(d.moves.filter((x) => x.src).map((x) => x.src.rule));
+      const own = d.resolved.filter((r) => !srcRules.has(r.rule));
+      for (const m of d.moves) {
+        const why = m.src ? `${ruleInfo(m.src.rule)?.title || m.src.rule}: ${firstSentence(m.src.text)}`
+          : own.length ? `Giderdi: ${[...new Set(own.map((r) => r.title))].join(', ')}.` : '';
+        items.push(`<li class="note ok"><span><b>${esc(describeMove(m))}</b>${why ? `<span class="ir-why">${esc(why)}</span>` : ''}</span></li>`);
+      }
+    }
+    if (!items.length) items.push('<li class="note"><span>Varsayılan kararlar en iyisi; değişiklik gerekmedi.</span></li>');
+    const open = openFindings();
+    for (const fd of open) {
+      items.push(`<li class="note ${fd.level === 'error' ? 'error' : 'warn'}"><span><b>${esc(fd.title)}</b>${fd.rule ? ` <span class="rule-id">${esc(fd.rule)}</span>` : ''}` +
+        `<span class="ir-why">${esc(remainingWhy(fd))}</span></span></li>`);
+    }
+    const nE = open.filter((fd) => fd.level === 'error').length;
+    const n = res.decisions.reduce((a, d) => a + d.moves.length, 0);
+    $('#instant-sum').textContent = `${n ? `${n} karar` : 'değişiklik yok'} · ${open.length ? `${nE ? `${nE} hata, ` : ''}${open.length - nE} uyarı kaldı` : 'uyarısız'}`;
+    $('#instant-list').innerHTML = items.join('');
+    const b0 = res.before;
+    const was = b0.errors + b0.warns ? `${b0.errors ? `${b0.errors} hata, ` : ''}${b0.warns} uyarı` : 'uyarı yoktu';
+    $('#instant-foot').innerHTML = `Varsayılan kararlarla ön incelemede ${was}. ${res.evaluations} aday ${fx(ms / 1000)} s'de değerlendirildi${res.exhausted ? ' (arama bütçesi doldu)' : ''}. ` +
+      'Gereksinimler ve kilitli değerler korundu; ayrıntılı seçimler aşağıdaki kartlardan değiştirilebilir. ' +
+      `${open.length ? '<button type="button" class="link-btn" data-open-review>İncelemeyi aç</button>' : ''}`;
+  }
+  $('#instant-report').addEventListener('click', (e) => {
+    if (e.target.closest('[data-open-review]')) { ui.openReview({ focus: true }); return; }
+    if (e.target.closest('#instant-close')) { state.instant = null; renderInstantReport(); }
+  });
+  document.querySelectorAll('[data-instant]').forEach((b) => b.addEventListener('click', () => { runInstantDesign(); }));
+
   /* ---------- Kartın tutulması, kapak bağlantısı, IP ---------- */
 
   function renderFastening() {
@@ -1916,6 +2128,8 @@ export function createDesignUI({ viewer, ui }) {
     scheduleBuild();
     renderAll();
     if (record) recordHistory();
+    renderInstantReport();
+    setInstantBusy(state.instantBusy);
     announceStatus();
   }
 
@@ -3290,6 +3504,7 @@ export function createDesignUI({ viewer, ui }) {
     state.forceKey = null;
     state.firstBuild = true;
     state.lastStatus = null;
+    state.instant = null;
     state.holdBuild = deferBuild;
     state.filter = { level: 'all', cat: 'all' };
     $('#enc-toggles').classList.add('hidden');
@@ -3488,6 +3703,7 @@ export function createDesignUI({ viewer, ui }) {
   /** Proje dosyasını uygula (STEP analizi yüklendikten sonra). Dönüş: uyarı metinleri */
   async function importState(s) {
     if (!s || !state.analysis) return ['Proje ayarları uygulanamadı: önce kart yüklenmeli.'];
+    state.instant = null;
     state.silent = true;
     let warnings = [];
     try {
@@ -3532,8 +3748,19 @@ export function createDesignUI({ viewer, ui }) {
       rejected: state.loop ? state.loop.rejected : [],
       buildMs: r && Number.isFinite(r.buildMs) ? Math.round(r.buildMs) : null,
       phase: phase(),
+      // Anında tasarım (selftest &instant=1): kararlar, kalanlar ve süre
+      instant: state.instant ? {
+        ms: state.instant.ms, evaluations: state.instant.res.evaluations, exhausted: state.instant.res.exhausted,
+        solved: state.instant.res.solved, before: state.instant.res.before, after: state.instant.res.after,
+        current: state.instant.snap === state.hist.present,
+        decisions: state.instant.res.decisions.map((d) => ({
+          moves: d.moves.map((m) => ({ key: m.key, value: m.value, text: describeMove(m), src: m.src ? m.src.rule : null })),
+          resolved: d.resolved.map((x) => x.rule), introduced: d.introduced.map((x) => x.rule),
+        })),
+        remaining: openFindings().map((fd) => ({ rule: fd.rule, level: fd.level, why: remainingWhy(fd) })),
+      } : null,
     };
   }
 
-  return { setAnalysis, reportSection, exportState, importState, hasDesign, selfTest, undo, redo, isDirty, markSaved };
+  return { setAnalysis, reportSection, exportState, importState, hasDesign, selfTest, undo, redo, isDirty, markSaved, runInstant: runInstantDesign };
 }

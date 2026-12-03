@@ -471,6 +471,18 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100v
 .lead { color: var(--text-2); font-size: var(--fs-sm); }
 .lead b { color: var(--text); font-weight: 600; }
 .next-btn { margin-top: 2px; }
+/* Anında tasarım: gereksinimler aşamasındaki düğme, tasarım başlığındaki düğme ve karar özeti */
+.instant-box { display: grid; gap: 6px; margin-top: var(--sp-1); }
+.instant-box .btn, .sp-act { gap: 6px; }
+.sp-act { margin-left: auto; align-self: center; }
+.instant-report { display: grid; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3) var(--sp-3); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: var(--r-md); background: var(--surface); }
+.instant-report[hidden] { display: none; }
+.ir-head { display: flex; align-items: center; gap: var(--sp-2); }
+.ir-head h3 { font-size: var(--fs-md); }
+.ir-sum { color: var(--text-2); font-size: var(--fs-sm); }
+.ir-head .icon-btn { margin-left: auto; }
+.ir-why { display: block; color: var(--text-2); font-size: var(--fs-xs); margin-top: 1px; overflow-wrap: anywhere; }
+.ir-foot { margin: 0; }
 .foot { margin-top: auto; padding: var(--sp-3); border-top: 1px solid var(--border-subtle); }
 .panel { display: flex; flex-direction: column; gap: var(--sp-2); }
 .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); }

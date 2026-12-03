@@ -29,7 +29,7 @@ import { toleranceOf, lidGap, adjustScrewRow, pocketAf, compHole, tolAt } from '
 import { recessM } from './screw-shapes.js';
 import { runDesignLoop } from './dfm/loop.js';
 import { injectionDraft, lidTubeDraft, concaveMinR, cncToolDiameter, validToolDiameter, stdCutterAtMost, nutDogboneR, nutMaxTool, NUT_RELIEF_MIN,
-  cncCornerLimits, cncCutoutR, cncDepthMachinable, stdCutterForDepth, CNC_DEPTH_RATIO_MAX, CNC_SMALL_TOOL, CNC_SMALL_TOOL_DEPTH } from './treat.js';
+  cncCornerLimits, cncCutoutR, cncDepthMachinable, stdCutterForDepth, STD_CUTTERS, CNC_DEPTH_RATIO_MAX, CNC_SMALL_TOOL, CNC_SMALL_TOOL_DEPTH } from './treat.js';
 
 // Isıyla gömülen insert: kör delik = insert boyu + 1 mm (CNC Kitchen)
 const INSERT_HOLE_EXTRA = 1.0;
@@ -1261,9 +1261,25 @@ export function computeDesign(analysis, rules, params, options = {}) {
         if (hit) {
           // Kombi vidada pul vidaya takılıdır: pulsuz montaj için pulsuz karşılığı (ISO 7045) önerilir
           const plain = cw ? (options.toolbox?.types || []).find((t) => t.id === 'iso7045') : null;
+          // Pulsuz vida yoksa ya da yetmezse delik seçimden çıkarılabilir (anında tasarım bu seçeneği de dener)
+          const plainFix = plain ? { key: 'screwType', value: plain.id, label: `${plain.code} seç` } : null;
+          const offFix = { key: 'holeOff', value: h.index, label: 'Bu deliği kullanma' };
+          // Daha küçük boyut: başı (ayrı pul seçildiyse pulu) bileşene değmeyen, delikten geçen ve tipte tanımlı en büyük boyut
+          // (boyut tüm deliklere uygulanır; kombi vidada takılı pul boyutla değiştiğinden önerilmez)
+          const room = distToBoxXY(hit.box, h.x, h.y) - 0.2;
+          const smaller = cw ? null : table
+            .filter((x) => x.d < s.d - 1e-9 && x.min_pcb_hole <= h.d + 1e-6 && (!typeSizes || typeSizes.includes(x.size)))
+            .map((x) => {
+              const t2 = typeSize(ttype, x.size);
+              const w2 = useWasher ? useWasher.sizes[washerSizeFor(x.size)] || null : null;
+              return { size: x.size, d: x.d, r: Math.max(w2 ? w2.d2 : 0, t2?.dk_actual ?? (t2 ? t2.dk : x.head_d)) / 2 };
+            })
+            .filter((q) => q.r < room - 1e-9)
+            .sort((p, q) => q.d - p.d)[0] || null;
+          const sizeFix = smaller ? { key: 'screwSize', value: smaller.size, label: `${smaller.size} seç` } : null;
           fastenChecks.push({ level: 'warn', text: `Delik ${at(h)}: vida başı${wz ? '/pul' : ''} (Ø${f(2 * headR)}) ${hit.name} bileşenine değiyor; ` +
             (cw ? `${ttype.code} vidasının pulu takılıdır, daha küçük başlı ya da pulsuz vida${plain ? ` (${plain.code})` : ''} seçilmeli.` : 'daha küçük başlı vida ya da pulsuz montaj seçilmeli.'),
-          ...(plain ? { fix: { key: 'screwType', value: plain.id, label: `${plain.code} seç` } } : {}), focus: partIdByName(hit.name), rule: 'FAS-HEAD-CLEAR' });
+          fix: plainFix || sizeFix || offFix, ...(plainFix || sizeFix ? { fixes: [plainFix, sizeFix, offFix].filter(Boolean) } : {}), focus: partIdByName(hit.name), rule: 'FAS-HEAD-CLEAR' });
         }
         // Tornavida / anahtar erişimi: başın üstünde (kapak kapanmadan önce) bileşen olmamalı
         const headTopZ = b.top + ws + headH;
@@ -2037,7 +2053,10 @@ export function computeDesign(analysis, rules, params, options = {}) {
         sug && sug > toolV + 1e-9 ? cutterFix(sug) : null, null, 'CNC-POCKET-DEPTH',
         small ? { ...meta, measured: num(depthV), limit: CNC_SMALL_TOOL_DEPTH, op: '<=', unit: 'mm' } : { ...m, limit: CNC_DEPTH_RATIO_MAX });
     } else if (ratio > maxR) {
-      add('warn', `${lead} Ø${f(toolV)} takım için ${f(ratio)}×D (öneri ≤ ${f(maxR)}×D). ${warnTail}`, null, null, 'CNC-POCKET-DEPTH', m);
+      // Öneri: oranı sınırın altına indiren en küçük standart freze (yalnız öneri, döngü uygulamaz; gövde iç köşe radyüsü
+      // yeni frezenin 1,3 × yarıçapının altındaysa düzeltme radyüsü de taşır, cutterFix)
+      const up = STD_CUTTERS.find((c) => c > toolV + 1e-9 && depthV / c <= maxR + 1e-9) ?? null;
+      add('warn', `${lead} Ø${f(toolV)} takım için ${f(ratio)}×D (öneri ≤ ${f(maxR)}×D). ${warnTail}`, up ? cutterFix(up) : null, null, 'CNC-POCKET-DEPTH', m);
     } else {
       add('ok', okText(ratio), null, null, 'CNC-POCKET-DEPTH', m);
     }
@@ -2285,10 +2304,12 @@ export function computeDesign(analysis, rules, params, options = {}) {
     if (near.length) {
       const w = near.reduce((a, q) => (q.d < a.d ? q : a));
       const plastic = (ttype?.materials || []).map((id) => matList.find((m) => m.id === id)).find((m) => m && m.conductive === false);
-      const fix = w.screw && plastic ? { key: 'screwMaterial', value: plastic.id, label: `${plastic.tag} (plastik) vida seç` }
-        : w.hole !== null && w.hole !== undefined ? { key: 'holeOff', value: w.hole, label: 'Bu deliği kullanma' } : null;
+      // Seçenekler: plastik vida (vida en yakın metal parçaysa) ve en yakın metal parçanın deliğini kullanmamak (vida + burç kalkar)
+      const matFix = w.screw && plastic ? { key: 'screwMaterial', value: plastic.id, label: `${plastic.tag} (plastik) vida seç` } : null;
+      const offFix = w.hole !== null && w.hole !== undefined ? { key: 'holeOff', value: w.hole, label: 'Bu deliği kullanma' } : null;
+      const fix = matFix || offFix;
       add('warn', `${near.length} metal parça ${w.ant.name} anteninin ${RF_KEEPOUT} mm yakınında (en yakın: ${w.what}, ${f(w.d)} mm): anten detune olur, verim 3–10 dB düşebilir. Metal parça uzaklaştırılmalı ya da plastik vida/burç kullanılmalı.`,
-        fix, { partId: w.ant.id }, 'RF-KEEPOUT-METAL', { measured: num(w.d), limit: RF_KEEPOUT, op: '>=', unit: 'mm' });
+        fix, { partId: w.ant.id }, 'RF-KEEPOUT-METAL', { measured: num(w.d), limit: RF_KEEPOUT, op: '>=', unit: 'mm', ...(matFix && offFix ? { fixes: [matFix, offFix] } : {}) });
     } else {
       add('ok', `${antNames} çevresinde ${RF_KEEPOUT} mm içinde metal vida, insert ya da aralayıcı yok${nearest ? ` (en yakın ${nearest.what}, ${f(nearest.d)} mm)` : ''}.`,
         null, antFocus, 'RF-KEEPOUT-METAL', { measured: nearest ? num(nearest.d) : null, limit: RF_KEEPOUT, op: '>=', unit: 'mm' });
