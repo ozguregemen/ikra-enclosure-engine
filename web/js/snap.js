@@ -7,7 +7,9 @@
  *  - Bayer, Snap-Fit Joints for Plastics [K19]: kalınlığı kökten uca h → h/2 doğrusal incelen dikdörtgen kol (tasarım
  *    tipi 2, "mümkün olduğunca kullanılmalı"): y = 1,09·ε·l²/h; sabit kesitli kol (tip 1): y = 0,67·ε·l²/h. Örnekte giriş
  *    açısı 30°. Kök radyüsü: R/h ≈ 0,6'dan sonra gerilme yığılması pek azalmaz ama kalın kesit çöküntü yapar (uzlaşma);
- *    hiçbir yerde 0,015 in (0,38 mm) altında olmamalı.
+ *    hiçbir yerde 0,015 in (0,38 mm) altında olmamalı. Kol eğme kuvveti P = b·h²·Es·ε/(6·l) (Tablo 1, dikdörtgen kesit;
+ *    Es sekant modülü); takma kuvveti W = P·(μ + tan α)/(1 − μ·tan α), sökmede α yerine tutma yüzü açısı; sürtünme
+ *    katsayıları Tablo 3 (plastik–çelik; aynı plastik çiftinde çarpanla yüksek, iki farklı plastikte eşit ya da biraz düşük).
  *  - Bayer ATI 1119 [K21]: bir kez takılan geçmede izin verilen uzama (Tablo 1, 23 °C); sık sökülüp takılan geçmede bu
  *    değerin ≈ %60'ı. Tabloda olmayan malzemede yarı kristal ≈ akma uzaması, amorf ≈ akma uzamasının %70'i, cam elyaflı
  *    ≈ kopma uzamasının %50'si. l/h < 5'te kayma şekil değiştirmesi ihmal edilemez.
@@ -70,6 +72,81 @@ export const SNAP_RELEASE = {
   permanent: { beta: 90, frequent: false, label: 'Kalıcı (90°)' },
 };
 export const SNAP_COUNTS = ['auto', 2, 4];
+
+/**
+ * Sürtünme katsayısı μ, plastik–çelik kılavuz değerleri (Bayer kılavuzu Tablo 3 [K19]): [en az, en çok] ve aynı plastik
+ * çiftindeki çarpan (tabloda verilmemişse null). Değerler hıza, basınca ve yüzey kalitesine bağlıdır.
+ */
+export const SNAP_FRICTION = {
+  PTFE: { mu: [0.12, 0.22], same: null },
+  'PE (sert)': { mu: [0.2, 0.25], same: 2 },
+  PP: { mu: [0.25, 0.3], same: 1.5 },
+  POM: { mu: [0.2, 0.35], same: 1.5 },
+  PA: { mu: [0.3, 0.4], same: 1.5 },
+  PBT: { mu: [0.35, 0.4], same: null },
+  PS: { mu: [0.4, 0.5], same: 1.2 },
+  SAN: { mu: [0.45, 0.55], same: null },
+  PC: { mu: [0.45, 0.55], same: 1.2 },
+  PMMA: { mu: [0.5, 0.6], same: 1.2 },
+  ABS: { mu: [0.5, 0.65], same: 1.2 },
+  'PE (esnek)': { mu: [0.55, 0.6], same: 1.2 },
+  PVC: { mu: [0.55, 0.6], same: 1 },
+};
+/** Malzeme → Tablo 3 satırı. proxy: tabloda yok, en yakın ailenin satırı vekil (PET, PETG, PETG-CF ve PLA için polyester
+ * PBT; PEI için amorf PC; PEEK ve karbon elyaflı PA için PA; ASA için ABS; PC/ABS için PC ve ABS satırlarının zarfı) */
+export const SNAP_FRICTION_ROW = {
+  pp: { rows: ['PP'] }, pom: { rows: ['POM'] }, pomh: { rows: ['POM'] }, uhmw: { rows: ['PE (sert)'] },
+  pa6: { rows: ['PA'] }, pa66: { rows: ['PA'] }, pa12: { rows: ['PA'] }, pvc: { rows: ['PVC'] }, abs: { rows: ['ABS'] },
+  pc: { rows: ['PC'] }, pmma: { rows: ['PMMA'] }, ptfe: { rows: ['PTFE'] },
+  pacf: { rows: ['PA'], proxy: true }, asa: { rows: ['ABS'], proxy: true }, pcabs: { rows: ['PC', 'ABS'], proxy: true },
+  petg: { rows: ['PBT'], proxy: true }, pet: { rows: ['PBT'], proxy: true }, petgcf: { rows: ['PBT'], proxy: true },
+  pla: { rows: ['PBT'], proxy: true }, pei: { rows: ['PC'], proxy: true }, peek: { rows: ['PA'], proxy: true },
+};
+
+/**
+ * Kanca kolunun (kapak malzemesi) gövde penceresi kenarında (gövde malzemesi) kayarkenki sürtünme aralığı. Bayer: aynı
+ * plastikte katsayı genellikle yüksektir (Tablo 3 çarpanı); iki farklı plastikte tablodakine eşit ya da biraz düşüktür (iki
+ * satırın zarfı alınır); plastik–metal çiftinde tablo zaten çelik üzerindedir. Kapak malzemesi tabloya bağlı değilse null.
+ */
+export function snapFriction(lidMat, baseMat) {
+  const L = SNAP_FRICTION_ROW[lidMat];
+  if (!L) return null;
+  const B = SNAP_FRICTION_ROW[baseMat] || null;
+  const env = (rows) => [Math.min(...rows.map((k) => SNAP_FRICTION[k].mu[0])), Math.max(...rows.map((k) => SNAP_FRICTION[k].mu[1]))];
+  const sameRows = B && !L.proxy && !B.proxy && L.rows.length === B.rows.length && L.rows.every((k) => B.rows.includes(k));
+  let mu = env(L.rows);
+  let rows = [...L.rows];
+  let proxy = !!L.proxy;
+  let basis;
+  if (baseMat === lidMat || sameRows) {
+    const fs = L.rows.map((k) => SNAP_FRICTION[k].same);
+    const same = fs.every((v) => Number.isFinite(v)) ? Math.max(...fs) : null;
+    if (same) {
+      mu = mu.map((v) => v * same);
+      basis = `aynı plastik çifti × ${f(same)}`;
+    } else basis = 'aynı plastik çifti: tabloda çarpan yok, sürtünme daha yüksek olabilir';
+  } else if (B) {
+    const be = env(B.rows);
+    mu = [Math.min(mu[0], be[0]), Math.max(mu[1], be[1])];
+    rows = [...new Set([...rows, ...B.rows])];
+    proxy = proxy || !!B.proxy;
+    basis = 'iki farklı plastik: iki satırın zarfı';
+  } else basis = 'plastik–metal: tablo değeri (çelik üzerinde)';
+  return { mu: mu.map(r2), rows, proxy, basis };
+}
+
+/** Kol eğme kuvveti P, N (Bayer Tablo 1, dikdörtgen kesit): P = b·h²·E·ε/(6·l); b, h (kök), l mm; E MPa; ε % (kökte) */
+export function armForce(b, h, l, E, strainPct) {
+  return (b * h * h * E * (strainPct / 100)) / (6 * l);
+}
+/** Takma (α giriş açısı) ya da sökme (α tutma yüzü açısı) kuvveti, N: W = P·(μ + tan α)/(1 − μ·tan α) (Bayer). Payda
+ * sıfır ya da negatifse (μ·tan α ≥ 1, ör. 90° tutma yüzü) geçme kendiliğinden kilitlenir: Infinity. */
+export function snapForce(P, mu, angleDeg) {
+  if (angleDeg >= 89.9) return Infinity;
+  const t = Math.tan(angleDeg * DEG);
+  const den = 1 - mu * t;
+  return den <= 1e-9 ? Infinity : (P * (mu + t)) / den;
+}
 /** Enjeksiyonda kolun duvar tarafı ve uç yüzlerinin çıkma açısı: kapaktan inen boru gibi kalıp derinliğine göre (treat.js
  * lidTubeDraft, en az 1°; Fictiv: geçme kollarında 1–2°). design.js kapak INJ-DRAFT limits.snap aynı formülü kullanır. */
 const armDraftDeg = (lr, lidT, depth) => (lr.process === 'injection' ? lidTubeDraft(lidT, Math.max(0, depth), lr.draft_angle_min) : 0);
@@ -370,6 +447,26 @@ export function planSnap(ctx) {
     count: arms.length, wanted: pick.wanted, release, beta: rel.beta, label: rel.label, allow: al, dims: D, worst,
     sides: [...new Set(arms.map((a) => a.side))], fails: pick.fails,
   };
+  // Takma ve sökme kuvveti (Bayer [K19]): her kolda P = b·h²·E·ε/(6·l) (kökteki uzamayla; incelen kolda da gerilmeyi kök
+  // kesiti belirler), W = P·(μ + tan α)/(1 − μ·tan α); kollar birlikte geçtiği için toplam kolların toplamıdır. E kural
+  // dosyasındaki çekme modülüdür (FDM'de basılı numune, verilmişse Z yönü); Bayer daha küçük olan sekant modülünü kullanır.
+  const E = Number(lr.tensile_modulus_mpa);
+  const fr = arms.length ? snapFriction(lr.material, rules.material) : null;
+  if (arms.length && E > 0 && fr) {
+    const per = arms.map((a) => {
+      const P = armForce(a.b, a.hRoot, a.l, E, a.strain);
+      return { P, win: fr.mu.map((m) => snapForce(P, m, SNAP_LEAD_DEG)), wout: fr.mu.map((m) => snapForce(P, m, rel.beta)) };
+    });
+    const sum = (key) => [0, 1].map((i) => per.reduce((s, q) => s + q[key][i], 0));
+    const wout = sum('wout');
+    const lock = !Number.isFinite(wout[1]);
+    out.info.force = {
+      E, src: lr.tensile_modulus_src || '', mu: fr.mu, rows: fr.rows, proxy: fr.proxy, basis: fr.basis,
+      P: [r1(Math.min(...per.map((q) => q.P))), r1(Math.max(...per.map((q) => q.P)))], win: sum('win').map(r1),
+      wout: lock ? null : wout.map(r1), lock, beta: rel.beta, n: arms.length,
+      perWin: [r1(Math.min(...per.map((q) => q.win[0]))), r1(Math.max(...per.map((q) => q.win[1])))],
+    };
+  }
 
   // Yerleşim
   if (!arms.length) {
@@ -418,6 +515,23 @@ export function planSnap(ctx) {
     add('warn', `Kanca kolunun boy/kalınlık oranı ${f(lh)} < 5: kayma şekil değiştirmesi ihmal edilemez, gerçek uzama hesaplanandan büyüktür (Bayer ATI 1119).` +
       (growFix ? ` Bileşen üstü boşluk ${f(growFix.value)} mm olursa kol tam boyla (${f(grow.l)} mm) kurulur.` : ''),
     growFix, 'LID-SNAP-LH', { ...lidMeta, measured: r2(lh), limit: 5, op: '>=', unit: '', ...(growFix ? { fixes: [growFix, corner] } : {}) });
+  }
+
+  // Takma ve sökme kuvveti
+  const F = out.info.force;
+  const rng = (v) => (Math.abs(v[1] - v[0]) < 0.05 ? f(v[0]) : `${f(v[0])}–${f(v[1])}`);
+  if (!F) {
+    add('info', `Takma ve sökme kuvveti hesaplanmadı: ${!(E > 0) ? `${lr.label} kural dosyasında elastisite modülü (tensile_modulus_mpa) yok` : `${lr.label} için sürtünme katsayısı verisi yok`}.`,
+      null, 'LID-SNAP-FORCE', lidMeta);
+  } else {
+    const outTxt = F.lock
+      ? `kalıcı kanca (${rel.beta}° tutma yüzü) kendiliğinden kilitlenir (μ·tan ${rel.beta}° ≥ 1): kapak çekerek sökülemez, söküm için dişler pencereden içeri itilir`
+      : `kapak düz çekilerek ≈ ${rng(F.wout)} N ile sökülür (${rel.beta}° tutma yüzü)`;
+    add('info', `Takma kuvveti ≈ ${rng(F.win)} N (${F.n} kanca birlikte, kanca başına ${rng(F.perWin)} N, giriş ${SNAP_LEAD_DEG}°); ${outTxt}. ` +
+      `Kol eğme kuvveti P = b·h²·E·ε/(6·l) ≈ ${rng(F.P)} N (E ${f(E)} MPa${F.src ? `: ${F.src}` : ''}); W = P·(μ + tan α)/(1 − μ·tan α), ` +
+      `μ ${rng(F.mu)} (Bayer Tablo 3, ${F.rows.join(' ve ')}${F.proxy ? ' vekil' : ''}; ${F.basis}). Bayer sekant modülünü kullanır; ` +
+      'veri sayfasındaki çekme modülü ondan büyük olduğundan kuvvetler üst tahmindir, ilk parçada denenmelidir.',
+    null, 'LID-SNAP-FORCE', lidMeta);
   }
 
   // Süreç notları

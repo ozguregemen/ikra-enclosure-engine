@@ -63,7 +63,7 @@ indirmeden önce açık hatalar listelenip onay istenir. Alttaki durum çubuğu 
 "Geri al" düğmeli bildirimler, kaydedilmemiş tasarımda dosya değiştirmeden önce onay, açık / koyu / sistem teması,
 WCAG 2.2 AA renk ve odak belirteçleri, zorlanmış renk modu, klavyeyle tam kullanım (aşama çubuğu ve seçim gruplarında ok tuşları).
 
-## Şu anki durum: V2.3 (kaynaklı DFM incelemesi ve düzeltme döngüsü + geçmeli kapak: kanca kolu ve duvar penceresi + port düzeltme: ek pay, fiş gövdesi, elle açıklık + Toolbox: 18 vida tipi, Phillips / Pozidriv, eski DIN karşılıkları + malzeme kütüphanesi + proje dosyası + kutunun sabitlenmesi + kapak malzemesi + kart kenarı tutucu + DIN ray klipsi)
+## Şu anki durum: V2.4 (kaynaklı DFM incelemesi ve düzeltme döngüsü + geçmeli kapak: kanca kolu, duvar penceresi, takma ve sökme kuvveti + port düzeltme: ek pay, fiş gövdesi, elle açıklık + Toolbox: 18 vida tipi, Phillips / Pozidriv, eski DIN karşılıkları + malzeme kütüphanesi + proje dosyası + kutunun sabitlenmesi + kapak malzemesi + kart kenarı tutucu + DIN ray klipsi)
 
 **Analiz**
 - STEP (.step / .stp) yükleme: dosya seçme ya da sürükle-bırak
@@ -86,6 +86,11 @@ WCAG 2.2 AA renk ve odak belirteçleri, zorlanmış renk modu, klavyeyle tam kul
   aşmayacağı en kısa boydur. Kol kartın ve bileşenlerin üstünde biter, kapak dili kol yanlarında kesilir; yer
   yetmezse üst boşluk düzeltmesi önerilir. Enjeksiyonda kol çıkma açılıdır, pencereler yan maça ister
   (LID-SNAP-PROCESS); contalı kapakta ve metal kapakta hata verir. Pencereler teknik resim notunda ölçülüdür
+- Geçme kancası takma ve sökme kuvveti (V2.4): kol eğme kuvveti P = b·h²·E·ε/(6·l) (E kapak malzemesinin veri
+  sayfasındaki çekme modülü), takma kuvveti W = P·(μ + tan α)/(1 − μ·tan α) (giriş 30°), sökme kuvveti aynı formülle
+  45° tutma yüzünde; 90° kalıcı kanca kendiliğinden kilitlenir (Bayer). Sürtünme katsayısı malzeme çiftine göre Bayer
+  Tablo 3'ten alınır. Kuvvet kanca seçeneklerinde, inceleme bulgusunda (LID-SNAP-FORCE) ve teknik resim notunda üst
+  tahmin olarak yazılır. Kural dosyalarına `tensile_modulus_mpa` ve `tensile_modulus_src` eklendi
 - DFM kontrolleri: et kalınlığı aralığı, nozzle katı (FDM), takım yarıçapı ve cep derinliği (CNC),
   draft ve çöküntü riski (enjeksiyon), metal muhafazada RF uyarısı, duvardan geçen konnektörler
 - STEP (gövde + kapak, PCB ile aynı koordinatlarda) ve STL indirme
@@ -370,7 +375,8 @@ Dişli burçlar `web/rules/toolbox/inserts.json`: insert varyantları (boy, dı�
 | V2.0 | Kaynaklı DFM kural kataloğu, inceleme ve güvenli otomatik düzeltme döngüsü, katı modelde kenar işlemleri ve kalıp çıkma açısı, son inceleme, muafiyetler, DFM rapor paftası, freze takım çapı seçimi |
 | V2.1 | Toolbox 18 vida tipine: ISO 7047 bombeli havşa, ISO 7048 silindir, DIN 7985 (geri çekilmiş), ISO 10644 kombi vida (takılı pul), ISO 7051 bombeli havşa sac vidası; Phillips (H) / Pozidriv (Z) iz seçimi; eski DIN karşılıkları ve DIN numarasıyla arama |
 | V2.2 | Port düzeltme: açıklığa ek pay, karşı fiş gövdesi ölçüsü ve kayması; otomatik bulunmayan bileşene elle açıklık ekleme ve kaldırma; PORT-RECESS uyarısından düzeltme alanlarına geçiş |
-| **V2.3** | Geçmeli kapak: kapaktan inen incelen kanca kolları, gövde duvarında kanca pencereleri, kol yanlarında kesilen kapak dili; uzama, l/h ve yerleşim denetimi, yer yetmezse üst boşluk düzeltmesi; enjeksiyonda kol çıkma açısı, CNC'de freze çapına göre pencere; izin verilen geçme uzaması tek tabloda (DIN klipsi de kullanır); 7 yeni kural (135) |
+| V2.3 | Geçmeli kapak: kapaktan inen incelen kanca kolları, gövde duvarında kanca pencereleri, kol yanlarında kesilen kapak dili; uzama, l/h ve yerleşim denetimi, yer yetmezse üst boşluk düzeltmesi; enjeksiyonda kol çıkma açısı, CNC'de freze çapına göre pencere; izin verilen geçme uzaması tek tabloda (DIN klipsi de kullanır); 7 yeni kural (135) |
+| **V2.4** | Geçme kancası takma ve sökme kuvveti: kol eğme kuvveti ve W = P·(μ + tan α)/(1 − μ·tan α) (Bayer), sürtünme katsayısı malzeme çiftine göre (Bayer Tablo 3), kalıcı kancada kendiliğinden kilitlenme; 24 plastik kural dosyasına kaynaklı çekme modülü; kuvvet kanca seçeneklerinde, inceleme bulgusunda ve teknik resim notunda; 1 yeni kural (136) |
 
 ## Yerelde çalıştırma
 

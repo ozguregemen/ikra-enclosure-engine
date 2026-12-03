@@ -27,6 +27,8 @@
   "boss_outer_wall": 2,
   "fastening": "insert",
   "tensile_strength_mpa": 32,
+  "tensile_modulus_mpa": 1700,
+  "tensile_modulus_src": "Ensinger TECARAN ABS gri, ISO 527-2 (1 mm/dk)",
   "bearing_pressure_mpa": 26,
   "helicoil_length_d": 2,
   "thread_engagement_d": 2,

@@ -38,7 +38,7 @@ import { runDesignLoop, baseParams, AUTO_KEYS } from '../js/dfm/loop.js';
 import { defaultParams, libraryTypes, usesTapOverrun, hexCornerFit, computeDesign, paramHint, portAdjust } from '../js/design.js';
 import { treatmentFor, nutMaxTool, nutDogboneR, cncToolDiameter, concaveMinR, lidTubeDraft, stdCutterAtMost, bossRoot, cncDepthMachinable, stdCutterForDepth, cncCornerLimits } from '../js/treat.js';
 import * as fitsMod from '../js/fits.js';
-import { SNAP_STRAIN, SNAP_FALLBACK, snapAllow, armStrain, armLength } from '../js/snap.js';
+import { SNAP_STRAIN, SNAP_FALLBACK, snapAllow, armStrain, armLength, SNAP_FRICTION, SNAP_FRICTION_ROW, snapFriction, armForce, snapForce } from '../js/snap.js';
 
 const results = [];
 const check = (name, pass, detail = '') => results.push({ name, pass: !!pass, detail: String(detail).slice(0, 600) });
@@ -1420,6 +1420,67 @@ for (const [rid, extra] of cases) {
     nof?.level === 'info' && (nof.fixes || []).some((x) => x.key === 'lidMode' && x.value === 'snap') && !NO.design.snap, nof?.text);
   const din = allLoops[8]?.design?.mount?.info;
   check('v23: DIN klipsi izin verilen uzamayı aynı tablodan alır (PLA %2)', din && din.allow === snapAllow('pla').allow, din ? `izin ${din.allow}` : 'DIN yok');
+}
+
+// ---------- V2.4 Geçme kancası takma ve sökme kuvveti (Bayer: P = b·h²·E·ε/(6·l), W = P·(μ + tan α)/(1 − μ·tan α)) ----------
+{
+  const near = (a, b, e = 1e-6) => Math.abs(a - b) <= e;
+  const r1 = (v) => Math.round(v * 10) / 10;
+  check('v24: Bayer örneği (tip 2 kanca, PC): P = 9,5 × 3,28² × 1815 × 0,02 / (6 × 19) = 32,5 N; μ 0,6, α 30° → W = 58,5 N',
+    near(armForce(9.5, 3.28, 19, 1815, 2), 32.5, 0.05) && near(snapForce(32.5, 0.6, 30), 58.5, 0.1),
+    `${armForce(9.5, 3.28, 19, 1815, 2).toFixed(2)} N · ${snapForce(32.5, 0.6, 30).toFixed(2)} N`);
+  check('v24: sökme 45° tutma yüzünde W = P·(1 + μ)/(1 − μ); μ·tan α ≥ 1 ya da 90° tutma yüzünde kendiliğinden kilitlenir (Infinity)',
+    near(snapForce(10, 0.5, 45), 30, 1e-9) && snapForce(10, 0.3, 90) === Infinity && snapForce(10, 1, 45) === Infinity && snapForce(10, 0.3, 45) < Infinity, '');
+  const pcpc = snapFriction('pc', 'pc');
+  const abspc = snapFriction('abs', 'pc');
+  const pgpg = snapFriction('petg', 'petg');
+  const pompomh = snapFriction('pom', 'pomh');
+  const pgal = snapFriction('petg', 'al6061');
+  check('v24: sürtünme (Bayer Tablo 3): PC–PC 0,45–0,55 × 1,2; ABS–PC iki satırın zarfı; PETG–PETG PBT vekil, çarpan yok; POM-C–POM-H aynı plastik × 1,5; plastik–metal tablo değeri; metal kapakta veri yok',
+    near(pcpc.mu[0], 0.54) && near(pcpc.mu[1], 0.66) && /× 1,2/.test(pcpc.basis) && !pcpc.proxy &&
+    near(abspc.mu[0], 0.45) && near(abspc.mu[1], 0.65) && abspc.rows.includes('ABS') && abspc.rows.includes('PC') && /farklı/.test(abspc.basis) &&
+    near(pgpg.mu[0], 0.35) && near(pgpg.mu[1], 0.4) && pgpg.proxy && /çarpan yok/.test(pgpg.basis) &&
+    near(pompomh.mu[0], 0.3) && /× 1,5/.test(pompomh.basis) && near(pgal.mu[0], 0.35) && /metal/.test(pgal.basis) && snapFriction('al6061', 'abs') === null,
+    `${pcpc.mu} | ${abspc.mu} | ${pgpg.mu} ${pgpg.basis} | ${pompomh.mu} | ${pgal.mu}`);
+  check('v24: geçme tablosundaki her plastiğin Tablo 3 satırı var; satırlar tabloda tanımlı, aralıklar artan',
+    Object.keys(SNAP_STRAIN).filter((k) => !SNAP_STRAIN[k].metal).every((k) => SNAP_FRICTION_ROW[k]?.rows.every((r) => SNAP_FRICTION[r])) &&
+    Object.values(SNAP_FRICTION).every((v) => v.mu[0] > 0 && v.mu[1] >= v.mu[0] && v.mu[1] < 1), '');
+  const ids = ['fdm/abs', 'fdm/asa', 'fdm/pa12', 'fdm/pacf', 'fdm/pc', 'fdm/petg', 'fdm/petgcf', 'fdm/pla', 'cnc/abs', 'cnc/pa6', 'cnc/pa66', 'cnc/pc', 'cnc/peek',
+    'cnc/pei', 'cnc/pet', 'cnc/pmma', 'cnc/pom', 'cnc/pomh', 'cnc/pp', 'cnc/ptfe', 'cnc/pvc', 'cnc/uhmw', 'injection/abs', 'injection/pcabs'];
+  const rs = await Promise.all(ids.map((id) => rulesFor(id)));
+  const badE = rs.filter((r) => !(Number.isFinite(r.tensile_modulus_mpa) && r.tensile_modulus_mpa >= 300 && r.tensile_modulus_mpa <= 10000 &&
+    typeof r.tensile_modulus_src === 'string' && /ISO/.test(r.tensile_modulus_src)));
+  check('v24: plastik kural dosyalarının hepsinde çekme modülü (300–10000 MPa) ve ISO yöntemli kaynağı var', !badE.length, badE.map((r) => r.id).join(', '));
+
+  const petg = await rulesFor('fdm/petg');
+  const runS = (rules, extra = {}) => runDesignLoop(analysis, rules, { userParams: {} }, opts({ lidMode: 'snap', snapSpec: { release: 'releasable', count: 'auto' }, ...extra }));
+  const byR = (L, rule) => L.findings.filter((fd) => fd.rule === rule);
+  const S = runS(petg);
+  const sd = S.design.snap;
+  const F = sd?.force;
+  const per = sd ? sd.arms.map((a) => armForce(a.b, a.hRoot, a.l, petg.tensile_modulus_mpa, a.strain)) : [];
+  const winHi = per.reduce((s, P) => s + snapForce(P, F?.mu[1] ?? 0, 30), 0);
+  const woutLo = per.reduce((s, P) => s + snapForce(P, F?.mu[0] ?? 0, 45), 0);
+  const ff = byR(S, 'LID-SNAP-FORCE')[0];
+  check('v24: FDM PETG sökülebilir kanca: E 1500 MPa (Prusament), μ PBT vekil; takma toplamı kanca kuvvetlerinin toplamı, sökme takmadan büyük; LID-SNAP-FORCE bilgi',
+    F && F.E === 1500 && !F.lock && F.n === sd.count && near(F.win[1], r1(winHi), 0.051) && near(F.wout[0], r1(woutLo), 0.051) && F.wout[0] > F.win[1] &&
+    near(F.P[1], r1(Math.max(...per)), 0.051) && F.win[0] > 0 && F.win[1] >= F.win[0] && F.perWin[1] <= F.win[1] + 1e-9 &&
+    ff?.level === 'info' && /Takma kuvveti ≈/.test(ff.text) && /sökülür/.test(ff.text) && /üst tahmin/.test(ff.text) && RULES['LID-SNAP-FORCE']?.level === 'info',
+    F ? `takma ${F.win} N, sökme ${F.wout} N, P ${F.P} N, μ ${F.mu} · ${ff?.text}` : 'kuvvet yok');
+  const P = runS(petg, { snapSpec: { release: 'permanent', count: 'auto' } });
+  const pf = byR(P, 'LID-SNAP-FORCE')[0];
+  check('v24: kalıcı kanca (90°): takma kuvveti var, sökme kendiliğinden kilitlenir (wout yok)',
+    P.design.snap?.force?.lock === true && P.design.snap.force.wout === null && P.design.snap.force.win[1] > 0 && /kendiliğinden kilitlenir/.test(pf?.text || ''), pf?.text);
+  const MX = runS(petg, { lidRules: await rulesFor('fdm/abs') });
+  const mf = MX.design.snap?.force;
+  check('v24: karışık kapak (ABS kapak, PETG gövde): E kapak malzemesinden, μ iki satırın zarfı (0,35–0,65)',
+    mf && mf.E === 2081 && near(mf.mu[0], 0.35) && near(mf.mu[1], 0.65) && /farklı/.test(mf.basis), mf ? `${mf.E} ${mf.mu} ${mf.basis}` : 'kuvvet yok');
+  const NE = runS({ ...petg, tensile_modulus_mpa: undefined });
+  const nf = byR(NE, 'LID-SNAP-FORCE')[0];
+  check('v24: kural dosyasında çekme modülü yoksa kuvvet hesaplanmaz, LID-SNAP-FORCE bunu söyler; kanca planı değişmez',
+    !NE.design.snap?.force && nf?.level === 'info' && /hesaplanmadı/.test(nf.text) && JSON.stringify(NE.design.snap.arms) === JSON.stringify(sd.arms), nf?.text);
+  const AL = runS(await rulesFor('cnc/al6061'));
+  check('v24: metal kapakta kanca yok, kuvvet bulgusu da yok', !AL.design.snap?.force && !byR(AL, 'LID-SNAP-FORCE').length, '');
 }
 
 // ---------- Sonuç ----------

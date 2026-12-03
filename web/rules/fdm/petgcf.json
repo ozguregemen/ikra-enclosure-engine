@@ -27,6 +27,8 @@
   "boss_outer_wall": 1.6,
   "fastening": "insert",
   "tensile_strength_mpa": 38,
+  "tensile_modulus_mpa": 1340,
+  "tensile_modulus_src": "Bambu Lab PETG-CF TDS V2.0, basılı numune Z yönü (X-Y 2460 MPa), ISO 527",
   "bearing_pressure_mpa": 30,
   "thread_engagement_d": 2,
   "insert_temp_c": 255,

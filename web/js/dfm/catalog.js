@@ -35,6 +35,7 @@ const S = {
   hubsSnap: { title: 'How to design snap-fit joints for 3D printing, Hubs (Protolabs Network)', url: 'https://hubs.com/knowledge-base/how-design-snap-fit-joints-3d-printing' },
   bayerAti: { title: 'Snap Joints and Springs in Plastics (ATI 1119), Bayer AG', url: 'https://de.slideshare.net/slideshow/bayer-snap-joints/66789292' },
   snapTds: { title: 'Malzeme veri sayfaları, akma uzaması: Prusament PETG, ULTEM 1000, Ertalyte PET, Luran S, Victrex PEEK, Prusament / GEHR PLA (KAYNAKLAR [D1]–[D7])', url: '' },
+  snapModulus: { title: 'Malzeme veri sayfaları, çekme modülü: Ensinger, Röchling, Perspex, INEOS Styrolution, Covestro, Polymaker, Prusament, Bambu Lab (KAYNAKLAR [D1], [D8]–[D21])', url: '' },
   // CNC
   hubsCnc: { title: 'How to design parts for CNC machining, Hubs (Protolabs Network)', url: 'https://www.hubs.com/knowledge-base/how-design-parts-cnc-machining/' },
   hubsCncCost: { title: 'Reducing CNC machining costs: 13 design tips, Hubs (Protolabs Network)', url: 'https://www.hubs.com/knowledge-base/reducing-cnc-machining-costs-13-design-tips/' },
@@ -292,6 +293,9 @@ export const RULES = {
   'LID-SNAP-PROCESS': R('Geçme kancası ve penceresinin üretimi', 'kapak', ['cnc', 'injection'], 'info',
     'Duvardaki kanca penceresi çekme yönüne diktir: kalıpta yan maça, CNC\'de yan bağlama ister. Kanca dişinin tutma yüzü kapakta alt kesimdir: kalıpta dişin üstünde geçiş penceresi bırakan maça (pass-through) ya da eğik itici gerekir.',
     [S.ticona, S.fictivSnap], 'medium', 89),
+  'LID-SNAP-FORCE': R('Geçme kancası takma ve sökme kuvveti', 'kapak', ALL, 'info',
+    'Kapak takılırken kollar dişin duvara binen payı kadar esner. Kuvvet, kol eğme kuvveti P = b·h²·E·ε/(6·l) ile giriş rampasındaki sürtünmeden gelir: W = P·(μ + tan α)/(1 − μ·tan α); μ plastik–çelik tablosundan, aynı plastik çiftinde çarpanla. Sökmede α tutma yüzü açısıdır; μ·tan α ≥ 1 olduğunda (90° kalıcı kanca) geçme kendiliğinden kilitlenir. E veri sayfasındaki çekme modülüdür; Bayer\'in kullandığı sekant modül daha küçük olduğundan sonuç üst tahmindir.',
+    [S.bayerSnap, S.snapModulus], 'medium', 90),
   'LID-NO-SCREW': R('Kapak vidası yok', 'kapak', ALL, 'info',
     'Kapak vidaları montaj deliklerine bağlıysa ve delik yoksa kapak yalnızca geçmeyle tutunur; köşe vidaları bağımsız bir çözümdür.',
     [S.hubsInterlock, S.mitDfa], 'medium', 80),

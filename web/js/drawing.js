@@ -608,8 +608,9 @@ function baseSheet(ctx) {
   if (panelRows.length) n.push('Panel delikleri (E): merkez konumu duvar boyunca sıfır noktasından, Z gövde altından; D-deliklerde düzlük üstte. Lamba, parçanın panel kalınlığı sınırı için yerel et inceltmedir.');
   if (d.snap?.count) {
     const w0 = d.snap.windows[0];
+    const sf = d.snap.force;
     const ww = d.snap.windows.map((w) => `${w.side} ${d1(w.a0 - (w.axis === 0 ? d.cavity.min[1] : d.cavity.min[0]))}–${d1(w.a1 - (w.axis === 0 ? d.cavity.min[1] : d.cavity.min[0]))}`).join(', ');
-    n.push(`Geçme kancası pencereleri: ${d.snap.windows.length} × ${d1(w0.a1 - w0.a0)} × ${d1(w0.z1 - w0.z0)} mm, Z ${d1(w0.z0 - d.z.z0)}–${d1(w0.z1 - d.z.z0)} (gövde altından); duvar boyunca kavite köşesinden: ${ww}. Kanca dişi pencerenin üst kenarına oturur.`);
+    n.push(`Geçme kancası pencereleri: ${d.snap.windows.length} × ${d1(w0.a1 - w0.a0)} × ${d1(w0.z1 - w0.z0)} mm, Z ${d1(w0.z0 - d.z.z0)}–${d1(w0.z1 - d.z.z0)} (gövde altından); duvar boyunca kavite köşesinden: ${ww}. Kanca dişi pencerenin üst kenarına oturur.${sf ? ` Takma kuvveti ≈ ${d1(sf.win[0])}–${d1(sf.win[1])} N; ${sf.lock ? 'kalıcı kanca çekerek sökülemez' : `sökme ≈ ${d1(sf.wout[0])}–${d1(sf.wout[1])} N`} (tahmini üst değer, ilk parçada denenmeli).` : ''}`);
   }
   if (d.sealing) {
     const sg = d.sealing.groove;

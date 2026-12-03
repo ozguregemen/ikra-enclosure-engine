@@ -1,6 +1,6 @@
 # Kaynaklar
 
-[TASARIM-ALGORITMASI.md](TASARIM-ALGORITMASI.md) ve kural kataloğunda (`web/js/dfm/catalog.js`, 135 kural) atıf yapılan kaynaklar. Her girdi: anahtar, yayıncı, başlık, bağlantı, Ikra'da ne için kullanıldığı ve doğrulama durumu. Katalogdaki kaynak adlarının bu anahtarlarla eşlemesi sondaki "Katalog anahtarları" tablosundadır; uygulamada her bulgunun "Neden?" bölümü ve DFM rapor paftasının kaynak listesi aynı başlık ve bağlantıları gösterir.
+[TASARIM-ALGORITMASI.md](TASARIM-ALGORITMASI.md) ve kural kataloğunda (`web/js/dfm/catalog.js`, 136 kural) atıf yapılan kaynaklar. Her girdi: anahtar, yayıncı, başlık, bağlantı, Ikra'da ne için kullanıldığı ve doğrulama durumu. Katalogdaki kaynak adlarının bu anahtarlarla eşlemesi sondaki "Katalog anahtarları" tablosundadır; uygulamada her bulgunun "Neden?" bölümü ve DFM rapor paftasının kaynak listesi aynı başlık ve bağlantıları gösterir.
 
 **Doğrulama durumu.** Kurallar kaynaklardan çıkarıldıktan sonra ayrı bir doğrulama adımında kaynağın kendisiyle karşılaştırıldı.
 
@@ -154,18 +154,20 @@ Bir kaynağın bazı maddeleri doğrulanıp bazıları doğrulanmamışsa ayrın
 - **[K18]** Fictiv — *Injection Molding Specifications*. <https://www.fictiv.com/specifications/injection-molding>
   Kullanım: malzemelere göre çekme payları (sonraki tolerans kuralları için). Durum: kontrol edilmedi.
 - **[K19]** Bayer MaterialScience (Covestro) — *Snap-Fit Joints for Plastics: A Design Guide* (MIT ders kopyası). <https://fab.cba.mit.edu/classes/S62.12/people/vernelle.noel/Plastic_Snap_fit_design.pdf>
-  Kullanım: incelen konsol (tasarım tipi 2, h → h/2) y = 1,09·ε·l²/h, sabit kesit y = 0,67·ε·l²/h; örnekte giriş açısı 30°; kök radyüsü R/h ≈ 0,6'dan sonra kazanç azdır, kalın kök çöküntü yapar, en az 0,015 in (0,38 mm); Tablo 2'de PC/ABS %2,5; takma kuvveti W = P·(μ + tan α)/(1 − μ·tan α) (LID-SNAP-STRAIN, MNT-DIN-SNAP). Durum: doğrulandı (V2.3, PDF metni okundu).
+  Kullanım: incelen konsol (tasarım tipi 2, h → h/2) y = 1,09·ε·l²/h, sabit kesit y = 0,67·ε·l²/h; örnekte giriş açısı 30°; kök radyüsü R/h ≈ 0,6'dan sonra kazanç azdır, kalın kök çöküntü yapar, en az 0,015 in (0,38 mm); Tablo 2'de PC/ABS %2,5 (LID-SNAP-STRAIN, MNT-DIN-SNAP). Kol eğme kuvveti P = b·h²·E_s·ε/(6·l) (Tablo 1, dikdörtgen kesit; E_s sekant modülü); takma kuvveti W = P·(μ + tan α)/(1 − μ·tan α), ayırma kuvveti aynı formülde tutma yüzü açısıyla; μ·tan α ≥ 1'de geçme kendiliğinden kilitlenir; örnek: P 32,5 N, μ 0,5 × 1,2 = 0,6, α 30° → W 58,5 N. Tablo 3 sürtünme katsayıları: plastik–çelik aralıkları; aynı plastik çiftinde çarpan (PE sert × 2; PP, POM, PA × 1,5; PS, PC, PMMA, ABS, PE esnek × 1,2; PVC × 1); iki farklı plastikte değer eşit ya da biraz düşüktür (LID-SNAP-FORCE). Durum: doğrulandı (V2.3, PDF metni okundu; V2.4'te kuvvet formülleri, örnek ve Tablo 3 okundu).
 - **[K20]** Covestro — *Engineering Polymers Part and Mold Design: Thermoplastics, A Design Guide*. <https://solutions.covestro.com/-/media/covestro/solution-center/brands/downloads/imported/1557214249.pdf>
   Kullanım: kullanılmadı. Durum: açılamadı (HTTP 403); kural kaynağı yapılmadı.
 - **[K21]** Bayer AG — *Snap Joints and Springs in Plastics* (ATI 1119, SlideShare kopyası). <https://de.slideshare.net/slideshow/bayer-snap-joints/66789292>
   Kullanım: Tablo 1, 23 °C'de bir kez takılan geçmede izin verilen uzama (PP, POM %6; PE %8; PA kuru %4; PVC %2; ABS %2,5; PC %4); sık sökülüp takılan geçmede bu değerin ≈ %60'ı; tabloda olmayan malzemede yarı kristal ≈ akma uzaması, amorf ≈ akma uzamasının %70'i, cam elyaflı ≈ kopma uzamasının %50'si; l/h < 5'te kayma şekil değiştirmesi (LID-SNAP-STRAIN, LID-SNAP-LH, LID-SNAP-MATERIAL, MNT-DIN-SNAP). Durum: doğrulandı (V2.3, metin okundu).
 
-## Malzeme veri sayfaları (geçme uzaması, V2.3)
+## Malzeme veri sayfaları (geçme uzaması V2.3, çekme modülü V2.4)
 
 ATI 1119 Tablo 1'de [K21] bulunmayan malzemelerde izin verilen geçme uzaması veri sayfasındaki akma uzamasından ATI 1119 kuralıyla türetilir: yarı kristal ≈ εy, amorf ≈ 0,7 εy. Değerler `web/js/snap.js` `SNAP_STRAIN` tablosundadır; katalogda tek kaynak (`snapTds`) olarak anılır.
 
+V2.4'te geçme kancasının takma ve sökme kuvveti için plastik kural dosyalarına çekme modülü (`tensile_modulus_mpa`) ve kaynağı (`tensile_modulus_src`) eklendi. FDM filamentlerinde basılı numune değeri alınır: Z yönünde çekme değeri verilmişse o (kanca kolu Z yönünde yükselir), yoksa yatay basılı numune. CNC ve enjeksiyon malzemelerinde ISO 527 çekme modülü kullanılır. Bu kaynaklar katalogda tek kaynak (`snapModulus`) olarak anılır. Alüminyumda değer yoktur, çünkü metal kapakta esnek kanca yapılmaz.
+
 - **[D1]** Prusa Polymers — *Prusament PETG teknik veri sayfası*. <https://storage.googleapis.com/prusa3d-content-prod-14e8-wordpress-prusament-prod/2023/10/9f8d2165-tds_prusament-petg_n_en.pdf>
-  Kullanım: basılı numunede akma uzaması %5,1 (ISO 527-1) → PETG 0,7 × 5,1 ≈ %3,5. Durum: doğrulandı.
+  Kullanım: basılı numunede akma uzaması %5,1 (ISO 527-1) → PETG 0,7 × 5,1 ≈ %3,5; çekme modülü yatay basılı numunede 1,5 GPa (dikey 1,6 GPa, ISO 527-1) → PETG E 1500 MPa (V2.4, LID-SNAP-FORCE). Durum: doğrulandı.
 - **[D2]** SABIC — *ULTEM 1000 (PEI) veri sayfası* (Protolabs kopyası). <https://www.protolabs.com/media/cpkl05ij/ultem-1000-natural.pdf>
   Kullanım: akma uzaması %6 (ISO 527, 50 mm/dk; ASTM D638'de %7) → PEI 0,7 × 6 = %4,2. Durum: doğrulandı.
 - **[D3]** Mitsubishi Chemical Advanced Materials — *Ertalyte PET-P veri sayfası*. <https://www.mcam.com/mam/51036/Bronymec-GEP-Ertalyte%C2%AE%20PET-P_en_US.pdf>
@@ -178,6 +180,34 @@ ATI 1119 Tablo 1'de [K21] bulunmayan malzemelerde izin verilen geçme uzaması v
   Kullanım: basılı numunede akma uzaması %2,9 → PLA 0,7 × 2,9 ≈ %2 (düşük olan seçildi). Durum: kontrol edilmedi (PDF yazı tipi kodlaması okunamadı).
 - **[D7]** GEHR — *ECO-FIL-A-GEHR PLA teknik veri sayfası* (NatureWorks Ingeo). <https://cdn.shopify.com/s/files/1/0672/7306/4714/files/ECO-FIL-A-GEHR-PLA_en.pdf>
   Kullanım: akma uzaması %5 (ISO 527); PLA için ikinci değer, düşük olan [D6] kullanılır. Durum: doğrulandı.
+- **[D8]** Ensinger — *Yarı mamul ürün sayfaları, teknik değerler* (TECAFORM AH ve AD, TECAMID 6, 66 ve 12, TECANAT, TECADUR PET, TECAPEI, TECAPEEK, TECARAN ABS). <https://www.ensingerplastics.com/en/shapes/acetal-tecaform-ah-natural>; diğer sayfalar aynı dizinde: `acetal-tecaform-ad-natural-`, `pa6-tecamid-6-natural`, `pa66-tecamid-66-natural`, `pa12-tecamid-12-natural`, `polycarbonate-tecanat-natural`, `polyester-tecadur-pet-natural`, `tecapei-natural`, `peek-tecapeek-natural`, `tecaran-abs-grey`.
+  Kullanım: çekme modülü (DIN EN ISO 527-2, 1 mm/dk): POM-C 2800, POM-H 3400, PA6 3300, PA66 3500, PC 2200, PET 3300, PEI 3200, PEEK 4200, ABS 1700 MPa (CNC kural dosyaları); PA12 1800 MPa, FDM PA12 için vekil (basılı numune verisi bulunamadı). Durum: doğrulandı (V2.4, sayfa metni okundu).
+- **[D9]** Ensinger — *TECAFLON PTFE veri sayfası* (10/05, üçüncü taraf kopyası). <https://hisse-et-oh.com/store/medias/sailing/5f9/c41/d63/original/5f9c41d639819f7e183d79a3.pdf>
+  Kullanım: çekme elastisite modülü 700 MPa (ISO 527 / ASTM D638) → CNC PTFE. Durum: doğrulandı (PDF metni okundu; güncel ürün sayfasında değer bulunamadı).
+- **[D10]** Ensinger — *PE 1000 veri sayfası*. <https://www.ensingerplastics.com/-/media/ensinger/files/document-teaser-files/uk-documents/datasheet-pe1000-en.ashx>
+  Kullanım: çekme elastisite modülü 680 MPa (DIN EN ISO 527) → CNC UHMW-PE. Durum: doğrulandı.
+- **[D11]** Röchling — *Polystone P homopolymer natural pressed, Technical Data Sheet (EN)*. <https://www.roechling.com/fileadmin/assets/10/10/Polystone%C2%AE%20P%20homopolymer%20natural%20pressed%20%E2%80%93%20Technical%20Data%20Sheet%20(EN)%20%5B591010%5D.pdf>
+  Kullanım: çekme elastisite modülü > 1500 MPa (DIN EN ISO 527) → CNC PP 1500 MPa (alt sınır). Durum: doğrulandı.
+- **[D12]** Röchling — *Trovidur EC-N, Technical Data Sheet (EN)*. <https://www.roechling.com/fileadmin/assets/40/37/Trovidur%C2%AE%20EC-N%20-%20ASTM%20%E2%80%93%20Technical%20Data%20Sheet%20(EN)%20%5B753740%5D.pdf>
+  Kullanım: çekme elastisite modülü 3000 MPa (DIN EN ISO 527) → CNC PVC. Durum: doğrulandı.
+- **[D13]** Perspex — *Perspex Acrylic Typical Physical Properties*. <https://www.perspex.co.uk/Perspex/media/General/technical-library/Typical%20Physical%20Properties/Perspex-Acrylic-Typical-Physical-Properties.pdf>
+  Kullanım: eğilme modülü 3210 MPa (ISO 178, 2 mm/dk); çekme modülü verilmediği için CNC PMMA'da vekil. Durum: doğrulandı.
+- **[D14]** INEOS Styrolution — *Terluran GP-35 veri sayfası* (plasticker kopyası). <https://plasticker.de/docs/recybase/40629_1772783736.pdf>
+  Kullanım: çekme modülü 2300 MPa (ISO 527) → enjeksiyon ABS. Durum: doğrulandı.
+- **[D15]** Covestro — *Bayblend T85 XF teknik veri sayfası*. <https://customer.covestro.com/api/product/v1/tds/00942879-bayblend-en-ep-hkkohcls/document>
+  Kullanım: çekme modülü 2300 MPa (ISO 527-1,-2, 1 mm/dk) → enjeksiyon PC/ABS. Durum: doğrulandı.
+- **[D16]** Polymaker — *PolyLite ABS teknik veri sayfası* (wiki). <https://wiki.polymaker.com/polymaker-products/more-about-our-products/documents/technical-data-sheets/abs-asa/polylite-tm-abs>
+  Kullanım: basılı numunede Young modülü X-Y 2246,6 MPa, Z 2080,9 MPa (ISO 527) → FDM ABS 2081 MPa (Z). Durum: doğrulandı.
+- **[D17]** Prusa Polymers — *Prusament ASA teknik veri sayfası* (Almanca). <https://storage.googleapis.com/prusa3d-content-prod-14e8-wordpress-prusament-prod/2024/05/86987011-tds_prusament-asa_2024_de.pdf>
+  Kullanım: çekme modülü yatay basılı numunede 1,6 GPa, dikey 1,7 GPa (ISO 527-1) → FDM ASA 1600 MPa. Durum: doğrulandı.
+- **[D18]** Prusa Polymers — *Prusament PC Blend teknik veri sayfası* (Çekçe, bayi kopyası). <https://www.materialpro3d.cz/user/related_files/technicky-list-prusament_pcblend.pdf>
+  Kullanım: çekme modülü yatay basılı numunede 1,9 GPa, dikey 2,0 GPa (ISO 527-1) → FDM PC 1900 MPa. Durum: doğrulandı.
+- **[D19]** Polymaker — *Fiberon PA6-CF20 teknik veri sayfası V1.0*. <https://fiberon.polymaker.com/wp-content/uploads/TDS_FIBERON-PA6-CF20_V1.0_EN.pdf>
+  Kullanım: kuru basılı numunede Young modülü Z 3759,5 MPa, X-Y 8636,5 MPa (ISO 527) → FDM PA-CF 3760 MPa (Z). Durum: kontrol edilmedi (PDF'te değerler etiketlerden ayrı akışta; eşleme tablo sırasından yapıldı, X-Y değeri ürün sayfasındaki "8,6 GPa üstü" ifadesiyle uyumlu).
+- **[D20]** Bambu Lab — *PETG-CF teknik veri sayfası*. <https://cdn.shopify.com/s/files/1/0380/5149/files/Bambu_PETG-CF_Technical_Data_Sheet.pdf>
+  Kullanım: basılı numunede Young modülü X-Y 2460 MPa, Z 1340 MPa (ISO 527) → FDM PETG-CF 1340 MPa (Z). Durum: doğrulandı.
+- **[D21]** Bambu Lab — *PLA Basic teknik veri sayfası*. <https://cdn.shopify.com/s/files/1/0380/5149/files/Bambu_PLA_Basic_Technical_Data_Sheet.pdf>
+  Kullanım: basılı numunede Young modülü X-Y 2680 MPa, Z 2160 MPa (ISO 527) → FDM PLA 2160 MPa (Z). Durum: doğrulandı.
 
 ## Elektronik muhafaza, IP ve güvenlik
 
@@ -421,8 +451,11 @@ V2.1 inceleme düzeltmeleri: DIN 7985 M2 uç no. PH1 (boltport [T11]: no. 1, m H
 | Standartlar | N1 `vdi2230`, N2 `iso273`, N3 `en60715`, N4 `isoScrews`, N5 `din974`, N6 `iec60529`, N7 `galvanic`, N8 `materialTds` |
 | Bağlantı elemanı (V2.1) | T1 `iso7047` (FAS-CSK), T4 `iso10644` (FAS-WASHER) |
 | Malzeme veri sayfaları (V2.3) | D1–D7 `snapTds` (LID-SNAP-STRAIN, LID-SNAP-MATERIAL, MNT-DIN-SNAP) |
+| Malzeme veri sayfaları (V2.4) | D1, D8–D21 `snapModulus` (LID-SNAP-FORCE) |
 
 ## Sürüm geçmişi
+
+- **V2.4 (Aralık 2026):** geçme kancası takma ve sökme kuvveti için kaynaklar. [K19] kullanımı kol eğme kuvveti P, takma ve ayırma kuvveti W, kendiliğinden kilitlenme ve Tablo 3 sürtünme katsayılarıyla genişletildi (LID-SNAP-FORCE). Kural dosyalarındaki çekme modülleri için [D1] kullanımı genişletildi, [D8]–[D21] eklendi ([D19] kontrol edilmedi). Katalogda `snapModulus` kaynağı eklendi (136 kural).
 
 - **V2.3 (Aralık 2026):** geçmeli kapak için kaynaklar. [F22] Hubs, [F23] Fictiv ve [K19] Bayer kılavuzu doğrulandı ve kullanımları geçme kancası kurallarıyla genişletildi. [K21] Bayer ATI 1119 eklendi (izin verilen uzama tablosu, sık sökme azaltması, l/h sınırı). Malzeme veri sayfaları bölümü eklendi ([D1]–[D7]; [D4]–[D6] kontrol edilmedi). Katalogda `hubsSnap`, `bayerAti` ve `snapTds` kaynakları eklendi (135 kural).
 

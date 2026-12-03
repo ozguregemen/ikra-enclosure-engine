@@ -27,6 +27,8 @@
   "boss_outer_wall": 1.6,
   "fastening": "insert",
   "tensile_strength_mpa": 35,
+  "tensile_modulus_mpa": 2160,
+  "tensile_modulus_src": "Bambu Lab PLA Basic TDS, basılı numune Z yönü (X-Y 2680 MPa), ISO 527",
   "bearing_pressure_mpa": 30,
   "thread_engagement_d": 2,
   "insert_temp_c": 225,

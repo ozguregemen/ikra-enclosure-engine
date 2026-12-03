@@ -27,6 +27,8 @@
   "boss_outer_wall": 2,
   "fastening": "helicoil",
   "tensile_strength_mpa": 75,
+  "tensile_modulus_mpa": 3210,
+  "tensile_modulus_src": "Perspex dökme akrilik tipik özellikleri: eğilme modülü ISO 178 (çekme modülü verilmemiş)",
   "bearing_pressure_mpa": 30,
   "helicoil_length_d": 2,
   "thread_engagement_d": 2,

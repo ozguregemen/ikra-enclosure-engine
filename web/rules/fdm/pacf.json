@@ -27,6 +27,8 @@
   "boss_outer_wall": 1.6,
   "fastening": "insert",
   "tensile_strength_mpa": 35,
+  "tensile_modulus_mpa": 3760,
+  "tensile_modulus_src": "Polymaker Fiberon PA6-CF20 TDS V1.0, basılı numune kuru Z yönü (X-Y 8637 MPa), ISO 527; değer tablo sırasından okundu, doğrulanmadı",
   "bearing_pressure_mpa": 40,
   "thread_engagement_d": 2,
   "insert_temp_c": 300,

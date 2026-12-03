@@ -27,6 +27,8 @@
   "boss_outer_wall": 1.6,
   "fastening": "insert",
   "tensile_strength_mpa": 41,
+  "tensile_modulus_mpa": 1900,
+  "tensile_modulus_src": "Prusament PC Blend TDS v1.1, basılı numune yatay (dikey 2,0 GPa), ISO 527-1",
   "bearing_pressure_mpa": 35,
   "thread_engagement_d": 2,
   "insert_temp_c": 285,

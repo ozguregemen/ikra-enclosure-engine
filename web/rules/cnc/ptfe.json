@@ -27,6 +27,8 @@
   "boss_outer_wall": 2.5,
   "fastening": "helicoil",
   "tensile_strength_mpa": 22,
+  "tensile_modulus_mpa": 700,
+  "tensile_modulus_src": "Ensinger TECAFLON PTFE veri sayfası (10/05), ISO 527",
   "bearing_pressure_mpa": 5,
   "helicoil_length_d": 2.5,
   "thread_engagement_d": 2,

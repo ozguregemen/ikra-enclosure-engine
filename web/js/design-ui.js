@@ -444,10 +444,13 @@ export function createDesignUI({ viewer, ui }) {
     const relText = sp.release === 'permanent'
       ? 'Kalıcı kanca bir kez takılır; söküm için pencereden diş içeri itilir.'
       : 'Sökülebilir kanca 45° tutma yüzüyle kapak çekilerek açılır; izin verilen uzama sık söküm için %60\'a indirilir.';
+    const F = si?.force;
+    const rng = (v) => (Math.abs(v[1] - v[0]) < 0.05 ? fx(v[0]) : `${fx(v[0])}–${fx(v[1])}`);
+    const forceText = !F ? '' : ` Takma ≈ ${rng(F.win)} N, ${F.lock ? 'çekerek sökülemez' : `sökme ≈ ${rng(F.wout)} N`} (tahmini üst değer).`;
     $('#snap-desc').textContent = !si ? relText
       : !si.count ? `Kanca yerleşmedi. ${relText}`
         : `${si.count} kanca (${si.sides.join(', ')}) · kol ${f2(w.b)} × ${w.taper ? `${f2(w.hRoot)}→${f2(w.hTip)}` : f2(w.hRoot)} × ${f2(w.l)} mm, diş ${f2(w.e)} mm · ` +
-          `uzama %${f2(w.strain)} / izin %${f2(al.allow)}${al.factors.length ? ` (${al.factors.map((q) => q.label).join(', ')})` : ''}. ${relText}`;
+          `uzama %${f2(w.strain)} / izin %${f2(al.allow)}${al.factors.length ? ` (${al.factors.map((q) => q.label).join(', ')})` : ''}.${forceText} ${relText}`;
   }
   $('#snap-release').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-snap-release]');
@@ -539,6 +542,7 @@ export function createDesignUI({ viewer, ui }) {
     r.max_service_temp_c ? `sürekli kullanım ≈ <b>${r.max_service_temp_c} °C</b>${r.hdt_c ? ` (HDT ${r.hdt_c} °C)` : ''}` : null,
     r.density_g_cm3 ? `yoğunluk <b>${String(r.density_g_cm3).replace('.', ',')}</b> g/cm³` : null,
     r.tensile_strength_mpa ? `çekme <b>${r.tensile_strength_mpa} MPa</b>${r.process === 'fdm' ? ' (katman yönü dahil)' : ''}` : null,
+    r.tensile_modulus_mpa ? `çekme modülü <b>${nf0.format(r.tensile_modulus_mpa)} MPa</b>` : null,
     r.cte_um_mk ? `ısıl genleşme ${r.cte_um_mk} µm/m·K` : null,
     Number.isFinite(r.moisture_pct) ? `su emme %${String(r.moisture_pct).replace('.', ',')}` : null,
     r.tolerance ? `genel tolerans ±${String(r.tolerance.general).replace('.', ',')} mm` : null,

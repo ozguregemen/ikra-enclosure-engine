@@ -28,6 +28,8 @@
   "boss_outer_wall": 2,
   "fastening": "tapped",
   "tensile_strength_mpa": 66,
+  "tensile_modulus_mpa": 2800,
+  "tensile_modulus_src": "Ensinger TECAFORM AH, ISO 527-2 (1 mm/dk)",
   "bearing_pressure_mpa": 35,
   "helicoil_length_d": 2,
   "thread_engagement_d": 2,
