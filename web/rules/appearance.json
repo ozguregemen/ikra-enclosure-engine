@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "aciklama": "3B önizlemede gövde ve kapağın malzemeye göre varsayılan görünümü (yalnızca görsel; katı modele, BOM'a ve hesaplara girmez). Anahtar kural setinin kimliği (süreç/malzeme). color: sRGB onaltılık; roughness 0 (ayna) – 1 (mat); metalness 0 (plastik) – 1 (metal); opacity 1 opak, küçüldükçe saydam. Renk kuralı: polimerin katkısız (doğal) rengi; karbon fiber katkılı malzemeler siyah; alüminyum metal; doğal hâli saydam olanlar (PC, PMMA) saydam, yarı saydam olanlar (PETG, PP, PEI) yarı saydam. Renkler temsilîdir: filaman ve levha rengi tedarikçiye ve siparişe göre değişir; src: doğal rengin okunduğu kaynak (docs/KAYNAKLAR.md [V1]–[V6]), src olmayan kayıtlar temsilîdir. surface: üretim yönteminin yüzeyi; malzeme kaydında yoksa sürecin varsayılanı (processes). layers: FDM katman izi (ölçek: kural setindeki process_params.layer_height, yoksa surfaces.layers.scale); plain: talaşlı işlenmiş düz yüzey; brushed: fırçalanmış metal (ölçek: iz aralığı); texture: kalıp dokusu, ince mat kum (ölçek: tane boyu). Desen yakından görünür, uzaklaştıkça söner.",
+  "surfaces": {
+    "layers": { "label": "FDM katman izi", "scale": 0.2 },
+    "plain": { "label": "Talaşlı işlenmiş, düz" },
+    "brushed": { "label": "Fırçalanmış metal", "scale": 0.05 },
+    "texture": { "label": "Kalıp dokusu (ince mat)", "scale": 0.15 }
+  },
+  "processes": { "fdm": "layers", "cnc": "plain", "injection": "texture" },
+  "materials": {
+    "fdm/pla": { "color": "#eeece3", "roughness": 0.42, "metalness": 0, "opacity": 1, "note": "doğal: kırık beyaz" },
+    "fdm/petg": { "color": "#dce8ea", "roughness": 0.3, "metalness": 0, "opacity": 0.82, "note": "doğal: yarı saydam" },
+    "fdm/abs": { "color": "#ebe3cc", "roughness": 0.5, "metalness": 0, "opacity": 1, "note": "doğal: fildişi" },
+    "fdm/asa": { "color": "#e6e0cf", "roughness": 0.55, "metalness": 0, "opacity": 1, "note": "doğal: fildişi, mat" },
+    "fdm/pc": { "color": "#e3ebee", "roughness": 0.3, "metalness": 0, "opacity": 0.75, "note": "doğal: yarı saydam" },
+    "fdm/pa12": { "color": "#ece8dc", "roughness": 0.6, "metalness": 0, "opacity": 1, "note": "doğal: kırık beyaz, mat" },
+    "fdm/pacf": { "color": "#2a2c2f", "roughness": 0.78, "metalness": 0, "opacity": 1, "note": "karbon fiber katkılı: siyah, mat" },
+    "fdm/petgcf": { "color": "#2e3033", "roughness": 0.72, "metalness": 0, "opacity": 1, "note": "karbon fiber katkılı: siyah, mat" },
+    "cnc/pom": { "color": "#f3f1ea", "roughness": 0.35, "metalness": 0, "opacity": 1, "note": "doğal: beyaz", "src": "V1" },
+    "cnc/pomh": { "color": "#f1eee4", "roughness": 0.3, "metalness": 0, "opacity": 1, "note": "doğal: beyaz" },
+    "cnc/pa6": { "color": "#efe7d4", "roughness": 0.45, "metalness": 0, "opacity": 1, "note": "doğal: fildişi", "src": "V3" },
+    "cnc/pa66": { "color": "#ede5d0", "roughness": 0.45, "metalness": 0, "opacity": 1, "note": "doğal: fildişi", "src": "V4" },
+    "cnc/pet": { "color": "#f4f3ee", "roughness": 0.3, "metalness": 0, "opacity": 1, "note": "doğal: beyaz" },
+    "cnc/peek": { "color": "#cdb58e", "roughness": 0.38, "metalness": 0, "opacity": 1, "note": "doğal: bej", "src": "V2" },
+    "cnc/pei": { "color": "#c47f2a", "roughness": 0.2, "metalness": 0, "opacity": 0.85, "note": "doğal: kehribar, yarı saydam", "src": "V6" },
+    "cnc/ptfe": { "color": "#f5f4ef", "roughness": 0.55, "metalness": 0, "opacity": 1, "note": "doğal: beyaz, mumsu", "src": "V5" },
+    "cnc/uhmw": { "color": "#f1f1ec", "roughness": 0.5, "metalness": 0, "opacity": 1, "note": "doğal: beyaz, mumsu" },
+    "cnc/pp": { "color": "#ebe8dd", "roughness": 0.45, "metalness": 0, "opacity": 0.9, "note": "doğal: sütlü, yarı saydam" },
+    "cnc/pc": { "color": "#e6eef2", "roughness": 0.08, "metalness": 0, "opacity": 0.45, "note": "doğal: saydam", "src": "V6" },
+    "cnc/pmma": { "color": "#e8f2f5", "roughness": 0.04, "metalness": 0, "opacity": 0.35, "note": "doğal: saydam", "src": "V6" },
+    "cnc/pvc": { "color": "#5c6468", "roughness": 0.4, "metalness": 0, "opacity": 1, "note": "yaygın levha rengi: koyu gri" },
+    "cnc/abs": { "color": "#e9e1c9", "roughness": 0.45, "metalness": 0, "opacity": 1, "note": "doğal: fildişi" },
+    "cnc/al6061": { "color": "#cfd3d8", "roughness": 0.33, "metalness": 1, "opacity": 1, "surface": "brushed", "note": "alüminyum, işlenmiş ve fırçalanmış" },
+    "injection/abs": { "color": "#e8e0c8", "roughness": 0.6, "metalness": 0, "opacity": 1, "note": "doğal: fildişi, dokulu" },
+    "injection/pcabs": { "color": "#e4dfd2", "roughness": 0.6, "metalness": 0, "opacity": 1, "note": "doğal: krem, dokulu" }
+  }
+}

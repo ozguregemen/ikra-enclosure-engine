@@ -28,6 +28,7 @@ import { runInstant, instantPorts, minHolesKept, INSTANT_BUDGET, INSTANT_KEYS } 
 import { reviewBuild, summarize, toFinding, mergeBuildFindings, staleWaivers, applyWaiver } from './dfm/review.js';
 import { ruleInfo } from './dfm/catalog.js';
 import { treatmentFor } from './treat.js';
+import { appearanceFor } from './appearance.js';
 
 const $ = (sel) => document.querySelector(sel);
 const nf2 = new Intl.NumberFormat('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -217,6 +218,8 @@ export function createDesignUI({ viewer, ui }) {
     edgeHold: 'auto', // kart kenarı tutucu: auto (delik yoksa) / on / off
     encloseOverrides: new Map(), // partId → true (kutunun içine al) / false (duvardan çıkar)
     lidRules: null,
+    appearance: undefined, // appearance.json: malzemeye göre 3B görünüm; null = yüklenemedi (tema rengi)
+    appearanceKey: null, // görüntüleyiciye son verilen görünüm (değişmedikçe yeniden kurulmaz)
     tolEdit: 'body', // tolerans kartında düzenlenen malzeme: gövde / kapak
     tolOverrides: loadTolOverrides(),
     locks: new Set(), // kullanıcının yazdığı (kilitli) anahtarlar: tasarım döngüsü bunları değiştirmez
@@ -250,7 +253,19 @@ export function createDesignUI({ viewer, ui }) {
     if (!state.index) state.index = await getJson('rules/index.json', 'Kural listesi yüklenemedi.');
     if (!state.sealingIndex) state.sealingIndex = await getJson('rules/sealing.json', 'Sızdırmazlık kuralları yüklenemedi.');
     await loadToolbox();
+    // Görünüm yalnızca görseldir: tablo yüklenemezse sessizce tema rengine dönülür
+    if (state.appearance === undefined) state.appearance = await getJson('rules/appearance.json', '').catch(() => null);
     return state.index;
+  }
+
+  /** Malzemeye göre 3B görünüm: gövde kural setinden, kapak ayrı malzemeyse kendi kural setinden */
+  function syncAppearance() {
+    const base = appearanceFor(state.appearance, state.rules);
+    const lid = state.lidSel && state.lidRules ? appearanceFor(state.appearance, state.lidRules) : base;
+    const key = JSON.stringify([base, lid]);
+    if (key === state.appearanceKey) return;
+    state.appearanceKey = key;
+    viewer.setAppearance({ base, lid });
   }
 
   async function loadToolbox() {
@@ -2157,6 +2172,7 @@ export function createDesignUI({ viewer, ui }) {
     renderFinal();
     renderOutputs();
     renderViewerState();
+    syncAppearance();
   }
 
   function announceStatus() {
@@ -3098,7 +3114,7 @@ export function createDesignUI({ viewer, ui }) {
     state.result = { ...msg, design: rd, geomKey: job.key, buildMs: Number.isFinite(msg.buildMs) ? msg.buildMs : performance.now() - job.t0, treatErr: job.treatErr, forced: job.force };
     // Oluşturma sürerken geometriyi değiştirmeyen bir seçim (yıldız izi, tip, malzeme) yapıldıysa son tasarımın elemanları gösterilir
     const vp = viewerParts(isCurrent() ? state.design : d);
-    viewer.setEnclosure(msg.meshes, { explodeOffset: Math.max(d.outer.H * 0.75, 10), ...vp });
+    viewer.setEnclosure(msg.meshes, vp);
     state.shownParts = JSON.stringify(vp);
     const first = state.firstBuild;
     if (first) viewer.setView('iso');

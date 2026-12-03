@@ -420,6 +420,8 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100v
 .app-version { font: var(--fs-xs) var(--mono); color: var(--text-2); white-space: nowrap; }
 .review-toggle { display: none; }
 .review-toggle .count-badge { margin-left: 2px; }
+/* Anında tasarım: üst çubukta birincil eylem; dar ekranda da adıyla görünür (bulunabilirlik) */
+.instant-top { flex: none; }
 
 /* ---------- Çalışma alanı ---------- */
 .workspace {
@@ -472,8 +474,8 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100v
 .lead b { color: var(--text); font-weight: 600; }
 .next-btn { margin-top: 2px; }
 /* Anında tasarım: gereksinimler aşamasındaki düğme, tasarım başlığındaki düğme ve karar özeti */
-.instant-box { display: grid; gap: 6px; margin-top: var(--sp-1); }
-.instant-box .btn, .sp-act { gap: 6px; }
+.instant-hint { margin-top: var(--sp-1); }
+.sp-act, .instant-top { gap: 6px; }
 .sp-act { margin-left: auto; align-self: center; }
 .instant-report { display: grid; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3) var(--sp-3); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: var(--r-md); background: var(--surface); }
 .instant-report[hidden] { display: none; }
@@ -1084,6 +1086,7 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 1; }
   .review-close { display: inline-grid; }
   .review-toggle { display: inline-flex; }
   .appbar .label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .appbar .instant-top .label { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip-path: none; }
   .appbar .btn.sm { padding: 0 8px; }
   .project-title { max-width: 180px; }
 }

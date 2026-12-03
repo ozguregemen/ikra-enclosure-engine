@@ -209,6 +209,23 @@ V2.4'te geçme kancasının takma ve sökme kuvveti için plastik kural dosyalar
 - **[D21]** Bambu Lab — *PLA Basic teknik veri sayfası*. <https://cdn.shopify.com/s/files/1/0380/5149/files/Bambu_PLA_Basic_Technical_Data_Sheet.pdf>
   Kullanım: basılı numunede Young modülü X-Y 2680 MPa, Z 2160 MPa (ISO 527) → FDM PLA 2160 MPa (Z). Durum: doğrulandı.
 
+## Malzeme görünümü (V2.6, yalnızca 3B önizleme)
+
+Bu kaynaklar yalnızca 3B önizlemedeki varsayılan renkler için kullanıldı (`web/rules/appearance.json`, kayıtlardaki `src`); DFM kurallarına, çıktılara ve hesaplara girmez. Kaynağı olmayan renkler ile tüm opaklık, parlaklık ve yüzey deseni değerleri temsilîdir.
+
+- **[V1]** Ensinger — *TECAFORM AH natural (POM-C)* ürün sayfası. <https://www.ensingerplastics.com/en/shapes/acetal-tecaform-ah-natural>
+  Kullanım: POM-C doğal rengi beyaz → CNC POM-C. Durum: renk kaynakta okundu (V2.6).
+- **[V2]** Ensinger — *TECAPEEK natural (PEEK)* ürün sayfası. <https://www.ensingerplastics.com/en/shapes/peek-tecapeek-natural>
+  Kullanım: PEEK doğal rengi bej → CNC PEEK. Durum: renk kaynakta okundu (V2.6).
+- **[V3]** Ensinger — *TECAMID 6 natural (PA 6)* ürün sayfası. <https://www.ensingerplastics.com/en/shapes/pa6-tecamid-6-natural>
+  Kullanım: PA 6 doğal rengi fildişi → CNC PA 6. Durum: renk kaynakta okundu (V2.6).
+- **[V4]** Ensinger — *TECAMID 66 natural (PA 66)* ürün sayfası. <https://www.ensingerplastics.com/en/shapes/pa66-tecamid-66-natural>
+  Kullanım: PA 66 doğal rengi fildişi → CNC PA 66. Durum: renk kaynakta okundu (V2.6).
+- **[V5]** Ensinger — *TECAFLON PTFE natural* ürün sayfası. <https://www.ensingerplastics.com/en/shapes/tecaflon-ptfe-natural>
+  Kullanım: PTFE doğal rengi beyaz → CNC PTFE. Durum: renk kaynakta okundu (V2.6).
+- **[V6]** Protolabs — *Plastic CNC Machining Service* (malzeme tablosu). <https://www.protolabs.com/services/cnc-machining/plastics/>
+  Kullanım: PC "doğal saydamlık", PMMA saydam, PEI (Ultem 1000) yarı saydam kehribar → CNC PC, PMMA ve PEI. Durum: tanımlar kaynakta okundu (V2.6).
+
 ## Elektronik muhafaza, IP ve güvenlik
 
 - **[M1]** Parker Hannifin O-Ring Division — *Parker O-Ring Handbook ORD 5700* (Arizona Üniv. kopyası). <https://nfc.arizona.edu/sites/default/files/2022-02/parker_o-ring_handbook.pdf>
@@ -437,6 +454,7 @@ V2.1 inceleme düzeltmeleri: DIN 7985 M2 uç no. PH1 (boltport [T11]: no. 1, m H
 
 ## Kullanılmayan ya da erişilemeyen kaynaklar
 
+- GlobalSpec'in Ensinger veri sayfası listesi güvenlik denetimi (403) gösterdi; okunmadı. Yerine Ensinger'in kendi ürün sayfaları okundu ([V1]–[V5]).
 - Covestro *Part and Mold Design* kılavuzu HTTP 403 verdi; kural kaynağı yapılmadı ([K20]).
 - aPriori, DFMPro ve Xometry'nin DFM özellik açıklamaları (403 ve DNS hataları), Silicon Labs AN1088 ve modül veri sayfaları ile Semtech sayfaları (403 ve yönlendirme) okunamadı; atıf yapılmadı.
 - Enjeksiyonda et düzgünlüğü için anılan PT Online makalesi açılamadı; ±%10 düzgünlük hedefi bu yüzden kullanılmadı.
@@ -460,6 +478,8 @@ V2.1 inceleme düzeltmeleri: DIN 7985 M2 uç no. PH1 (boltport [T11]: no. 1, m H
 | Malzeme veri sayfaları (V2.4) | D1, D8–D21 `snapModulus` (LID-SNAP-FORCE) |
 
 ## Sürüm geçmişi
+
+- **V2.6 (Aralık 2026):** malzeme görünümü bölümü ([V1]–[V6]): 3B önizlemedeki doğal renkler için Ensinger ürün sayfaları ve Protolabs malzeme tablosu. Yalnızca görsel; katalog ve kural sayısı değişmedi (136).
 
 - **V2.4 (Aralık 2026):** geçme kancası takma ve sökme kuvveti için kaynaklar. [K19] kullanımı kol eğme kuvveti P, takma ve ayırma kuvveti W, kendiliğinden kilitlenme ve Tablo 3 sürtünme katsayılarıyla genişletildi (LID-SNAP-FORCE). Kural dosyalarındaki çekme modülleri için [D1] kullanımı genişletildi, [D8]–[D21] eklendi ([D19] kontrol edilmedi). Katalogda `snapModulus` kaynağı eklendi (136 kural).
 

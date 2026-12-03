@@ -7,6 +7,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { ViewCube } from './viewcube.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildScrew, buildInsert, buildWasher, buildNut, buildStandoff, buildPanelPart, createFastenerMaterials } from './fastener-meshes.js';
+import { explodeLayout } from './explode.js';
+import { createSurfaceMaterial } from './surface.js';
 
 // Kameranın hedeften bakan yönü (izleyicinin bulunduğu taraf)
 const VIEW_DIRS = {
@@ -19,7 +21,11 @@ const VIEW_DIRS = {
   left: [-1, 0, 0],
 };
 const ANIM_MS = 380;
+const EXPLODE_MS = 450;
+const ZERO3 = [0, 0, 0];
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+/** Patlatmada yukarı ayrılan, aynı eksende dizilen eleman katmanları (patlatma çizgisi eksen boyunca birleşir) */
+const AXIAL_UP = new Set(['insert', 'pcbWasher', 'pcbScrew', 'lidWasher', 'lidScrew']);
 
 /** Z yukarı kamerada tam üst/alt bakışta yön belirsiz kalmasın diye çok küçük −Y payı */
 function safeDir(v) {
@@ -97,11 +103,20 @@ export class Viewer {
     this.guideGroup = new THREE.Group();
     this.gridGroup = new THREE.Group();
     this.enclosureGroup = new THREE.Group();
-    this.scene.add(this.modelGroup, this.guideGroup, this.gridGroup, this.enclosureGroup);
+    // Patlatma çizgileri (kesik): bağlantı elemanlarının ve panel elemanlarının montaj yolu; tutucu başına bir çizgi kümesi
+    this.trailGroup = new THREE.Group();
+    this.scene.add(this.modelGroup, this.guideGroup, this.gridGroup, this.enclosureGroup, this.trailGroup);
     this.enclosure = null;
     this.encOpts = { base: true, lid: true, pcb: true, transparent: true, exploded: false };
+    // Patlatma: explodeT 0 = toplu, 1 = tam patlatılmış (geçişte ara değer); explode = explode.js yerleşimi
+    this.explodeT = 0;
+    this.explode = null;
+    this.trailMaterial = new THREE.LineDashedMaterial({ transparent: true, opacity: 0.7, dashSize: 1.2, gapSize: 0.8 });
+    // Tema rengi: malzeme görünümü yoksa (tablo yüklenemedi ya da kayıt yok) gövde ve kapak bununla çizilir
     this.enclosureMaterial = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.05, side: THREE.DoubleSide });
     this.enclosureEdgeMaterial = new THREE.LineBasicMaterial({ transparent: true, opacity: 0.55 });
+    // Malzeme görünümü (setAppearance): parça başına { mesh, edge } ya da null; klips gövdenin malzemesini kullanır
+    this.appMats = { base: null, lid: null };
 
     this.highlightMaterial = new THREE.MeshStandardMaterial({
       roughness: 0.5, metalness: 0.05, side: THREE.DoubleSide,
@@ -134,6 +149,7 @@ export class Viewer {
     this.focusMaterial.emissive.copy(accent);
     this.enclosureMaterial.color.set(cssVar('--enclosure') || '#a9bccf');
     this.enclosureEdgeMaterial.color.set(cssVar('--enclosure-edge') || '#4a5866');
+    this.trailMaterial.color.set(cssVar('--enclosure-edge') || '#4a5866');
     this.cube?.applyTheme();
   }
 
@@ -253,11 +269,19 @@ export class Viewer {
     this.setView('iso', { animate: false });
   }
 
-  /** Muhafaza dahil görüntülenen her şeyin sınır kutusu */
+  /** Muhafaza dahil görüntülenen her şeyin sınır kutusu (patlatılmışsa o anki konumlarla) */
   viewBox() {
     if (!this.modelBox) return null;
-    const box = this.modelBox.clone();
+    const box = this.modelBox.clone().translate(this.modelGroup.position);
     if (this.enclosure) box.union(new THREE.Box3().setFromObject(this.enclosureGroup));
+    return box;
+  }
+
+  /** Toplu (patlatılmamış) hâlin sınır kutusu: ızgara buna göre kurulur, patlatmada yalnızca aşağı kaydırılır */
+  restBox() {
+    if (!this.modelBox) return null;
+    const box = this.modelBox.clone();
+    if (this.explode?.rest) box.union(this.explode.rest);
     return box;
   }
 
@@ -265,8 +289,10 @@ export class Viewer {
    * meshes: { base: {position, normal, index}, lid: {...}, clip?: {...} } — cad-worker çıktısı (clip: DIN ray klipsi)
    * screws: [{x, y, z (baş alt yüzü), d, headD, headH, length, lid}] — yalnızca görsel
    */
-  setEnclosure(meshes, { explodeOffset = 20, screws = [], inserts = [], panel = [] } = {}) {
+  setEnclosure(meshes, { screws = [], inserts = [], panel = [] } = {}) {
     this.clearEnclosure();
+    // Patlat açıkken gelen yeni model doğrudan patlatılmış durur (geçiş yalnızca düğmeyle)
+    this.explodeT = this.encOpts.exploded ? 1 : 0;
     this.enclosure = {};
     for (const key of ['base', 'lid', 'clip']) {
       const m = meshes[key];
@@ -276,12 +302,16 @@ export class Viewer {
       geometry.setAttribute('normal', new THREE.BufferAttribute(m.normal, 3));
       geometry.setIndex(new THREE.BufferAttribute(m.index, 1));
       const holder = new THREE.Group();
-      holder.add(new THREE.Mesh(geometry, this.enclosureMaterial));
-      holder.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 25), this.enclosureEdgeMaterial));
+      const mats = this.partMaterials(key);
+      const mesh = new THREE.Mesh(geometry, mats.mesh);
+      mesh.userData.encPart = key;
+      mesh.userData.baseMaterial = mats.mesh;
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 25), mats.edge);
+      edges.userData.encEdge = key;
+      holder.add(mesh, edges);
       this.enclosureGroup.add(holder);
       this.enclosure[key] = holder;
     }
-    this.explodeOffset = explodeOffset;
     this.setFasteners({ screws, inserts, panel });
   }
 
@@ -300,36 +330,52 @@ export class Viewer {
     const before = new Map(holders.map((h) => [h, h.children.length]));
     this.addFasteners({ screws, inserts, panel });
     for (const h of holders) this._fastenerObjs.push(...h.children.slice(before.get(h)));
+    this.layoutExplode();
     this.applyEnclosureOptions();
     this.rebuildHelpers();
     this.render();
   }
 
+  /**
+   * Bağlantı ve panel elemanları (yalnızca görsel). Her nesne patlatma katmanıyla etiketlenir (userData.ex, explode.js) ve
+   * toplu hâldeki konumu saklanır (userData.rest; tutucuya göre).
+   */
   addFasteners({ screws, inserts, panel }) {
     // Vidalar ve dişli burçlar: diş helisi, oyulmuş tahrik izi, tırtıllı insert, tel Helicoil (yalnızca görsel)
     const mats = this.fastenerMaterials();
+    const tag = (o, layer, extra = {}) => {
+      o.userData.ex = { layer, ...extra };
+      o.userData.rest = o.position.clone();
+      return o;
+    };
     for (const s of screws) {
       if (!s.length) continue;
       const g = buildScrew(s, mats);
       g.position.set(s.x, s.y, s.z + (s.seat || 0));
+      const holder = s.lid ? this.enclosure.lid : this.enclosure.base;
+      const screwLayer = s.lid ? 'lidScrew' : 'pcbScrew';
       if (s.washer) {
+        // Takılı pul (kombi vida) vidayla birlikte ayrılır; ayrı pul vidanın altında kendi katmanında durur
         const w = buildWasher(s.washer, mats);
         w.position.set(s.x, s.y, s.z);
-        (s.lid ? this.enclosure.lid : this.enclosure.base).add(w);
+        holder.add(tag(w, s.washer.captive ? screwLayer : s.lid ? 'lidWasher' : 'pcbWasher'));
       }
-      (s.lid ? this.enclosure.lid : this.enclosure.base).add(g);
+      holder.add(tag(g, screwLayer));
     }
     for (const b of inserts) {
       if (b.kind === 'nut') {
+        // Altıgen somun tabandan cebe girer (aşağı çıkar); kare somun yan yuvaya girer (yuvanın açıldığı yöne çıkar)
         const g = buildNut(b, mats);
         g.position.set(b.x, b.y, b.zTop);
-        this.enclosure.base.add(g);
+        const dir = b.axis === 1 ? [0, b.dir || 1, 0] : [b.dir || 1, 0, 0];
+        this.enclosure.base.add(b.shape === 'square' ? tag(g, 'side', { dir }) : tag(g, 'below'));
         continue;
       }
       if (b.kind === 'standoff') {
         const g = buildStandoff(b, mats);
         g.position.set(b.x, b.y, b.zBottom);
-        this.enclosure.base.add(g);
+        // Aralayıcı tabandan kalkar; erkek-dişide diş tabandaki delikten çıkacak kadar
+        this.enclosure.base.add(tag(g, 'insert', { travel: b.ends === 'mf' ? b.male || 0 : 0 }));
         if (b.bottom?.kind === 'screw' && b.bottom.length) {
           // Alttan vida: üst vidayla aynı tip; ters çevrilip taban altına oturur
           const top = screws.find((s) => Math.abs(s.x - b.x) < 1e-6 && Math.abs(s.y - b.y) < 1e-6) || screws[0];
@@ -339,23 +385,23 @@ export class Viewer {
             const bs = buildScrew({ ...top, length: b.bottom.length, seat: 0, washer: null }, mats);
             bs.rotation.x = Math.PI;
             bs.position.set(b.x, b.y, b.zBase - (cw ? cw.s : 0));
-            this.enclosure.base.add(bs);
+            this.enclosure.base.add(tag(bs, 'below'));
             if (cw) {
               const w = buildWasher(cw, mats);
               w.position.set(b.x, b.y, b.zBase - cw.s);
-              this.enclosure.base.add(w);
+              this.enclosure.base.add(tag(w, 'below'));
             }
           }
         } else if (b.bottom?.kind === 'nut') {
           const n = buildNut({ shape: 'hex', s: b.bottom.s, m: b.bottom.m, dIn: b.dIn, P: b.P, material: b.bottom.material }, mats);
           n.position.set(b.x, b.y, b.zBase);
-          this.enclosure.base.add(n);
+          this.enclosure.base.add(tag(n, 'below'));
         }
         continue;
       }
       const g = buildInsert(b, mats);
       g.position.set(b.x, b.y, b.z);
-      this.enclosure.base.add(g);
+      this.enclosure.base.add(tag(g, 'insert'));
     }
     // Panel elemanları: yerel +Z dışa bakan yöne çevrilip dış yüz noktasına oturtulur
     const zAxis = new THREE.Vector3(0, 0, 1);
@@ -363,43 +409,264 @@ export class Viewer {
       const g = buildPanelPart(v, mats);
       g.quaternion.setFromUnitVectors(zAxis, new THREE.Vector3(...v.dir).normalize());
       g.position.set(...v.anchor);
-      (v.part === 'lid' ? this.enclosure.lid : this.enclosure.base).add(g);
+      (v.part === 'lid' ? this.enclosure.lid : this.enclosure.base).add(tag(g, v.part === 'lid' ? 'lidPanel' : 'panel', { dir: [...v.dir] }));
     }
   }
 
   /**
-   * Metal bağlantı elemanı malzemeleri. Yansıma için oda ortamından (RoomEnvironment) üretilen ortam haritası
-   * yalnızca bu malzemelere verilir; muhafaza ve kart renkleri etkilenmez. İlk kullanımda bir kez hazırlanır.
+   * Patlatma yerleşimi: parçaların toplu hâldeki sınır kutuları ölçülür, katman ofsetleri explode.js ile hesaplanır ve o anki
+   * patlatma oranıyla uygulanır. Kart, montajda kartın gövdesi (levhası) üzerinden dizilir (bağlantı elemanları uzun
+   * bileşenlere göre değil levhaya göre ayrılır). Patlatma çizgileri aynı eksende birleşir.
    */
-  fastenerMaterials() {
-    if (!this._fastenerMats) {
-      let env = null;
+  layoutExplode() {
+    this.explode = null;
+    this.clearTrails();
+    if (!this.enclosure) return;
+    const t = this.explodeT;
+    this.applyExplode(0);
+    const toBox = (obj) => {
+      const b = new THREE.Box3().setFromObject(obj);
+      return b.isEmpty() ? null : { min: b.min.toArray(), max: b.max.toArray() };
+    };
+    const items = [];
+    for (const key of ['base', 'lid', 'clip']) {
+      const mesh = this.enclosure[key]?.children.find((c) => c.isMesh);
+      const box = mesh ? toBox(mesh) : null;
+      if (box) items.push({ id: key, layer: key, box });
+    }
+    if (this.modelBox && !this.modelBox.isEmpty()) {
+      const core = this.analysis?.board?.box;
+      items.push({ id: 'pcb', layer: 'pcb', box: { min: this.modelBox.min.toArray(), max: this.modelBox.max.toArray() },
+        ...(core ? { core: { min: [...core.min], max: [...core.max] } } : {}) });
+    }
+    const objs = this._fastenerObjs || [];
+    objs.forEach((o, i) => {
+      const ex = o.userData.ex;
+      const box = ex ? toBox(o) : null;
+      if (box) items.push({ id: i, layer: ex.layer, box, ...(ex.dir ? { dir: ex.dir } : {}), ...(ex.travel !== undefined ? { travel: ex.travel } : {}) });
+    });
+    const res = explodeLayout(items);
+    const rest = new THREE.Box3();
+    for (const it of items) rest.union(new THREE.Box3(new THREE.Vector3(...it.box.min), new THREE.Vector3(...it.box.max)));
+    res.rest = rest;
+    res.gridDz = res.bounds ? Math.min(0, res.bounds.min[2] - rest.min.z) : 0;
+    this.explode = res;
+    this.buildTrails(items, res);
+    this.applyExplode(t);
+  }
+
+  /**
+   * Patlatma çizgileri: aynı eksende yukarı (ya da aşağı) ayrılan elemanların yolu tek kesik çizgide birleşir; yana ve dışa
+   * ayrılanlarınki tek tek çizilir. Tutucu başına bir çizgi kümesi (görünürlük gövde/kapak anahtarlarına bağlı).
+   */
+  buildTrails(items, res) {
+    const objs = this._fastenerObjs || [];
+    const defs = { base: [], lid: [] };
+    const axial = new Map();
+    for (const it of items) {
+      if (typeof it.id !== 'number') continue;
+      const o = objs[it.id];
+      const part = o.parent === this.enclosure.lid ? 'lid' : 'base';
+      const d = res.offsets.get(it.id) || ZERO3;
+      const c = [0, 1, 2].map((k) => (it.box.min[k] + it.box.max[k]) / 2);
+      if (AXIAL_UP.has(it.layer) || it.layer === 'below') {
+        const down = it.layer === 'below';
+        const z = down ? it.box.max[2] : it.box.min[2];
+        const key = `${part}|${down ? 'd' : 'u'}|${c[0].toFixed(1)}|${c[1].toFixed(1)}`;
+        const a = axial.get(key);
+        if (!a) axial.set(key, { part, down, x: c[0], y: c[1], z0: z, z1: z + d[2] });
+        else if (down) { a.z0 = Math.max(a.z0, z); a.z1 = Math.min(a.z1, z + d[2]); }
+        else { a.z0 = Math.min(a.z0, z); a.z1 = Math.max(a.z1, z + d[2]); }
+      } else if (d.some((v) => Math.abs(v) > 1e-6)) {
+        defs[part].push({ a: c, d });
+      }
+    }
+    for (const a of axial.values()) defs[a.part].push({ a: [a.x, a.y, a.z0], d: [0, 0, a.z1 - a.z0] });
+    this.trailMaterial.dashSize = Math.max(0.6, res.gap * 0.35);
+    this.trailMaterial.gapSize = Math.max(0.4, res.gap * 0.22);
+    this._trails = {};
+    for (const part of ['base', 'lid']) {
+      if (!defs[part].length) continue;
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(defs[part].length * 6), 3));
+      const line = new THREE.LineSegments(geometry, this.trailMaterial);
+      line.frustumCulled = false;
+      line.userData.defs = defs[part];
+      this.trailGroup.add(line);
+      this._trails[part] = line;
+    }
+  }
+
+  clearTrails() {
+    for (const line of [...this.trailGroup.children]) {
+      line.geometry.dispose();
+      this.trailGroup.remove(line);
+    }
+    this._trails = {};
+  }
+
+  /** Patlatma oranı t (0 toplu … 1 tam patlatılmış): tutucular, kart ve kılavuzlar, elemanlar, patlatma çizgileri, ızgara */
+  applyExplode(t) {
+    this.explodeT = t;
+    const e = this.enclosure;
+    const offs = this.explode?.offsets;
+    const off = (id) => (offs && offs.get(id)) || ZERO3;
+    if (e) for (const key of ['base', 'lid', 'clip']) e[key]?.position.set(...off(key).map((v) => v * t));
+    const pcb = off('pcb');
+    this.modelGroup.position.set(pcb[0] * t, pcb[1] * t, pcb[2] * t);
+    this.guideGroup.position.copy(this.modelGroup.position);
+    const lidOff = off('lid');
+    (this._fastenerObjs || []).forEach((o, i) => {
+      const r = o.userData.rest;
+      if (!r) return;
+      const d = off(i);
+      const p = e && o.parent === e.lid ? lidOff : ZERO3;
+      o.position.set(r.x + t * (d[0] - p[0]), r.y + t * (d[1] - p[1]), r.z + t * (d[2] - p[2]));
+    });
+    for (const [part, line] of Object.entries(this._trails || {})) {
+      const pos = line.geometry.attributes.position;
+      line.userData.defs.forEach((s, k) => {
+        pos.setXYZ(2 * k, s.a[0], s.a[1], s.a[2]);
+        pos.setXYZ(2 * k + 1, s.a[0] + t * s.d[0], s.a[1] + t * s.d[1], s.a[2] + t * s.d[2]);
+      });
+      pos.needsUpdate = true;
+      line.computeLineDistances();
+      line.visible = t > 0.02 && this.encOpts[part] !== false;
+    }
+    this.gridGroup.position.z = t * (this.explode?.gridDz || 0);
+    this.scene.updateMatrixWorld();
+  }
+
+  /**
+   * Patlat düğmesi: o anki orandan hedefe yumuşak geçiş (450 ms, hareket azaltma tercihinde anında). Açılırken patlatılmış
+   * montaj ekrana sığmıyorsa kamera bakış yönünü koruyarak aynı anda sığdırılır.
+   */
+  animateExplode(target) {
+    const from = this.explodeT;
+    this._explodeAnim = null;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (target === 1) this.fitExplodedIfNeeded();
+    if (!this.explode || reduce || from === target) { this.applyExplode(target); this.render(); return; }
+    const dur = EXPLODE_MS * Math.abs(target - from);
+    const start = performance.now();
+    const token = {};
+    this._explodeAnim = token;
+    const step = (now) => {
+      if (this._explodeAnim !== token) return;
+      const k = Math.min(1, (now - start) / dur);
+      this.applyExplode(from + (target - from) * easeInOut(k));
+      this.render();
+      if (k < 1) requestAnimationFrame(step);
+      else this._explodeAnim = null;
+    };
+    requestAnimationFrame(step);
+  }
+
+  /** Tam patlatılmış sınır kutusu görünüşe sığmıyorsa sığdır (yön korunur) */
+  fitExplodedIfNeeded() {
+    const b = this.explode?.bounds;
+    if (!b) return;
+    const box = new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max));
+    this.camera.updateMatrixWorld();
+    const v = new THREE.Vector3();
+    let fits = true;
+    for (let i = 0; i < 8 && fits; i++) {
+      v.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).project(this.camera);
+      if (Math.abs(v.x) > 0.97 || Math.abs(v.y) > 0.97 || v.z > 1) fits = false;
+    }
+    if (!fits) this.orientTo(this.camera.position.clone().sub(this.controls.target), { fit: true, box });
+  }
+
+  /**
+   * Yansıma için oda ortamından (RoomEnvironment) üretilen ortam haritası. Yalnızca bağlantı elemanlarına ve malzeme
+   * görünümüne verilir; kart renkleri etkilenmez. İlk kullanımda bir kez hazırlanır; üretilemezse null.
+   */
+  envTexture() {
+    if (this._env === undefined) {
+      this._env = null;
       try {
         const pmrem = new THREE.PMREMGenerator(this.renderer);
-        env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        this._env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
         pmrem.dispose();
       } catch (err) {
         console.warn('Ortam haritası oluşturulamadı', err);
       }
-      this._fastenerMats = createFastenerMaterials(env);
     }
+    return this._env;
+  }
+
+  /** Metal bağlantı elemanı malzemeleri (ortam haritasıyla); ilk kullanımda bir kez hazırlanır */
+  fastenerMaterials() {
+    if (!this._fastenerMats) this._fastenerMats = createFastenerMaterials(this.envTexture());
     return this._fastenerMats;
+  }
+
+  /**
+   * Malzemeye göre görünüm (yalnızca görsel): base gövde ve DIN klipsi, lid kapak için appearanceFor çıktısı; null olan
+   * parça tema rengiyle çizilir. Görünüm temadan bağımsızdır; Şeffaf açıkken opaklık en çok 0,32 olur.
+   */
+  setAppearance({ base = null, lid = null } = {}) {
+    for (const m of Object.values(this.appMats)) {
+      m?.mesh.dispose();
+      m?.edge.dispose();
+    }
+    const make = (app) => {
+      if (!app) return null;
+      const mesh = createSurfaceMaterial(app, { envMap: this.envTexture() });
+      const edge = new THREE.LineBasicMaterial({ color: mesh.userData.edgeColor, transparent: true, opacity: 0.55 });
+      return { mesh, edge };
+    };
+    this.appMats = { base: make(base), lid: make(lid) };
+    this.applyPartMaterials();
+    this.applyEnclosureOptions();
+    this.render();
+  }
+
+  /** Muhafaza parçasının (base | lid | clip) malzemeleri: görünüm varsa onunki, yoksa tema malzemesi */
+  partMaterials(key) {
+    return this.appMats[key === 'clip' ? 'base' : key] || { mesh: this.enclosureMaterial, edge: this.enclosureEdgeMaterial };
+  }
+
+  /** Görünüm değişince muhafaza ağlarının malzemesini yeniler; "Göster" vurgusu sürüyorsa vurgu korunur */
+  applyPartMaterials() {
+    if (!this.enclosure) return;
+    for (const [key, holder] of Object.entries(this.enclosure)) {
+      const mats = this.partMaterials(key);
+      for (const c of holder.children) {
+        if (c.userData.encPart) {
+          c.userData.baseMaterial = mats.mesh;
+          if (c.material !== this.focusMaterial) c.material = mats.mesh;
+        } else if (c.userData.encEdge) {
+          c.material = mats.edge;
+        }
+      }
+    }
   }
 
   clearEnclosure() {
     this.focusedPart = null;
     this._fastenerObjs = [];
+    this._explodeAnim = null;
+    this.explode = null;
+    this.clearTrails();
     for (const holder of [...this.enclosureGroup.children]) {
       holder.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
       this.enclosureGroup.remove(holder);
     }
     this.enclosure = null;
     this.modelGroup.visible = true;
+    // Patlatma ofsetleri muhafazayla gider: kart, kılavuzlar ve ızgara toplu konuma döner
+    this.modelGroup.position.set(0, 0, 0);
+    this.guideGroup.position.set(0, 0, 0);
+    this.gridGroup.position.set(0, 0, 0);
+    this.scene.updateMatrixWorld();
   }
 
   setEnclosureOptions(opts) {
+    const was = !!this.encOpts.exploded;
     Object.assign(this.encOpts, opts);
     this.applyEnclosureOptions();
+    if (this.enclosure && !!this.encOpts.exploded !== was) this.animateExplode(this.encOpts.exploded ? 1 : 0);
     this.rebuildHelpers();
     this.render();
   }
@@ -409,23 +676,26 @@ export class Viewer {
     const o = this.encOpts;
     this.enclosure.base.visible = o.base;
     this.enclosure.lid.visible = o.lid;
-    this.enclosure.lid.position.z = o.exploded ? this.explodeOffset : 0;
-    // DIN klipsi gövdeyle birlikte görünür; patlatılmış görünüşte aşağı ayrılır
-    if (this.enclosure.clip) {
-      this.enclosure.clip.visible = o.base;
-      this.enclosure.clip.position.z = o.exploded ? -Math.max(15, this.explodeOffset * 0.9) : 0;
-    }
+    // DIN klipsi gövdeyle birlikte görünür; patlatma konumları applyExplode'da (katmanlı, explode.js)
+    if (this.enclosure.clip) this.enclosure.clip.visible = o.base;
+    for (const [part, line] of Object.entries(this._trails || {})) line.visible = this.explodeT > 0.02 && o[part] !== false;
     this.modelGroup.visible = o.pcb;
-    const mat = this.enclosureMaterial;
-    mat.transparent = o.transparent;
-    mat.opacity = o.transparent ? 0.32 : 1;
-    mat.depthWrite = !o.transparent;
-    mat.needsUpdate = true;
+    // Şeffaf açık: en çok 0,32; kapalı: malzemenin kendi opaklığı (PC, PMMA saydam; PETG, PP, PEI yarı saydam)
+    const used = new Set(Object.keys(this.enclosure).map((k) => this.partMaterials(k).mesh));
+    for (const mat of used) {
+      const own = mat.userData.baseOpacity ?? 1;
+      const opacity = o.transparent ? Math.min(0.32, own) : own;
+      const transparent = opacity < 1;
+      if (mat.transparent !== transparent) mat.needsUpdate = true;
+      mat.transparent = transparent;
+      mat.opacity = opacity;
+      mat.depthWrite = !transparent;
+    }
   }
 
   rebuildHelpers() {
     this.clearGroup(this.guideGroup);
-    const box = this.viewBox();
+    const box = this.restBox();
     if (!box || box.isEmpty()) return;
     this.buildGrid(box);
 
@@ -543,9 +813,11 @@ export class Viewer {
   }
 
   clearFocus() {
-    if (this.focusedPart?.mesh) this.focusedPart.mesh.material = this.enclosureMaterial;
+    if (this.focusedPart?.mesh) this.focusedPart.mesh.material = this.focusedPart.mesh.userData.baseMaterial || this.enclosureMaterial;
     this.focusedPart = null;
     this.highlight(null);
+    // highlight(null) vurgulu kart parçası yoksa çizmez: muhafaza vurgusu kalkınca da ekran yenilenmeli
+    this.render();
   }
 
   /**

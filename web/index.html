@@ -76,6 +76,10 @@
       </button>
     </div>
     <span class="spacer"></span>
+    <button type="button" class="btn sm primary instant-top" id="instant-top" data-instant disabled title="Anında tasarım: kararları seçilen yöntem ve gereksinimlerle kendisi verir (tek adımda geri alınır)">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z"/></svg>
+      <span class="label">Anında tasarım</span>
+    </button>
     <button type="button" class="btn sm review-toggle" id="review-toggle" aria-controls="review" aria-expanded="false">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6M9 4a1 1 0 0 0-1 1v1h8V5a1 1 0 0 0-1-1M8 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2"/><path d="m9 13 2 2 4-4"/></svg>
       <span class="label">İnceleme</span>
@@ -252,10 +256,7 @@
               </div>
             </section>
           </div>
-          <div class="instant-box">
-            <button type="button" class="btn primary block" id="instant-btn" data-instant disabled aria-describedby="instant-desc"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z"/></svg><span>Anında tasarım</span></button>
-            <p class="muted small" id="instant-desc">Seçilen üretim yöntemi ve gereksinimlerle kararları kendisi verir: montaj delikleri, kapak bağlantısı, vida ve gövde tarafı, freze çapı, port açıklığı. Hatasız ve uyarısız (yoksa en az uyarılı) tasarımı uygular; tek adımda geri alınır, ayrıntılar sonra elle değiştirilebilir.</p>
-          </div>
+          <p class="muted small instant-hint">Kararları kendisi vermesi için üst çubuktaki <b>Anında tasarım</b> düğmesi kullanılabilir: montaj delikleri, kapak bağlantısı, vida ve gövde tarafı, freze çapı, port açıklığı. Tek adımda geri alınır.</p>
           <button type="button" class="btn block next-btn" data-goto="design">Tasarıma geç <span aria-hidden="true">→</span></button>
         </div>
 
@@ -697,6 +698,7 @@
           <tr><td><kbd>F</kbd></td><td>Modeli ekrana sığdır</td></tr>
           <tr><td><kbd>1</kbd>…<kbd>6</kbd></td><td>Ön, arka, sol, sağ, üst, alt</td></tr>
           <tr><td><kbd>G</kbd></td><td>Kılavuzları aç/kapat</td></tr>
+          <tr><td><kbd>E</kbd></td><td>Patlatılmış görünüş (katı model varken)</td></tr>
           <tr><td><kbd>T</kbd></td><td>Toolbox</td></tr>
           <tr><td><kbd>Ctrl</kbd> + <kbd>Z</kbd></td><td>Geri al (yazı alanı dışında)</td></tr>
           <tr><td><kbd>Ctrl</kbd> + <kbd>Y</kbd> · <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd></td><td>Yinele</td></tr>

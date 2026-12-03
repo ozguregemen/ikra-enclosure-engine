@@ -40,6 +40,8 @@ import { treatmentFor, nutMaxTool, nutDogboneR, cncToolDiameter, concaveMinR, li
 import * as fitsMod from '../js/fits.js';
 import { SNAP_STRAIN, SNAP_FALLBACK, snapAllow, armStrain, armLength, SNAP_FRICTION, SNAP_FRICTION_ROW, snapFriction, armForce, snapForce } from '../js/snap.js';
 import { runInstant, minHolesKept, applyMove, instantBase, instantCost, instantPorts, instantOptions, INSTANT_KEYS } from '../js/dfm/instant.js';
+import { explodeLayout, explodeGap } from '../js/explode.js';
+import { appearanceFor, checkAppearanceTable } from '../js/appearance.js';
 
 const results = [];
 const check = (name, pass, detail = '') => results.push({ name, pass: !!pass, detail: String(detail).slice(0, 600) });
@@ -1598,6 +1600,102 @@ for (const [rid, extra] of cases) {
   const rT = await runInstant(ctxOf(anTwo, petg));
   check('v25: iki delikte baş engelli: en az 3 delik korunur, biri bırakılır, diğerinin uyarısı kalır',
     rT.spec.holes.length === 3 && !rT.solved && rT.after.warns === 1 && rT.remaining[0]?.rule === 'FAS-HEAD-CLEAR' && notWorse(rT), desc(rT));
+}
+
+// ---------- V2.6 Patlatma (explode.js): katman yığını, montaj sırası, çakışmasız ayrılma ----------
+{
+  const near = (a, b, e = 1e-6) => Math.abs(a - b) <= e;
+  const B = (min, max) => ({ min, max });
+  const base = { id: 'base', layer: 'base', box: B([0, 0, 0], [100, 60, 30]) };
+  const lid = { id: 'lid', layer: 'lid', box: B([0, 0, 27], [100, 60, 32]) };
+  const items = [
+    base, lid,
+    { id: 'ins', layer: 'insert', box: B([18.5, 18.5, 4], [21.5, 21.5, 8]) },
+    { id: 'pcb', layer: 'pcb', box: B([10, 10, 6], [90, 50, 22]), core: B([10, 10, 8], [90, 50, 9.6]) },
+    { id: 'wsh', layer: 'pcbWasher', box: B([17, 17, 9.6], [23, 23, 10.1]) },
+    { id: 'scr', layer: 'pcbScrew', box: B([18.5, 18.5, 3.6], [21.5, 21.5, 12]) },
+    { id: 'lscr', layer: 'lidScrew', box: B([1.5, 1.5, 14], [4.5, 4.5, 34.5]) },
+    { id: 'bot', layer: 'below', box: B([18, 18, -6], [22, 22, 5]) },
+    { id: 'clip', layer: 'clip', box: B([30, 20, -8], [70, 40, 0]) },
+    { id: 'sq', layer: 'side', box: B([17, 17, 5], [23, 23, 7]), dir: [1, 0, 0] },
+    { id: 'pan', layer: 'panel', box: B([100, 25, 10], [108, 35, 20]), dir: [1, 0, 0] },
+    { id: 'lpan', layer: 'lidPanel', box: B([45, 25, 32], [55, 35, 40]), dir: [0, 0, 1] },
+  ];
+  let res = null;
+  let err = '';
+  try { res = explodeLayout(items); } catch (e) { err = String(e?.message || e); }
+  const off = (id, r = res) => r?.offsets?.get(id) || [NaN, NaN, NaN];
+  const dz = (id, r = res) => off(id, r)[2];
+  const g = explodeGap(32);
+  check('v26: explodeGap: yüksekliğin %12\'si, 2,5–10 mm (20 → 2,5; 50 → 6; 200 → 10)',
+    near(explodeGap(20), 2.5) && near(explodeGap(50), 6) && near(explodeGap(200), 10), `${explodeGap(20)} ${explodeGap(50)} ${explodeGap(200)}`);
+  check('v26: boşluk taban + kapak yüksekliğinden (32 mm → 3,84)', near(res?.gap, 3.84) && near(g, 3.84), `${res?.gap} ${err}`);
+  check('v26: taban yerinde kalır', off('base').every((v) => v === 0), String(off('base')));
+  check('v26: burç kendi boyu + boşluk kadar yükselir', near(dz('ins'), 4 + g), dz('ins'));
+  check('v26: kart gövde ağzının üstüne çıkar (alt yüzü ağzın bir boşluk üstünde)', near(6 + dz('pcb'), 30 + g), dz('pcb'));
+  const stack = [[4, 8, 'ins'], [8, 9.6, 'pcb'], [9.6, 10.1, 'wsh'], [3.6, 12, 'scr']].map(([a, b, id]) => [a + dz(id), b + dz(id), id]);
+  const gaps = stack.slice(1).map((s, i) => s[0] - stack[i][1]);
+  check('v26: vida ekseninde burç < kart < pul < vida; her geçişte en az bir boşluk', gaps.every((d) => d >= g - 1e-9), gaps.map((d) => d.toFixed(2)).join(' '));
+  check('v26: vida ucu pulun tam bir boşluk üstünde', near(3.6 + dz('scr'), 10.1 + dz('wsh') + g), `${3.6 + dz('scr')} ${10.1 + dz('wsh') + g}`);
+  check('v26: kapak, kartın bileşenleri ve vida başlarının bir boşluk üstünde (bağlayıcı olan vida başı)',
+    27 + dz('lid') >= 22 + dz('pcb') + g - 1e-9 && near(27 + dz('lid'), 12 + dz('scr') + g), dz('lid'));
+  check('v26: kapak vidası kapağın bir boşluk üstünde', near(14 + dz('lscr'), 32 + dz('lid') + g), dz('lscr'));
+  // Sıra ofsetle değil konumla: patlatılmış alt yüzler montaj sırasıyla yükselir (ofset, parçanın dinlenme yüksekliğine bağlı)
+  const order = [['ins', 4], ['pcb', 6], ['wsh', 9.6], ['scr', 3.6], ['lid', 27], ['lscr', 14]].map(([id, z]) => z + dz(id));
+  check('v26: katmanlar montaj sırasıyla dizilir (patlatılmış alt yüzler yukarı doğru)', order.every((v, i) => i === 0 || v > order[i - 1]), order.map((v) => v.toFixed(2)).join(' < '));
+  check('v26: aralayıcının alttan vidası tabandan bir boşluk aşağı çıkar', near(dz('bot'), -(5 + g)), dz('bot'));
+  check('v26: DIN klipsi en az iki boşluk aşağı iner', near(dz('clip'), -2 * g), dz('clip'));
+  check('v26: kare somun yuvasının açıldığı yönde yana çıkar (1,6 × genişlik + boşluk)', near(off('sq')[0], 1.6 * 6 + g) && off('sq')[1] === 0 && off('sq')[2] === 0, String(off('sq')));
+  check('v26: panel elemanı dış yönünde boyu + boşluk kadar çıkar', near(off('pan')[0], 8 + g) && off('pan')[1] === 0 && off('pan')[2] === 0, String(off('pan')));
+  check('v26: kapaktaki panel elemanı kapakla birlikte ve kendi yönünde çıkar', near(off('lpan')[2], dz('lid') + 8 + g) && off('lpan')[0] === 0 && off('lpan')[1] === 0, String(off('lpan')));
+  check('v26: patlatılmış sınır kutusu (üstte kapak vidası, altta klips, yanda panel elemanı)',
+    near(res?.bounds?.max?.[2], 34.5 + dz('lscr')) && near(res?.bounds?.min?.[2], -8 + dz('clip')) && near(res?.bounds?.max?.[0], 108 + 8 + g), JSON.stringify(res?.bounds));
+  const two = (() => { try { return explodeLayout([base, lid]); } catch { return null; } })();
+  check('v26: yalnızca taban ve kapak: kapak ağız payı + boşluk kadar kalkar', near(dz('lid', two), 30 + g - 27), dz('lid', two));
+  const none = (() => { try { return explodeLayout([]); } catch { return null; } })();
+  check('v26: boş liste hata vermez', none && none.offsets.size === 0, String(none?.offsets?.size));
+  const noLid = (() => { try { return explodeLayout([base, items[2], items[3]]); } catch { return null; } })();
+  check('v26: kapaksız montaj (taban, burç, kart) hata vermez; boşluk tabandan (30 → 3,6)', noLid && near(noLid.gap, 3.6) && dz('pcb', noLid) > dz('ins', noLid), `${noLid?.gap} ${dz('ins', noLid)} ${dz('pcb', noLid)}`);
+  const free = (() => { try { return explodeLayout([items[3], items[5]]); } catch { return null; } })();
+  check('v26: tabansız (yalnızca kart ve vida): boşluk tüm kutuların yüksekliğinden', free && near(free.gap, explodeGap(22 - 3.6)) && dz('scr', free) > dz('pcb', free), `${free?.gap}`);
+  const fixedGap = (() => { try { return explodeLayout(items, { gap: 5 }); } catch { return null; } })();
+  check('v26: verilen boşluk kullanılır', fixedGap?.gap === 5 && near(dz('ins', fixedGap), 4 + 5), `${fixedGap?.gap}`);
+  const mixed = (() => { try { return explodeLayout([base, { id: 'a', layer: 'insert', box: B([5, 5, 2], [8, 8, 6]) }, { id: 'b', layer: 'insert', box: B([50, 5, 0], [53, 8, 6]) }]); } catch { return null; } })();
+  check('v26: katman tek ofsetle kalkar (en uzun burç belirler)', near(dz('a', mixed), 6 + explodeGap(30)) && near(dz('b', mixed), dz('a', mixed)), `${dz('a', mixed)} ${dz('b', mixed)}`);
+  const so = (() => { try { return explodeLayout([base, { id: 'so', layer: 'insert', box: B([5, 5, 2], [11, 11, 12]), travel: 1.5 }]); } catch { return null; } })();
+  check('v26: aralayıcıda verilen yol (erkek diş boyu) kutu yüksekliğinin yerine geçer', near(dz('so', so), 1.5 + explodeGap(30)), dz('so', so));
+}
+
+// ---------- V2.6 Görünüm (appearance.js + rules/appearance.json): malzemeye göre varsayılan renk, saydamlık ve yüzey ----------
+{
+  const near = (a, b, e = 1e-9) => Math.abs(a - b) <= e;
+  const [apTable, rIndex, rPetg] = await Promise.all([getJson('../rules/appearance.json').catch(() => null), getJson('../rules/index.json'), getJson('../rules/fdm/petg.json')]);
+  const probs = apTable ? checkAppearanceTable(apTable, rIndex) : ['tablo yüklenemedi'];
+  check('v26: görünüm tablosunda her süreç ve malzeme için geçerli kayıt var', probs.length === 0, probs.join('; '));
+  const aPetg = appearanceFor(apTable, rPetg);
+  check('v26: FDM PETG: katman izi, ölçek kural setindeki katman yüksekliği (0,2 mm), yarı saydam',
+    aPetg?.surface === 'layers' && near(aPetg.scale, 0.2) && aPetg.opacity < 1 && /^#[0-9a-f]{6}$/i.test(aPetg.color || ''), JSON.stringify(aPetg));
+  const a28 = appearanceFor(apTable, { ...rPetg, process_params: { ...rPetg.process_params, layer_height: 0.28 } });
+  check('v26: katman yüksekliği 0,28 olan kural setinde desen ölçeği 0,28', near(a28?.scale, 0.28), a28?.scale);
+  const aNoLh = appearanceFor(apTable, { ...rPetg, process_params: {} });
+  check('v26: katman yüksekliği yoksa tablonun varsayılanı (0,2 mm)', near(aNoLh?.scale, 0.2), aNoLh?.scale);
+  const aAl = appearanceFor(apTable, { id: 'cnc/al6061', process: 'cnc' });
+  check('v26: CNC 6061 alüminyum: metal, fırçalanmış yüzey', aAl?.surface === 'brushed' && aAl.metalness === 1 && aAl.scale > 0, JSON.stringify(aAl));
+  const aPom = appearanceFor(apTable, { id: 'cnc/pom', process: 'cnc' });
+  check('v26: CNC POM: süreç varsayılanı düz yüzey, opak, metal değil', aPom?.surface === 'plain' && aPom.opacity === 1 && aPom.metalness === 0, JSON.stringify(aPom));
+  const aInj = appearanceFor(apTable, { id: 'injection/abs', process: 'injection' });
+  check('v26: enjeksiyon ABS: kalıp dokusu', aInj?.surface === 'texture' && aInj.scale > 0, JSON.stringify(aInj));
+  const aCf = appearanceFor(apTable, { id: 'fdm/pacf', process: 'fdm' });
+  const lum = (hex) => { const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+  check('v26: karbon fiber katkılı (PA-CF) koyu, PMMA saydam', aCf && lum(aCf.color) < 0.25 && appearanceFor(apTable, { id: 'cnc/pmma', process: 'cnc' })?.opacity < 0.5, aCf?.color);
+  check('v26: bilinmeyen malzeme, eksik tablo ya da kural yoksa null',
+    appearanceFor(apTable, { id: 'fdm/yok', process: 'fdm' }) === null && appearanceFor(null, rPetg) === null && appearanceFor(apTable, null) === null);
+  const bad = { ...apTable, materials: { ...apTable?.materials, 'fdm/pla': { ...apTable?.materials?.['fdm/pla'], color: 'kırmızı', opacity: 2 } } };
+  const bp = checkAppearanceTable(bad, rIndex);
+  check('v26: bozuk kayıt (renk biçimi, opaklık aralığı) iki sorun olarak bildirilir', bp.length === 2 && bp.every((p) => p.includes('fdm/pla')), bp.join('; '));
+  const missing = { ...apTable, materials: Object.fromEntries(Object.entries(apTable?.materials || {}).filter(([k]) => k !== 'cnc/peek')) };
+  const mp = checkAppearanceTable(missing, rIndex);
+  check('v26: eksik malzeme kaydı bildirilir', mp.length === 1 && mp[0].includes('cnc/peek'), mp.join('; '));
 }
 
 // ---------- Sonuç ----------

@@ -9,7 +9,7 @@ import { Viewer } from './viewer.js';
 import { analyzeAssembly } from './analysis.js';
 import { createDesignUI } from './design-ui.js';
 
-const APP_VERSION = '0.26.0 (V2.5)';
+const APP_VERSION = '0.27.0 (V2.6)';
 
 const LARGE_FILE_MB = 50;
 
@@ -417,6 +417,7 @@ $('#viewer-wrap').addEventListener('keydown', (e) => {
   else if (k === 'h') viewer.setView('iso');
   else if (k === 'g') $('#guides-btn').click();
   else if (k === 't') $('#toolbox-btn').click();
+  else if (k === 'e' && !$('#enc-toggles').classList.contains('hidden')) $('[data-enc="exploded"]').click();
   else if (KEY_VIEWS[k]) viewer.setView(KEY_VIEWS[k]);
   else if (e.key === 'Escape') { viewer.clearFocus(); selectPart(null); }
   else return;

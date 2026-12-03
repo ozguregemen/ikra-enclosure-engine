@@ -16,7 +16,7 @@ Sol aşama çubuğu akışı yedi adımda gösterir; her aşamanın simgesi duru
 | Aşama | Ne olur |
 |---|---|
 | 1 Kart | STEP analiz edilir: PCB, bileşen yükseklikleri, montaj delikleri, kenardaki konnektörler |
-| 2 Gereksinimler | Üretim yöntemi ve malzeme (FDM'de varsayılan PETG), isteğe bağlı en yüksek çalışma sıcaklığı (malzemenin sürekli kullanım sıcaklığı yetmezse inceleme hatası, uygun malzeme önerisiyle), kapak malzemesi, IP seviyesi, kutunun sabitlenmesi; **Anında tasarım** kalan kesikli kararları kendisi verir (V2.5) |
+| 2 Gereksinimler | Üretim yöntemi ve malzeme (FDM'de varsayılan PETG), isteğe bağlı en yüksek çalışma sıcaklığı (malzemenin sürekli kullanım sıcaklığı yetmezse inceleme hatası, uygun malzeme önerisiyle), kapak malzemesi, IP seviyesi, kutunun sabitlenmesi; kalan kesikli kararları üst çubuktaki **Anında tasarım** düğmesi verir (V2.5) |
 | 3 Tasarım (otomatik) | Ölçüler kural setinden üretilir: kartın tutulması, kapak bağlantısı, port açıklıkları, panel elemanları; ayrıntılarda parametreler ve toleranslar |
 | 4 İnceleme döngüsü | Kaynaklı kural kataloğuyla inceleme; yalnızca değeri artıran güvenli sayısal düzeltmeler uygulanıp yeniden incelenir; turlar, düzeltmeler, reddedilen denemeler ve durma nedeni zaman çizelgesinde |
 | 5 Katı model | OpenCascade ile gövde, kapak ve (varsa) DIN klipsi; kenar işlemleri ve kalıp çıkma açısı dahil; düzenlemeden yarım saniye sonra kendiliğinden yeniden oluşturulur |
@@ -24,6 +24,8 @@ Sol aşama çubuğu akışı yedi adımda gösterir; her aşamanın simgesi duru
 | 7 Final tasarım ve çıktılar | Özet ölçüler, STEP / STL / montaj STEP'i, PDF teknik resim (DFM inceleme raporu paftasıyla), BOM, analiz ve inceleme raporu (JSON) |
 
 **Anında tasarım (V2.5):** üretim yöntemi, malzeme ve gereksinimler seçildikten sonra tek düğmeyle kalan kesikli kararları (montaj delikleri, kapak bağlantısı, geçme kancası, vida tipi / boyutu / boyu / malzemesi, gövde tarafı, kapak geçmesi, kart kenarı tutucu, CNC freze çapı, port biçimi) kendisi verir. Her aday inceleme döngüsünden geçer; hata ve uyarı bırakmayan tasarım, yoksa en az hata, sonra en az uyarı bırakan seçilir; eşitlikte varsayılandan en az sapan kazanır. Kartın tutulması için delik sayısı tabanın altına inmez (4 delikte 3); kilitli ölçüler, elle yazılmış freze çapı, gereksinimler, port girdileri ve muafiyetler değişmez. Sonuç tek adımda uygulanır ve tek "Geri al" ile döner; Tasarım aşamasındaki kutu her kararı nedeniyle, kalan bulguları gerekçeleriyle listeler. Ayrıntılı seçimler yerinde kalır. Algoritma: [docs/TASARIM-ALGORITMASI.md](docs/TASARIM-ALGORITMASI.md) §6.10.
+
+**3B önizleme (V2.6):** "Patlat" (ya da 3B görünüm odaktayken E) parçaları montaj sırasıyla katman katman ayırır: taban yerinde kalır; burç ve aralayıcılar, kart, kart pulu ve vidası, kapak, kapak pulu ve vidası yukarı; alttan vida ve somun ile DIN klipsi aşağı; kare somun yuvasının açıldığı yöne, panel elemanları dışa ayrılır. Geçiş yumuşaktır, patlatılmış hâl ekrana sığmazsa görünüm sığdırılır, bağlantı ve panel elemanlarının montaj yolu kesik çizgiyle gösterilir. Gövde ve kapak seçilen malzemenin varsayılan görünümüyle çizilir: renk, parlaklık, metal ve saydamlık tek tablodan (`web/rules/appearance.json`; doğal renkler kaynaklı olanlarda Ensinger ve Protolabs sayfalarından), üstüne üretim yönteminin yüzeyi: FDM'de kural setinin katman yüksekliğinde katman izi, alüminyumda fırça izi, enjeksiyonda ince kalıp dokusu. Desen yakından görünür, uzaklaştıkça titremeden söner. Ayrı kapak malzemesi seçildiyse kapak kendi görünümünü alır; "Şeffaf" açıkken iki parça da saydamlaşır. Görünüm ve patlatma yalnızca görseldir; katı modele, teknik resme ve hesaplara girmez. **Anında tasarım** düğmesi üst çubuktadır ve kart yüklenince kullanılabilir.
 
 **Tasarım incelemesi paneli** (sağda; 1200 px altında çekmece):
 - Karar bandı: **Hazır** (hata ve uyarı yok), **Uyarılarla hazır**, **Üretime uygun değil** (en az bir açık hata; teknik resimdeki DFM paftasında "ÜRETİME UYGUN DEĞİL"); katı modelden önce "ön inceleme",
@@ -65,7 +67,7 @@ indirmeden önce açık hatalar listelenip onay istenir. Alttaki durum çubuğu 
 "Geri al" düğmeli bildirimler, kaydedilmemiş tasarımda dosya değiştirmeden önce onay, açık / koyu / sistem teması,
 WCAG 2.2 AA renk ve odak belirteçleri, zorlanmış renk modu, klavyeyle tam kullanım (aşama çubuğu ve seçim gruplarında ok tuşları).
 
-## Şu anki durum: V2.5 (kaynaklı DFM incelemesi ve düzeltme döngüsü + anında tasarım: uyarısız kararları kendisi seçer + geçmeli kapak: kanca kolu, duvar penceresi, takma ve sökme kuvveti + port düzeltme: ek pay, fiş gövdesi, elle açıklık + Toolbox: 18 vida tipi, Phillips / Pozidriv, eski DIN karşılıkları + malzeme kütüphanesi + proje dosyası + kutunun sabitlenmesi + kapak malzemesi + kart kenarı tutucu + DIN ray klipsi)
+## Şu anki durum: V2.6 (kaynaklı DFM incelemesi ve düzeltme döngüsü + anında tasarım: uyarısız kararları kendisi seçer + katmanlı patlatma ve malzemeye göre 3B görünüm + geçmeli kapak: kanca kolu, duvar penceresi, takma ve sökme kuvveti + port düzeltme: ek pay, fiş gövdesi, elle açıklık + Toolbox: 18 vida tipi, Phillips / Pozidriv, eski DIN karşılıkları + malzeme kütüphanesi + proje dosyası + kutunun sabitlenmesi + kapak malzemesi + kart kenarı tutucu + DIN ray klipsi)
 
 **Analiz**
 - STEP (.step / .stp) yükleme: dosya seçme ya da sürükle-bırak
@@ -380,6 +382,7 @@ Dişli burçlar `web/rules/toolbox/inserts.json`: insert varyantları (boy, dı�
 | V2.3 | Geçmeli kapak: kapaktan inen incelen kanca kolları, gövde duvarında kanca pencereleri, kol yanlarında kesilen kapak dili; uzama, l/h ve yerleşim denetimi, yer yetmezse üst boşluk düzeltmesi; enjeksiyonda kol çıkma açısı, CNC'de freze çapına göre pencere; izin verilen geçme uzaması tek tabloda (DIN klipsi de kullanır); 7 yeni kural (135) |
 | V2.4 | Geçme kancası takma ve sökme kuvveti: kol eğme kuvveti ve W = P·(μ + tan α)/(1 − μ·tan α) (Bayer), sürtünme katsayısı malzeme çiftine göre (Bayer Tablo 3), kalıcı kancada kendiliğinden kilitlenme; 24 plastik kural dosyasına kaynaklı çekme modülü; kuvvet kanca seçeneklerinde, inceleme bulgusunda ve teknik resim notunda; 1 yeni kural (136) |
 | **V2.5** | Anında tasarım: üretim yöntemi ve gereksinimlerden sonra kesikli kararlar (montaj delikleri, kapak bağlantısı, vida, gövde tarafı, freze çapı, port biçimi) belirlenimci en iyi önce aramasıyla verilir; hatasız ve uyarısız tasarım, yoksa en az hatalı ve uyarılı olan tek geri alınabilir adımda uygulanır; kararlar nedenleriyle, kalan bulgular gerekçeleriyle raporlanır; kilitler, elle yazılmış freze çapı, gereksinimler, port girdileri ve muafiyetler korunur. Yeni düzeltme seçenekleri: FAS-HEAD-CLEAR (başı sığan vida boyutu, deliği kullanmamak), CNC-POCKET-DEPTH uyarısı (oranı 4 × Ø'ye indiren standart freze), RF-KEEPOUT-METAL (plastik vida ve deliği kullanmamak birlikte); kural sayısı aynı (136) |
+| **V2.6** | 3B önizleme: katmanlı patlatılmış görünüş (montaj sırasıyla burç ve aralayıcı, kart, pul ve vidalar, kapak; alttan elemanlar ve DIN klipsi aşağı; kare somun ve panel elemanları yana; yumuşak geçiş, sığdırma, kesik montaj yolu, E kısayolu); malzemeye göre görünüm (renk, parlaklık, metal, saydamlık; FDM katman izi, fırçalanmış alüminyum, kalıp dokusu; ayrı kapak malzemesi kendi görünümüyle); Anında tasarım üst çubukta birincil düğme; muhafaza "Göster" vurgusu Escape ile hemen kalkar; kural sayısı aynı (136) |
 
 ## Yerelde çalıştırma
 
@@ -419,6 +422,9 @@ web/                  Yayınlanan statik site
   js/cad-worker.js    Katı model üretimi, STEP/STL çıktısı, teknik resim izdüşümleri (Web Worker, replicad)
   js/drawing.js       Teknik resim paftaları (SVG) ve PDF çıktısı
   js/viewer.js        3B önizleme (three.js)
+  js/explode.js       Patlatılmış görünüş yerleşimi: montaj sırasıyla katmanlı ayırma (saf fonksiyon)
+  js/appearance.js    Malzemeye göre görünüm: tablo çözümü ve denetimi (saf fonksiyonlar)
+  js/surface.js       Gövde ve kapak yüzeyi: malzeme görünümü ve üretim yöntemi deseni (three.js gölgelendirici)
   js/viewcube.js      Yön küpü
   js/toolbox.js       Toolbox penceresi ve ölçülü vida önizlemesi
   js/screw-shapes.js  Vida başı ve tahrik izi geometrisi (3B ve çizim ortak)
@@ -431,6 +437,7 @@ web/                  Yayınlanan statik site
   js/edgehold.js      Kart kenarı tutucu: alt destek ve kapak baskısı yerleşimi (saf fonksiyonlar)
   rules/              Süreç × malzeme kural dosyaları
   rules/toolbox/      Toolbox kütüphaneleri (ISO vidalar/pullar/somunlar, dişli burçlar/aralayıcılar, panel elemanları)
+  rules/appearance.json  Malzemeye göre 3B görünüm (renk, parlaklık, metal, saydamlık, yüzey)
   samples/            Örnek STEP dosyaları (ornek-kart, arduino-uno-r3, raspberry-pi-4b, esp32-devkitc, nucleo-64)
 tools/
   serve.ps1           Yerel statik sunucu
