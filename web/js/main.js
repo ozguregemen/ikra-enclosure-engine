@@ -9,7 +9,7 @@ import { Viewer } from './viewer.js';
 import { analyzeAssembly } from './analysis.js';
 import { createDesignUI } from './design-ui.js';
 
-const APP_VERSION = '0.23.0 (V2.2)';
+const APP_VERSION = '0.24.0 (V2.3)';
 
 const LARGE_FILE_MB = 50;
 

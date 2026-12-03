@@ -159,7 +159,7 @@ function optionsKey(o) {
   const cached = optKeyCache.get(o);
   if (cached) return cached;
   const small = {
-    lidMode: o.lidMode, cornerAxis: o.cornerAxis, cornerSpec: o.cornerSpec,
+    lidMode: o.lidMode, cornerAxis: o.cornerAxis, cornerSpec: o.cornerSpec, snapSpec: o.snapSpec,
     selectedHoles: o.selectedHoles ? [...o.selectedHoles].sort((a, b) => a - b) : null,
     portOverrides: o.portOverrides ? [...o.portOverrides.entries()] : null,
     sealing: o.sealing ? (o.sealing.id ?? idOf(o.sealing)) : null,

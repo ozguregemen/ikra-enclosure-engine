@@ -208,6 +208,8 @@ function legacyBase(g) {
   for (const c of g.cutouts || []) {
     base = base.cut(cutoutPrism(c));
   }
+  // Geçmeli kapak: kanca pencereleri (duvarı boydan boya)
+  for (const c of g.snapWindows || []) base = base.cut(cutoutPrism(c));
   // Montaj kulakları: taban hizasında, duvara 0,8 mm gömülü dil + yuvarlak uç; delik (ya da uzun delik)
   for (const ear of g.ears || []) {
     const c = [ear.hx, ear.hy];
@@ -266,6 +268,8 @@ function legacyLid(g, outline = g.outer) {
   for (const bar of g.lipBars) {
     lid = lid.fuse(makeBox(bar.min, bar.max));
   }
+  // Geçmeli kapak: kanca kolları (işlemsiz: keskin kök, çıkma açısız)
+  for (const a of g.snapArms || []) lid = lid.fuse(armSolid(a, g, { ri: 0, ro: 0, dr: 0 }));
   const tubes = g.lidTubes || [];
   for (const t of tubes) {
     // Gövde duvarına kapak boşluğundan yakın boru duvar tarafında kırpılır (design.js clip)
@@ -890,6 +894,68 @@ function lipSolid(bar, g, o) {
 }
 
 /**
+ * Geçmeli kapak kanca kolu kesiti (design.js snapArms, snap.js). s ekseni duvara doğru (+), s = 0 kolun duvar tarafı
+ * yüzü (kanca hizasında); z dünya Z. Kök (kapak altı, 0,3 mm gömülü) → iç yüz (incelen kolda kanca sırtına kadar
+ * h → h/2) → uç → 30° giriş rampası → sırt → tutma yüzü (90° ya da 45°) → dış yüz (enjeksiyonda köke doğru dr kadar
+ * duvara açılır) → kök. o: { ri, ro (kök radyüsleri, 0: keskin), dr }
+ */
+function armProfile(a, Z, o) {
+  const top = Z + 0.3;
+  const hT = a.taper ? a.hTip : a.h;
+  const dr = o.dr || 0;
+  const zBarbTop = a.zL + (a.beta >= 89.9 ? 0 : a.p / tanD(a.beta));
+  const unit = (p) => { const l = Math.hypot(p[0], p[1]); return [p[0] / l, p[1] / l]; };
+  const uIn = unit([a.h - hT, a.zL - Z]);
+  const uOut = unit([-dr, zBarbTop - Z]);
+  const nIn = [uIn[1], -uIn[0]]; // boşluk −s tarafında
+  const nOut = [-uOut[1], uOut[0]]; // boşluk +s tarafında
+  const pts = [];
+  if (o.ri > 0.02) {
+    const r = rootArc([-a.h, Z], uIn, nIn, o.ri);
+    pts.push({ p: [r.E[0], top] }, { p: r.E }, { p: r.T1, via: r.M });
+  } else {
+    pts.push({ p: [-a.h, top] }, { p: [-a.h, Z] });
+  }
+  if (a.taper && a.h - hT > 1e-6) pts.push({ p: [-hT, a.zL] });
+  pts.push({ p: [-hT, a.zTip] }, { p: [0, a.zTip] }, { p: [a.p, a.zL - a.land] }, { p: [a.p, a.zL] }, { p: [0, zBarbTop] });
+  if (o.ro > 0.02) {
+    const r = rootArc([dr, Z], uOut, nOut, o.ro);
+    pts.push({ p: r.T1 }, { p: r.E, via: r.M }, { p: [r.E[0], top] });
+  } else {
+    pts.push({ p: [dr, Z] }, { p: [dr, top] });
+  }
+  return pts;
+}
+
+/** Kanca kolu katısı: kesit kol genişliği (u0–u1) boyunca çekilir; shift: kolu duvara doğru kaydırma (açılı cep) */
+function armSolid(a, g, o) {
+  const prof = armProfile(a, g.cavTop, o);
+  const n0 = a.nOut + a.dir * (o.shift || 0);
+  const toLocal = ([s, z]) => [n0 + a.dir * s, z];
+  let pen = draw(toLocal(prof[0].p));
+  for (const q of prof.slice(1)) pen = q.via ? pen.threePointsArcTo(toLocal(q.p), toLocal(q.via)) : pen.lineTo(toLocal(q.p));
+  const drawing = pen.close();
+  const len = a.u1 - a.u0;
+  // X duvarı (normal X): kesit (X, Z) 'XZ' düzleminde, −Y yönünde çekilir; Y duvarı: kesit (Y, Z) 'YZ', +X yönünde
+  return a.axis === 0 ? drawing.sketchOnPlane('XZ', [0, a.u1, 0]).extrude(len) : drawing.sketchOnPlane('YZ', [a.u0, 0, 0]).extrude(len);
+}
+
+/** Enjeksiyon: kanca kolunun uç yüzleri çekme yönünde açılı (kökte kol genişliği, uca doğru her yanda daralır) */
+function armEndsDrafted(s, a, g, deg) {
+  const at = (z) => (g.cavTop - z) * tanD(deg);
+  const zT = a.zTip - 0.5;
+  const zR = g.cavTop + 1.5;
+  const q = [[a.u0 + at(zT), zT], [a.u1 - at(zT), zT], [a.u1 - at(zR), zR], [a.u0 + at(zR), zR]];
+  let pen = draw(q[0]);
+  for (const p of q.slice(1)) pen = pen.lineTo(p);
+  const dr = pen.close();
+  const n0 = Math.min(a.nOut, a.wallLine) - 10;
+  const n1 = Math.max(a.nOut, a.wallLine) + 10;
+  const prism = a.along === 0 ? dr.sketchOnPlane('XZ', [0, n1, 0]).extrude(n1 - n0) : dr.sketchOnPlane('YZ', [n0, 0, 0]).extrude(n1 - n0);
+  return s.intersect(prism);
+}
+
+/**
  * Altıgen somun cebi CNC'de köşe boşaltmalı (takım yarıçapında daire ile köşe boşaltması).
  * Boşaltma her köşede kenardan 2/√3·r yer; altıgen kenarı s/√3 olduğundan r < s/4 olmalı.
  * Altı köşenin hepsi boşaltılmadıysa (eğri sayısı 12 değil) hata atar: çağıran düz altıgene düşer.
@@ -1337,6 +1403,22 @@ function buildBaseTreated(g, T, rep, st) {
         treats: [{ key: 'cutout.break', feature: 'port açıklığı dış kenarı çapak kırma', kind: 'chamfer', size: B.cutoutBreak, rule: 'GEO-EDGE-BREAK' }] });
     }
   }
+  // Geçmeli kapak kanca pencereleri: port penceresi gibi (dış uç açılı duvar payı kadar uzar, CNC'de dış kenar kırılır)
+  for (const c of g.snapWindows || []) {
+    const dir = (c.n0 + c.n1) / 2 > g.center[c.axis] ? 1 : -1;
+    const outerPlane = Number.isFinite(c.outerPlane) ? c.outerPlane : dir > 0 ? c.n1 - 1 : c.n0 + 1;
+    const ext = outerGrow > 0 ? { ...c, n0: dir < 0 ? c.n0 - outerExt : c.n0, n1: dir > 0 ? c.n1 + outerExt : c.n1 } : c;
+    plainTool('snap.window', 'kanca penceresi', () => cutoutPrism(ext));
+    if (B.process === 'injection') {
+      rep.add({ part: P, key: 'snap.window', feature: 'kanca penceresi (kalıpta yan maça)', kind: 'info', size: 1, unit: 'adet', rule: 'INJ-SIDE-ACTION',
+        note: 'pencere çekme yönüne dik: kalıpta yan maça ister' });
+    }
+    if (B.cutoutBreak > 0) {
+      const m = tryMake(() => cutoutCollar(c, outerPlane, dir, B.cutoutBreak));
+      cuts.push({ key: 'snap.window.break', feature: 'kanca penceresi dış kenarı', shape: m.shape, err: m.err, plain: () => null, treatOnly: true,
+        treats: [{ key: 'snap.window.break', feature: 'kanca penceresi dış kenarı çapak kırma', kind: 'chamfer', size: B.cutoutBreak, rule: 'GEO-EDGE-BREAK' }] });
+    }
+  }
   (g.ears || []).forEach((ear, i) => {
     const r = ear.d / 2;
     const h = ear.t + 1;
@@ -1522,6 +1604,26 @@ function buildLidTreated(g, T, rep, st) {
       return L.lipDraftDeg > 0 ? lipEndsDrafted(s, bar, g, L.lipDraftDeg) : s;
     }) : { shape: null, err: '' };
     adds.push({ key: 'lip', feature: 'kapak dili', shape: m.shape, err: m.err, plain, treats });
+  }
+  // Geçmeli kapak kanca kolları: iki yüzde kök radyüsü (tasarımın R'si; Bayer ≥ 0,38 mm, Hubs ≥ 0,5·h). Enjeksiyonda dış
+  // yüz ve uç yüzler çıkma açılı; gövde cebi açılıysa kol, kanca yüksekliğindeki cep büyümesi kadar duvara kaydırılır.
+  const floorTop = g.z0 + g.floor;
+  for (const a of g.snapArms || []) {
+    const plain = () => armSolid(a, g, { ri: 0, ro: 0, dr: 0 });
+    const inj = L.process === 'injection';
+    const shiftA = st.pocketGrow && st.baseDraft ? Math.max(0, (a.zCatch ?? a.zL) - floorTop) * tanD(st.baseDraft) : 0;
+    const treats = [{ key: 'snap.root', feature: 'geçme kancası kolu kökü radyüsü (iki yüz)', kind: 'fillet', size: a.R, rule: 'GEO-FILLET-INNER',
+      note: 'kolun gerilen (duvar tarafı) ve basılan yüzünde' }];
+    if (inj && a.dr > 0) {
+      treats.push({ key: 'snap.draft', feature: 'geçme kancası kolu çıkma açısı', kind: 'draft', size: a.draft || 1, rule: 'INJ-DRAFT',
+        note: `duvar tarafı yüzü kökte +${numTr(a.dr)} mm, uç yüzleri her yanda; iç yüz incelmeyle zaten açılı` });
+    }
+    if (shiftA > 1e-4) treats.push({ key: 'snap.shift', feature: 'geçme kancası kolu açılı cebe göre dışa kaydırıldı', kind: 'info', size: r3(shiftA), unit: 'mm', rule: 'INJ-DRAFT' });
+    const m = tryMake(() => {
+      const s = armSolid(a, g, { ri: a.R, ro: a.R, dr: inj ? a.dr : 0, shift: shiftA });
+      return inj ? armEndsDrafted(s, a, g, a.draft || 1) : s;
+    });
+    adds.push({ key: 'snap', feature: 'geçme kancası kolu', shape: m.shape, err: m.err, plain, treats });
   }
   for (const t of g.lidTubes || []) {
     // Gövde duvarına kapak boşluğundan yakın boru (kök büyümesi dahil) duvar tarafında kırpılır (design.js clip)

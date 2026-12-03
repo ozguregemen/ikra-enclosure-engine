@@ -1,6 +1,6 @@
 # Kaynaklar
 
-[TASARIM-ALGORITMASI.md](TASARIM-ALGORITMASI.md) ve kural kataloğunda (`web/js/dfm/catalog.js`, 128 kural) atıf yapılan kaynaklar. Her girdi: anahtar, yayıncı, başlık, bağlantı, Ikra'da ne için kullanıldığı ve doğrulama durumu. Katalogdaki kaynak adlarının bu anahtarlarla eşlemesi sondaki "Katalog anahtarları" tablosundadır; uygulamada her bulgunun "Neden?" bölümü ve DFM rapor paftasının kaynak listesi aynı başlık ve bağlantıları gösterir.
+[TASARIM-ALGORITMASI.md](TASARIM-ALGORITMASI.md) ve kural kataloğunda (`web/js/dfm/catalog.js`, 135 kural) atıf yapılan kaynaklar. Her girdi: anahtar, yayıncı, başlık, bağlantı, Ikra'da ne için kullanıldığı ve doğrulama durumu. Katalogdaki kaynak adlarının bu anahtarlarla eşlemesi sondaki "Katalog anahtarları" tablosundadır; uygulamada her bulgunun "Neden?" bölümü ve DFM rapor paftasının kaynak listesi aynı başlık ve bağlantıları gösterir.
 
 **Doğrulama durumu.** Kurallar kaynaklardan çıkarıldıktan sonra ayrı bir doğrulama adımında kaynağın kendisiyle karşılaştırıldı.
 
@@ -11,7 +11,7 @@
 | Kontrol edilmedi | Kaynaktan alınan kurallar ayrıca doğrulanmadı. Bu kaynağa dayanan sayılar belgede ○ ile işaretlidir. Böyle bir kaynak hata seviyesindeki bir kuralda yalnızca bağlam verir: hata seviyesi doğrulanmış bir eşikten, modelden ölçülen geometrik çakışmadan (ör. GEN-STANDOFF-BELOW, FAS-COLLIDE, PORT-CROSS-CLOSED), eksik veriden ya da kullanıcının açık gereksiniminden (REQ-TEMP) gelir; düşük güvenli hiçbir kural hata seviyesinde tanımlı değildir. |
 | Açılamadı / okunmadı | Doğrulayıcı kaynağa erişemedi ya da kaynağı okumadı. |
 
-Bir kaynağın bazı maddeleri doğrulanıp bazıları doğrulanmamışsa ayrıntı "Durum" alanında belirtilmiştir. Bu sürümde eklenen [F23], [C25], [M26]–[M30] ve [N1]–[N8] için araştırma notlarında doğrulama kaydı yoktur; hepsi "kontrol edilmedi" durumundadır.
+Bir kaynağın bazı maddeleri doğrulanıp bazıları doğrulanmamışsa ayrıntı "Durum" alanında belirtilmiştir. V2.0'da eklenen [F23], [C25], [M26]–[M30] ve [N1]–[N8] için araştırma notlarında doğrulama kaydı yoktu. [F23] V2.3'te doğrulandı; diğerleri "kontrol edilmedi" durumundadır.
 
 ## FDM (3B baskı)
 
@@ -58,9 +58,9 @@ Bir kaynağın bazı maddeleri doğrulanıp bazıları doğrulanmamışsa ayrın
 - **[F21]** Fictiv — *Solving Common Problems with 3D Printed Inserts*. <https://www.fictiv.com/articles/solving-common-problems-with-3d-printed-inserts>
   Kullanım: insertin serbest kenardan en az yarım insert çapı uzakta olması. Durum: doğrulandı.
 - **[F22]** Hubs — *How to design snap-fit joints for 3D printing*. <https://hubs.com/knowledge-base/how-design-snap-fit-joints-3d-printing>
-  Kullanım: DIN kilit dili kök radyüsü ≥ 0,5 t. Durum: kontrol edilmedi.
+  Kullanım: FDM'de geçme boşluğu 0,5 mm (SLA, SLS, MJF'de 0,3 mm); kök radyüsü ≥ 0,5 × kök kalınlığı; kol genişliği ≥ 5 mm; Z yönünde basılan konsoldan kaçınma; PLA'nın gevrekliği (ABS, PETG, naylon tercih edilir). Kullanıldığı kurallar: geçme kancası penceresi, kök radyüsü ve genişliği (LID-SNAP-PLACE, LID-SNAP-FDM), malzeme uyarısı (LID-SNAP-MATERIAL), DIN kilit dili kökü (MNT-DIN-SNAP). Durum: doğrulandı (V2.3, sayfa okundu).
 - **[F23]** Fictiv — *How to Design Snap Fit Components*. <https://www.fictiv.com/articles/how-to-design-snap-fit-components>
-  Kullanım: FDM'de izin verilen geçme gerinimleri ve Z yönünde basılan dilde azaltma (MNT-DIN-SNAP). Durum: kontrol edilmedi.
+  Kullanım: Z yönünde basılan konsolda izin verilen gerilme ya da uzamanın %50 azaltılması (LID-SNAP-STRAIN, LID-SNAP-FDM); yakın geçme boşluğu 0,3 mm (CNC ve enjeksiyon kanca penceresi); geçme kollarında 1–2° çıkma açısı; diş alt kesiminin geçiş penceresiyle (pass-through) kalıplanması (LID-SNAP-PROCESS). Durum: doğrulandı (V2.3, sayfa tarayıcıda okundu).
 
 ## CNC talaşlı imalat
 
@@ -154,9 +154,30 @@ Bir kaynağın bazı maddeleri doğrulanıp bazıları doğrulanmamışsa ayrın
 - **[K18]** Fictiv — *Injection Molding Specifications*. <https://www.fictiv.com/specifications/injection-molding>
   Kullanım: malzemelere göre çekme payları (sonraki tolerans kuralları için). Durum: kontrol edilmedi.
 - **[K19]** Bayer MaterialScience (Covestro) — *Snap-Fit Joints for Plastics: A Design Guide* (MIT ders kopyası). <https://fab.cba.mit.edu/classes/S62.12/people/vernelle.noel/Plastic_Snap_fit_design.pdf>
-  Kullanım: DIN kilit dili kök radyüsü (R/h ≈ 0,6, ≥ 0,38 mm); konsol gerinim bağıntıları. Durum: kontrol edilmedi.
+  Kullanım: incelen konsol (tasarım tipi 2, h → h/2) y = 1,09·ε·l²/h, sabit kesit y = 0,67·ε·l²/h; örnekte giriş açısı 30°; kök radyüsü R/h ≈ 0,6'dan sonra kazanç azdır, kalın kök çöküntü yapar, en az 0,015 in (0,38 mm); Tablo 2'de PC/ABS %2,5; takma kuvveti W = P·(μ + tan α)/(1 − μ·tan α) (LID-SNAP-STRAIN, MNT-DIN-SNAP). Durum: doğrulandı (V2.3, PDF metni okundu).
 - **[K20]** Covestro — *Engineering Polymers Part and Mold Design: Thermoplastics, A Design Guide*. <https://solutions.covestro.com/-/media/covestro/solution-center/brands/downloads/imported/1557214249.pdf>
   Kullanım: kullanılmadı. Durum: açılamadı (HTTP 403); kural kaynağı yapılmadı.
+- **[K21]** Bayer AG — *Snap Joints and Springs in Plastics* (ATI 1119, SlideShare kopyası). <https://de.slideshare.net/slideshow/bayer-snap-joints/66789292>
+  Kullanım: Tablo 1, 23 °C'de bir kez takılan geçmede izin verilen uzama (PP, POM %6; PE %8; PA kuru %4; PVC %2; ABS %2,5; PC %4); sık sökülüp takılan geçmede bu değerin ≈ %60'ı; tabloda olmayan malzemede yarı kristal ≈ akma uzaması, amorf ≈ akma uzamasının %70'i, cam elyaflı ≈ kopma uzamasının %50'si; l/h < 5'te kayma şekil değiştirmesi (LID-SNAP-STRAIN, LID-SNAP-LH, LID-SNAP-MATERIAL, MNT-DIN-SNAP). Durum: doğrulandı (V2.3, metin okundu).
+
+## Malzeme veri sayfaları (geçme uzaması, V2.3)
+
+ATI 1119 Tablo 1'de [K21] bulunmayan malzemelerde izin verilen geçme uzaması veri sayfasındaki akma uzamasından ATI 1119 kuralıyla türetilir: yarı kristal ≈ εy, amorf ≈ 0,7 εy. Değerler `web/js/snap.js` `SNAP_STRAIN` tablosundadır; katalogda tek kaynak (`snapTds`) olarak anılır.
+
+- **[D1]** Prusa Polymers — *Prusament PETG teknik veri sayfası*. <https://storage.googleapis.com/prusa3d-content-prod-14e8-wordpress-prusament-prod/2023/10/9f8d2165-tds_prusament-petg_n_en.pdf>
+  Kullanım: basılı numunede akma uzaması %5,1 (ISO 527-1) → PETG 0,7 × 5,1 ≈ %3,5. Durum: doğrulandı.
+- **[D2]** SABIC — *ULTEM 1000 (PEI) veri sayfası* (Protolabs kopyası). <https://www.protolabs.com/media/cpkl05ij/ultem-1000-natural.pdf>
+  Kullanım: akma uzaması %6 (ISO 527, 50 mm/dk; ASTM D638'de %7) → PEI 0,7 × 6 = %4,2. Durum: doğrulandı.
+- **[D3]** Mitsubishi Chemical Advanced Materials — *Ertalyte PET-P veri sayfası*. <https://www.mcam.com/mam/51036/Bronymec-GEP-Ertalyte%C2%AE%20PET-P_en_US.pdf>
+  Kullanım: akma uzaması %4 (ISO 527) → yarı kristal PET %4. Durum: doğrulandı.
+- **[D4]** INEOS Styrolution — *Luran S 757R (ASA) veri sayfası* (Material Data Center). <https://www.materialdatacenter.com/ms/en/Luran>
+  Kullanım: akma uzaması %3,1 (ISO 527) → ASA 0,7 × 3,1 ≈ %2,2. Durum: kontrol edilmedi (değer arama sonucundan; sayfa okunamadı).
+- **[D5]** Victrex — *VICTREX PEEK 450G veri sayfası*. <https://www.victrex.com/-/media/ul-datasheet/victrex-450g-mic-peek-polymer.pdf>
+  Kullanım: akma uzaması ≈ %5 → yarı kristal PEEK %5. Durum: kontrol edilmedi (PDF metni çıkarılamadı).
+- **[D6]** Prusa Polymers — *Prusament PLA teknik veri sayfası*. <https://cdn.shopify.com/s/files/1/1745/6181/files/PRUSA_PLA_TechSheet_ENG.pdf>
+  Kullanım: basılı numunede akma uzaması %2,9 → PLA 0,7 × 2,9 ≈ %2 (düşük olan seçildi). Durum: kontrol edilmedi (PDF yazı tipi kodlaması okunamadı).
+- **[D7]** GEHR — *ECO-FIL-A-GEHR PLA teknik veri sayfası* (NatureWorks Ingeo). <https://cdn.shopify.com/s/files/1/0672/7306/4714/files/ECO-FIL-A-GEHR-PLA_en.pdf>
+  Kullanım: akma uzaması %5 (ISO 527); PLA için ikinci değer, düşük olan [D6] kullanılır. Durum: doğrulandı.
 
 ## Elektronik muhafaza, IP ve güvenlik
 
@@ -391,16 +412,19 @@ V2.1 inceleme düzeltmeleri: DIN 7985 M2 uç no. PH1 (boltport [T11]: no. 1, m H
 
 | Grup | Eşleme |
 |---|---|
-| FDM | F1 `ultimaker`, F2 `prusaModel`, F3 `prusaElephant`, F4 `prusaWarp`, F5 `formlabsWall`, F7 `stratasysFdm`, F8 `hubsFdm`, F9 `hubsShell`, F10 `hubsEnclosure`, F11 `hubsThreaded`, F12 `hubsInterlock`, F13 `hubsAccuracy`, F16 `heBridge`, F17 `cncKitchen`, F18 `cncKitchenTable`, F20 `spirol`, F23 `fictivSnap` |
+| FDM | F1 `ultimaker`, F2 `prusaModel`, F3 `prusaElephant`, F4 `prusaWarp`, F5 `formlabsWall`, F7 `stratasysFdm`, F8 `hubsFdm`, F9 `hubsShell`, F10 `hubsEnclosure`, F11 `hubsThreaded`, F12 `hubsInterlock`, F13 `hubsAccuracy`, F16 `heBridge`, F17 `cncKitchen`, F18 `cncKitchenTable`, F20 `spirol`, F22 `hubsSnap`, F23 `fictivSnap` |
 | CNC | C1 `hubsCnc`, C2 `hubsCncCost`, C4 `xometryCnc`, C5 `xometryCorner`, C7 `xometryChamfer`, C8 `ensinger`, C11 `protolabsMill`, C12 `protolabsComplex`, C16 `protolabsFillet`, C18 `fictivCnc`, C19 `fictivGlossary`, C20 `nasa`, C21 `bossard`, C22 `mcam`, C23 `boedeker`, C24 `iso13715`, C25 `boedekerDrill` |
-| Enjeksiyon | K1 `protolabsWall`, K2 `protolabsStronger`, K3 `protolabsBasics`, K4 `protolabsBoss`, K5 `protolabsDraft`, K6 `protolabsDfm1`, K7 `protolabsCorners`, K8 `dupont`, K9 `ticona`, K10 `avient`, K11 `boellhoff`, K12 `bonenberger`, K14 `fathom`, K17 `fictivEnclosure`, K18 `fictivImSpec`, K19 `bayerSnap` |
+| Enjeksiyon | K1 `protolabsWall`, K2 `protolabsStronger`, K3 `protolabsBasics`, K4 `protolabsBoss`, K5 `protolabsDraft`, K6 `protolabsDfm1`, K7 `protolabsCorners`, K8 `dupont`, K9 `ticona`, K10 `avient`, K11 `boellhoff`, K12 `bonenberger`, K14 `fathom`, K17 `fictivEnclosure`, K18 `fictivImSpec`, K19 `bayerSnap`, K21 `bayerAti` |
 | Muhafaza | M1 `parker`, M2 `element`, M3 `rogers`, M4 `rst`, M5 `gore`, M20 `pcbway`, M21 `obo`, M22 `lapp`, M23 `sevilla`, M24 `mitDfa`, M25 `standoffBlog`, M26 `iso7089`, M27 `rsMount`, M28 `macrofab`, M29 `ulRti`, M30 `ensingerTemp` |
 | RF | R1 `espressif`, R3 `microchip`, R4 `digi`, R7 `tiMatch`, R8 `taoglasFlex`, R14 `antenova`, R16 `johanson`, R18 `pasternack` |
 | Algoritma | A1 `kicad`, A22 `autodeskDfm`, A23 `altiumDfma` |
 | Standartlar | N1 `vdi2230`, N2 `iso273`, N3 `en60715`, N4 `isoScrews`, N5 `din974`, N6 `iec60529`, N7 `galvanic`, N8 `materialTds` |
 | Bağlantı elemanı (V2.1) | T1 `iso7047` (FAS-CSK), T4 `iso10644` (FAS-WASHER) |
+| Malzeme veri sayfaları (V2.3) | D1–D7 `snapTds` (LID-SNAP-STRAIN, LID-SNAP-MATERIAL, MNT-DIN-SNAP) |
 
 ## Sürüm geçmişi
+
+- **V2.3 (Aralık 2026):** geçmeli kapak için kaynaklar. [F22] Hubs, [F23] Fictiv ve [K19] Bayer kılavuzu doğrulandı ve kullanımları geçme kancası kurallarıyla genişletildi. [K21] Bayer ATI 1119 eklendi (izin verilen uzama tablosu, sık sökme azaltması, l/h sınırı). Malzeme veri sayfaları bölümü eklendi ([D1]–[D7]; [D4]–[D6] kontrol edilmedi). Katalogda `hubsSnap`, `bayerAti` ve `snapTds` kaynakları eklendi (135 kural).
 
 - **V2.1 (Kasım 2026):** bağlantı elemanı tabloları bölümü ([T1]–[T14]): ISO 7047, ISO 7048, DIN 7985, ISO 10644 / ISO 10673, ISO 7051, Pozidriv iz çapları ve eski DIN karşılıkları; katalogda `iso7047` (FAS-CSK) ve `iso10644` (FAS-WASHER) kaynakları eklendi; [N4] başlığı yeni tiplerle güncellendi.
 

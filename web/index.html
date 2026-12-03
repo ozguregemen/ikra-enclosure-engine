@@ -292,7 +292,14 @@
             <section class="card" data-cat="kapak">
               <h3 class="card-head"><button type="button" class="card-toggle" data-disclosure aria-expanded="false" aria-controls="card-kapak-body"><span class="disc-chev" aria-hidden="true"></span><span class="card-title">Kapak bağlantısı</span> <span class="card-dot" aria-hidden="true"></span> <span class="card-sum" id="sum-lid"></span></button></h3>
               <div class="card-body" id="card-kapak-body" hidden>
-                <div class="seg-full three" id="lid-mode" role="radiogroup" aria-label="Kapak bağlantısı"></div>
+                <div class="seg-full two" id="lid-mode" role="radiogroup" aria-label="Kapak bağlantısı"></div>
+                <div class="snap-wrap hidden" id="snap-wrap">
+                  <h4 class="sub-title" id="snap-release-lbl">Kanca tipi</h4>
+                  <div class="seg-full two" id="snap-release" role="radiogroup" aria-labelledby="snap-release-lbl"></div>
+                  <h4 class="sub-title" id="snap-count-lbl">Kanca sayısı</h4>
+                  <div class="seg-full three" id="snap-count" role="radiogroup" aria-labelledby="snap-count-lbl"></div>
+                  <p class="muted small" id="snap-desc"></p>
+                </div>
                 <div class="corner-pick-wrap hidden" id="corner-pick-wrap">
                   <h4 class="sub-title">Köşe (kapak) vidası <span class="muted">· Toolbox</span></h4>
                   <button type="button" class="screw-pick" id="corner-pick">

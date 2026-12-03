@@ -24,6 +24,7 @@ import { detectPorts, isConnectorName, manualPort, partWallGap, PORT_SIDES } fro
 import { planPanel } from './panel.js';
 import { planMount } from './mount.js';
 import { planEdgeHold } from './edgehold.js';
+import { planSnap } from './snap.js';
 import { toleranceOf, lidGap, adjustScrewRow, pocketAf, compHole, tolAt } from './fits.js';
 import { recessM } from './screw-shapes.js';
 import { runDesignLoop } from './dfm/loop.js';
@@ -146,7 +147,8 @@ const FASTENER_OBSTACLE_GAP = 0.2; // mm
 export const LID_MODES = [
   { id: 'screw', label: 'PCB vidalarıyla ortak' },
   { id: 'corner', label: 'Köşe vidaları' },
-  { id: 'none', label: 'Vidasız (geçme)' },
+  { id: 'snap', label: 'Geçme kancası' },
+  { id: 'none', label: 'Vidasız (sıkı geçme)' },
 ];
 
 const METHOD_TEXT = {
@@ -1879,6 +1881,39 @@ export function computeDesign(analysis, rules, params, options = {}) {
     cornerReach, lidTubes, lidHoles, floorHoles: mount.floorHoles, lidItems, rules,
   });
 
+  // --- Geçmeli kapak (V2.3): kapaktan inen kanca kolları, gövde duvarında pencereler (snap.js) ---
+  // Kollar bileşen, PCB ve kart alt desteklerinin üstünde biter; kapak baskısına, ışık borusuna, port açıklığına ve panel
+  // deliklerine değmez. Kapak dili kolun iki yanında açılır (kol dile bağlı kalırsa esneyemez).
+  let snap = null;
+  if (lidMode === 'snap') {
+    snap = planSnap({
+      spec: options.snapSpec, rules, lr, cav, wall, lidT, fit, cavTop, floorTop, sideRects, ports, seal,
+      blockers: [...obstacles, ...boardObstacles, ...edge.pads.map((q) => ({ box: q, name: 'kart alt desteği' }))],
+      hard: [...edge.pressers.map((q) => ({ box: q, name: 'kart baskı dili' })), ...lidItems],
+      panelHoles: [...(panel.holes || []), ...(panel.spots || [])], toolD, toolL, cutR, gap: LIP_COMPONENT_GAP, minBridge,
+      topClearance: p.topClearance,
+    });
+    if (snap.lipCuts.length) {
+      const kept = [];
+      for (const bar of lipBars) {
+        const ax = lipAx(bar.side);
+        let ranges = [[bar.min[ax], bar.max[ax]]];
+        for (const c of snap.lipCuts) {
+          if (c.side !== bar.side) continue;
+          ranges = ranges.flatMap(([u0, u1]) => (c.u1 <= u0 || c.u0 >= u1 ? [[u0, u1]] : [[u0, Math.min(u1, c.u0)], [Math.max(u0, c.u1), u1]]));
+        }
+        for (const [u0, u1] of ranges) {
+          if (u1 - u0 < LIP_MIN_LENGTH - 1e-9) continue;
+          const min = [...bar.min];
+          const max = [...bar.max];
+          min[ax] = u0; max[ax] = u1;
+          kept.push({ ...bar, min, max });
+        }
+      }
+      lipBars.splice(0, lipBars.length, ...kept);
+    }
+  }
+
   // --- DFM kontrolleri: her bulgu dfm/catalog.js'teki bir kurala bağlıdır (rule) ---
   const proc = rules.process;
   cat = 'genel';
@@ -1918,7 +1953,7 @@ export function computeDesign(analysis, rules, params, options = {}) {
   const lidOwn = mixedLid;
   const lidMeta = (m = {}) => ({ ...m, part: 'lid' });
   // Kapak plakasından aşağı inen en uzun özellik (dil ya da vida borusu)
-  const lidFeatH = Math.max(0, ...lidTubes.map((t) => t.length || 0), ...lipBars.map((l) => l.depth || 0));
+  const lidFeatH = Math.max(0, ...lidTubes.map((t) => t.length || 0), ...lipBars.map((l) => l.depth || 0), ...(snap ? snap.arms.map((a) => a.zRoot - a.zTip) : []));
   const WARP_MATERIALS = ['abs', 'asa', 'pc', 'pa12'];
   if (proc === 'fdm') {
     const nz = rules.process_params.nozzle_diameter;
@@ -2096,13 +2131,17 @@ export function computeDesign(analysis, rules, params, options = {}) {
     // Kart baskı dilleri (kart kenarı tutucu) borular gibi plakadan aşağı iner: aynı formül, kendi boyuyla (treat.js presserDraftDeg)
     const presserH = Math.max(0, ...edge.pressers.map((q) => cavTop - q.min[2]));
     const presserLimit = presserH > 0 ? lidTubeDraft(lidT, presserH, lrules.draft_angle_min) : null;
+    // Geçme kancası kolları da plakadan aşağı iner: aynı formül, kol + kanca boyuyla (snap.js armDraftDeg)
+    const snapH = snap ? Math.max(0, ...snap.arms.map((a) => a.zRoot - a.zTip)) : 0;
+    const snapLimit = snapH > 0 ? lidTubeDraft(lidT, snapH, lrules.draft_angle_min) : null;
     const parts = [`plaka yan yüzüne en az ${f(plateLimit)}°`];
     if (lipLimit !== null) parts.push(`${f(lipH)} mm boyundaki dile (uç yüzleri dahil) en az ${f(lipLimit)}°`);
     if (tubeLimit !== null) parts.push(`${f(tubeH)} mm boyundaki vida borularına en az ${f(tubeLimit)}°`);
     if (presserLimit !== null) parts.push(`${f(presserH)} mm boyundaki kart baskı dillerine en az ${f(presserLimit)}°`);
+    if (snapLimit !== null) parts.push(`${f(snapH)} mm boyundaki geçme kancası kollarına (uç yüzleri dahil) en az ${f(snapLimit)}°`);
     add('info', `${label ? `Kapak (${label})` : 'Kapak'} kalıp çıkma açısı: ${parts.join(', ')} draft uygulanmalı; katı modelde uygulandığı oluşturma sonrası doğrulanır.${tubeH > 0 ? ' Vida geçiş delikleri düz (açısız) maça pimiyle açılır.' : ''}`,
-      null, null, 'INJ-DRAFT', lidMeta({ limit: Math.max(plateLimit, lipLimit ?? 0, tubeLimit ?? 0, presserLimit ?? 0),
-        limits: { plate: plateLimit, lip: lipLimit, tube: tubeLimit, ...(presserLimit !== null ? { presser: presserLimit } : {}) }, op: '>=', unit: '°' }));
+      null, null, 'INJ-DRAFT', lidMeta({ limit: Math.max(plateLimit, lipLimit ?? 0, tubeLimit ?? 0, presserLimit ?? 0, snapLimit ?? 0),
+        limits: { plate: plateLimit, lip: lipLimit, tube: tubeLimit, ...(presserLimit !== null ? { presser: presserLimit } : {}), ...(snapLimit !== null ? { snap: snapLimit } : {}) }, op: '>=', unit: '°' }));
   };
   const nf4 = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 4 });
   if (proc === 'injection') {
@@ -2424,6 +2463,9 @@ export function computeDesign(analysis, rules, params, options = {}) {
       tc ? { key: 'topClearance', value: tc, label: `üst boşluğu ${f(tc)} mm yap` } : null, null, 'LID-LIP-NONE', { part: 'lid' });
   }
 
+  // Geçmeli kapak: yerleşim, kol uzaması, malzeme, süreç (IP bulgusu kendi kategorisiyle gelir)
+  if (snap) for (const c of snap.checks) addC(c);
+
   // Bağlantı kontrolleri
   cat = 'baglanti';
   if (!mountHoles.length) {
@@ -2474,10 +2516,12 @@ export function computeDesign(analysis, rules, params, options = {}) {
   } else if (standoffs.length && lidMode === 'screw') {
     add('warn', 'Hiçbir montaj deliğinin üstü boş değil: kapak borusu yapılamadı, kapak yalnızca geçmeyle tutunur.', { key: 'lidMode', value: 'corner', label: 'Köşe vidaları' }, null, 'LID-TUBE-NONE');
   } else if (lidMode === 'none') {
+    const toSnap = { key: 'lidMode', value: 'snap', label: 'Geçme kancası' };
+    const press = { key: 'fitLid', value: 'press', label: 'Sıkı geçme' };
     add('info', fitSel.lid === 'press'
-      ? `Kapak vidasız: dil gövdeye sıkı geçer (kenar boşluğu ${f(fit)} mm); ilk parçada takılıp çıkarılarak denenmeli.`
-      : 'Kapak vidasız: yalnızca konumlandırma diliyle tutunur; sürtünmeyle tutması için kapak geçmesi Sıkı seçilmeli.',
-    fitSel.lid === 'press' ? null : { key: 'fitLid', value: 'press', label: 'Sıkı geçme' }, null, 'LID-SNAP', { part: 'lid' });
+      ? `Kapak vidasız: dil gövdeye sıkı geçer (kenar boşluğu ${f(fit)} mm); ilk parçada takılıp çıkarılarak denenmeli. Kapak kancayla tutulacaksa geçme kancası seçilebilir.`
+      : 'Kapak vidasız: yalnızca konumlandırma diliyle tutunur; sürtünmeyle tutması için kapak geçmesi Sıkı seçilmeli ya da geçme kancası kullanılmalı.',
+    fitSel.lid === 'press' ? toSnap : press, null, 'LID-SNAP', { part: 'lid', fixes: fitSel.lid === 'press' ? [toSnap] : [press, toSnap] });
   }
 
   // Kutunun bağlanması (montaj)
@@ -2599,10 +2643,14 @@ export function computeDesign(analysis, rules, params, options = {}) {
       din: mount.din,
       edgePads: edge.pads,
       edgePressers: edge.pressers,
+      // Geçmeli kapak: kapaktan inen kanca kolları ve gövde duvarındaki pencereleri (port açıklıklarından ayrı)
+      snapArms: snap ? snap.arms : [],
+      snapWindows: snap ? snap.windows : [],
     },
     panel: { items: panel.items, visuals: panel.visuals },
     mount: { type: mount.type, info: mount.info, footprint: mount.footprint, holes: mount.holes, din: !!mount.din },
     edgeHold: { active: edge.active, info: edge.info, pads: edge.pads.length, pressers: edge.pressers.length },
+    snap: snap ? { ...snap.info, arms: snap.arms, windows: snap.windows } : null,
     enclosed,
     sealing: seal ? { id: seal.id, label: seal.label, cord_d: seal.cord_d, squeeze: seal.squeeze, groove, cordLength } : null,
     ports,

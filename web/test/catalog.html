@@ -38,6 +38,7 @@ import { runDesignLoop, baseParams, AUTO_KEYS } from '../js/dfm/loop.js';
 import { defaultParams, libraryTypes, usesTapOverrun, hexCornerFit, computeDesign, paramHint, portAdjust } from '../js/design.js';
 import { treatmentFor, nutMaxTool, nutDogboneR, cncToolDiameter, concaveMinR, lidTubeDraft, stdCutterAtMost, bossRoot, cncDepthMachinable, stdCutterForDepth, cncCornerLimits } from '../js/treat.js';
 import * as fitsMod from '../js/fits.js';
+import { SNAP_STRAIN, SNAP_FALLBACK, snapAllow, armStrain, armLength } from '../js/snap.js';
 
 const results = [];
 const check = (name, pass, detail = '') => results.push({ name, pass: !!pass, detail: String(detail).slice(0, 600) });
@@ -83,7 +84,7 @@ check('Her kuralın en az bir URL\'li ya da standart kaynağı var', ids.every((
 check('ruleInfo bilinmeyen kimlikte null döner', ruleInfo('YOK-BOYLE') === null && ruleInfo('GEN-WALL-MIN')?.id === 'GEN-WALL-MIN');
 
 // ---------- 2) Kaynak kodda geçen kural kimlikleri ----------
-const SRC = ['../js/design.js', '../js/panel.js', '../js/mount.js', '../js/edgehold.js', '../js/dfm/review.js', '../js/dfm/loop.js', '../js/design-ui.js', '../js/cad-worker.js', '../js/treat.js'];
+const SRC = ['../js/design.js', '../js/panel.js', '../js/mount.js', '../js/edgehold.js', '../js/dfm/review.js', '../js/dfm/loop.js', '../js/design-ui.js', '../js/cad-worker.js', '../js/treat.js', '../js/snap.js'];
 const IGNORE = new Set(['TS35', 'IP67', 'IP65', 'IP66', 'IP68']);
 const unknown = [];
 let used = 0;
@@ -1317,6 +1318,108 @@ for (const [rid, extra] of cases) {
   const L7 = run([]);
   check('v22: düzeltme yokken portlar ve kesimler değişmez (aynı girdi, aynı sonuç)',
     JSON.stringify(L7.design.geometry.cutouts) === JSON.stringify(L0.design.geometry.cutouts) && JSON.stringify(portOf(L7, usbKey)) === JSON.stringify(u0), '');
+}
+
+// ---------- V2.3 Geçmeli kapak: kanca kolları, duvar pencereleri, uzama, malzeme ----------
+{
+  const near = (a, b, e = 1e-6) => Math.abs(a - b) <= e;
+  const abs = snapAllow('abs');
+  const pg = snapAllow('petg', { fdmZ: true, frequent: true });
+  const unk = snapAllow('yok-boyle');
+  check('v23: izin verilen uzama: ABS %2,5 (ATI 1119, doğrulandı); PETG FDM sökülebilir 3,5 × 0,5 × 0,6 = %1,05; tabloda olmayan malzeme tutucu %1',
+    abs.allow === 2.5 && abs.src === 'ati1119' && abs.verified && abs.known && pg.allow === 1.05 && pg.factors.map((q) => q.key).join() === 'fdmZ,frequent' &&
+    unk.allow === SNAP_FALLBACK && !unk.known && unk.src === 'none', `${abs.allow} ${pg.allow} ${unk.allow}`);
+  check('v23: PMMA/PTFE verisiz ve önerilmez; alüminyum metal (σy/E %0,4); PLA değerli ama önerilmez',
+    !snapAllow('pmma').known && !!snapAllow('pmma').avoid && !!snapAllow('ptfe').avoid && snapAllow('al6061').metal && snapAllow('al6061').base === 0.4 &&
+    snapAllow('pla').known && !!snapAllow('pla').avoid, '');
+  check('v23: tablodaki her değerin kaynağı ve notu var; değeri olmayan malzeme önerilmez olarak işaretli',
+    Object.values(SNAP_STRAIN).every((v) => ['ati1119', 'bayer', 'tds', 'proxy', 'metal', 'none'].includes(v.src) &&
+      (v.e === null ? !!v.avoid : Number.isFinite(v.e) && v.e > 0 && typeof v.note === 'string' && v.note.length > 5)), '');
+  check('v23: armStrain Bayer bağıntısı (incelen kol 1,09, sabit kesit 0,67); armLength tersidir',
+    near(armStrain(5.45, 2, 20, true), 2.5) && near(armStrain(3.35, 2, 20, false), 2.5) && near(armStrain(0.8, 1.6, armLength(0.8, 1.6, 1.05, true), true), 1.05, 1e-9), '');
+
+  const petg = await rulesFor('fdm/petg');
+  const runS = (rules, extra = {}) => runDesignLoop(analysis, rules, { userParams: {} }, opts({ lidMode: 'snap', snapSpec: { release: 'releasable', count: 'auto' }, ...extra }));
+  const byR = (L, rule) => L.findings.filter((fd) => fd.rule === rule);
+  const S = runS(petg);
+  const sd = S.design.snap;
+  const g = S.design.geometry;
+  const lips = S.design.lipBars || [];
+  check('v23: FDM PETG geçmeli kapak: kancalar karşılıklı iki kenarda, her kola bir duvar penceresi; kapakta vida borusu yok; döngü sonlandı',
+    sd && sd.count >= 2 && sd.arms.length === sd.count && g.snapArms.length === sd.count && g.snapWindows.length === sd.count &&
+    new Set(sd.arms.map((a) => a.side)).size === 2 && sd.arms.every((a) => a.axis === sd.arms[0].axis) && !g.lidTubes.length && STOPS.includes(S.stop),
+    sd ? `${sd.count} kanca ${sd.sides.join(',')} · ${S.stop}` : 'snap yok');
+  check('v23: kol uzaması izin içinde (döngü gerekirse üst boşluğu artırır), LID-SNAP-STRAIN uygun; incelen kol h → h/2, kök R ≥ 0,5·h',
+    sd && sd.arms.every((a) => a.strain <= a.allow + 1e-6 && a.taper && near(a.hTip, a.h / 2, 0.01) && a.R >= 0.5 * a.h - 1e-6 && a.l >= 5 * a.hRoot - 1e-6) &&
+    byR(S, 'LID-SNAP-STRAIN')[0]?.level === 'ok' && byR(S, 'LID-SNAP-PLACE')[0]?.level === 'ok' && byR(S, 'LID-SNAP-FDM')[0]?.level === 'info',
+    sd ? sd.arms.map((a) => `${a.side} l${a.l} e${a.e} %${a.strain}/${a.allow}`).join(' | ') + ` · ${byR(S, 'LID-SNAP-STRAIN')[0]?.text}` : '');
+  check('v23: pencere kolu boşlukla kapsar, kanca dişinin tutma yüzünü ve rampasını içine alır, gövde ağzının altında kalır',
+    sd && sd.arms.every((a, i) => {
+      const w = sd.windows[i];
+      return w.side === a.side && w.a0 <= a.u0 - sd.dims.cs + 1e-6 && w.a1 >= a.u1 + sd.dims.cs - 1e-6 && w.z0 < a.zL && w.z1 >= a.zCatch - 1e-6 &&
+        w.z1 < g.cavTop && w.z0 > S.design.z.floorTop;
+    }), sd ? sd.windows.map((w) => `${w.side} ${w.a0}…${w.a1} z${w.z0}…${w.z1}`).join(' | ') : '');
+  check('v23: kapak dili kanca yanlarında kesildi (kol ± 1 mm içinde dil yok), dilin geri kalanı duruyor',
+    sd && lips.length > 0 && sd.arms.every((a) => !lips.some((l) => l.side === a.side && l.min[a.along] < a.u1 + 1 - 1e-6 && l.max[a.along] > a.u0 - 1 + 1e-6)),
+    `${lips.length} dil parçası`);
+  check('v23: tüm bulguların kuralı katalogda; aynı girdi aynı kanca planı',
+    S.findings.every((fd) => RULES[fd.rule]) && JSON.stringify(runS(petg).design.snap) === JSON.stringify(sd), '');
+
+  // Alçak kart (2 mm yonga): kol kartın üstünde biter, yer yetmezse üst boşluk düzeltmesi
+  const lowDef = [partsDef[0], { name: 'QFN_Chip', box: { min: [30, 15, 1.6], max: [40, 25, 3.6] } }, partsDef[2]];
+  const anLow = { ...analysis, parts: lowDef.map((p, i) => ({ id: i, name: p.name, meshIdx: [i], box: p.box, isBoard: !!p.isBoard, edges: [] })),
+    meshBoxes: lowDef.map((p) => p.box), maxAbove: { value: 2, partId: 1, name: 'QFN_Chip' } };
+  const LW = runDesignLoop(anLow, petg, { userParams: {} }, opts({ lidMode: 'snap' }));
+  const LK = runDesignLoop(anLow, petg, { userParams: { topClearance: petg.component_clearance_z } }, opts({ lidMode: 'snap' }));
+  const pk = byR(LK, 'LID-SNAP-PLACE')[0];
+  check('v23: alçak kartta kol için yer yoksa LID-SNAP-PLACE üst boşluk düzeltmesi verir (kilitliyse öneri + köşe vidası seçeneği; kilitsizse döngü uygular, kanca uygun)',
+    pk?.level === 'warn' && pk.fix?.key === 'topClearance' && pk.fix.value > LK.params.topClearance && (pk.fixes || []).some((x) => x.value === 'corner') && !pk.fixAuto &&
+    LW.design.snap?.count >= 2 && LW.changes.some((c) => c.key === 'topClearance' && /^LID-SNAP-/.test(c.rule)) && byR(LW, 'LID-SNAP-STRAIN')[0]?.level === 'ok',
+    `${pk?.text} · ${LW.changes.map((c) => `${c.key} ${c.from}→${c.to} ${c.rule}`).join(', ')}`);
+
+  const P = runS(petg, { snapSpec: { release: 'permanent', count: 'auto' } });
+  check('v23: kalıcı kanca: tutma 90°, sık sökme azaltması yok (3,5 × 0,5 = %1,75); FDM notu 90° yüzün sarkacağını söyler',
+    P.design.snap?.beta === 90 && P.design.snap.allow.allow === 1.75 && /sarkabilir/.test(byR(P, 'LID-SNAP-FDM')[0]?.text || ''), byR(P, 'LID-SNAP-FDM')[0]?.text);
+  const C2 = runS(petg, { snapSpec: { release: 'releasable', count: 2 } });
+  const C4 = runS(petg, { snapSpec: { release: 'releasable', count: 4 } });
+  check('v23: kanca sayısı 2 → iki karşılıklı kanca; 4 → dört kanca (iki kenarda ikişer)',
+    C2.design.snap?.count === 2 && new Set(C2.design.snap.arms.map((a) => a.side)).size === 2 && C4.design.snap?.count === 4 && new Set(C4.design.snap.arms.map((a) => a.side)).size === 2,
+    `${C2.design.snap?.count} / ${C4.design.snap?.count}`);
+
+  const IP = runS(petg, { sealing: ip67 });
+  const ipf = byR(IP, 'LID-SNAP-IP')[0];
+  check('v23: IP67 + geçmeli kapak → LID-SNAP-IP hata (ip kategorisi), düzeltme köşe vidaları',
+    ipf?.level === 'error' && ipf.cat === 'ip' && ipf.fix?.key === 'lidMode' && ipf.fix.value === 'corner', ipf?.text);
+  const AL = runS(await rulesFor('cnc/al6061'));
+  const alf = byR(AL, 'LID-SNAP-MATERIAL')[0];
+  check('v23: alüminyum kapak → LID-SNAP-MATERIAL hata, kol ve pencere üretilmez',
+    alf?.level === 'error' && AL.design.snap?.count === 0 && !AL.design.geometry.snapArms.length && !AL.design.geometry.snapWindows.length, alf?.text);
+  const PLA = runS(await rulesFor('fdm/pla'));
+  const CF = runS(await rulesFor('fdm/pacf'));
+  check('v23: PLA kapak → LID-SNAP-MATERIAL uyarı (gevrek); PA-CF → vekil değer bilgisi',
+    byR(PLA, 'LID-SNAP-MATERIAL')[0]?.level === 'warn' && byR(CF, 'LID-SNAP-MATERIAL')[0]?.level === 'info', `${byR(PLA, 'LID-SNAP-MATERIAL')[0]?.text} | ${byR(CF, 'LID-SNAP-MATERIAL')[0]?.text}`);
+  const PO = runS(await rulesFor('cnc/pom'));
+  const pg2 = PO.design.geometry;
+  check('v23: CNC POM: sabit kesitli kol, pencere freze çapından alçak değil, LID-SNAP-PROCESS yan bağlama notu',
+    PO.design.snap?.count >= 2 && PO.design.snap.arms.every((a) => !a.taper && a.hTip === a.h && a.strain <= a.allow + 1e-6) &&
+    pg2.snapWindows.every((w) => w.z1 - w.z0 >= pg2.toolDiameter + 0.2 - 0.011) && /yan bağlama/.test(byR(PO, 'LID-SNAP-PROCESS')[0]?.text || ''),
+    `${PO.design.snap?.count} kanca · ${byR(PO, 'LID-SNAP-PROCESS')[0]?.text}`);
+  const IN = runS(await rulesFor('injection/abs'));
+  const inLid = IN.findings.find((fd) => fd.rule === 'INJ-DRAFT' && fd.part === 'lid');
+  check('v23: enjeksiyon ABS: kolda çıkma açısı (kök kalınlaşır), izin 2,5 × 0,6 = %1,5; süreç notunda yan maça ve geçiş penceresi',
+    IN.design.snap?.count >= 2 && IN.design.snap.arms.every((a) => a.dr > 0 && a.draft >= 1 && a.hRoot > a.h && a.strain <= a.allow + 1e-6) && IN.design.snap.allow.allow === 1.5 &&
+    /yan maça/.test(byR(IN, 'LID-SNAP-PROCESS')[0]?.text || '') && /pass-through/.test(byR(IN, 'LID-SNAP-PROCESS')[0]?.text || ''),
+    IN.design.snap ? IN.design.snap.arms.map((a) => `h${a.hRoot} dr${a.dr} ${a.draft}° l${a.l} %${a.strain}`).join(' | ') : '');
+  check('v23: kapak INJ-DRAFT ön incelemesi kanca kolu sınırını (limits.snap, boru formülü) taşır; kollar bu açıyla kurulur',
+    Number.isFinite(inLid?.limits?.snap) && inLid.limits.snap >= 1 && IN.design.snap.arms.every((a) => a.draft >= inLid.limits.snap - 1e-9) && /geçme kancası kollarına/.test(inLid.text),
+    inLid ? `${inLid.text} ${JSON.stringify(inLid.limits)}` : 'bulgu yok');
+
+  const NO = runDesignLoop(analysis, petg, { userParams: {} }, opts({ lidMode: 'none' }));
+  const nof = byR(NO, 'LID-SNAP')[0];
+  check('v23: vidasız kapakta LID-SNAP bilgisi geçme kancası seçeneğini sunar',
+    nof?.level === 'info' && (nof.fixes || []).some((x) => x.key === 'lidMode' && x.value === 'snap') && !NO.design.snap, nof?.text);
+  const din = allLoops[8]?.design?.mount?.info;
+  check('v23: DIN klipsi izin verilen uzamayı aynı tablodan alır (PLA %2)', din && din.allow === snapAllow('pla').allow, din ? `izin ${din.allow}` : 'DIN yok');
 }
 
 // ---------- Sonuç ----------

@@ -416,9 +416,9 @@ export function treatmentFor(design, rules, lidRules = rules) {
   const toolOf = (v) => (Number.isFinite(v) && v > 0 ? v : null);
   const ctxB = { wall, floor, rIn, rOut, lidT, depth: depthBase, toolD: toolOf(g.toolDiameter) };
   const base = partPolicy(rules.process, rules, ctxB);
-  // Kapak: plaka yan yüzü + dil + boru boyu en derin özelliktir
+  // Kapak: plaka yan yüzü + dil + boru boyu + geçme kancası kolu en derin özelliktir
   const tubeH = Math.max(0, ...(g.lidTubes || []).map((t) => Math.abs(t.z1 - t.z0)));
-  const tubeLen = Math.max(tubeH, ...(g.lipBars || []).map((b) => b.max[2] - b.min[2]));
+  const tubeLen = Math.max(tubeH, ...(g.lipBars || []).map((b) => b.max[2] - b.min[2]), ...(g.snapArms || []).map((a) => a.zRoot - a.zTip));
   const lid = partPolicy(lr.process, lr, { ...ctxB, wall: lidT, depth: lidT + tubeLen, toolD: toolOf(g.lidToolDiameter) ?? (lr.process === rules.process && lr.id === rules.id ? ctxB.toolD : null) });
   if (lid.process === 'injection') {
     lid.pull = [0, 0, -1];

@@ -15,6 +15,7 @@
  * yeniden oluşturma tetiklemez).
  */
 import { defaultParams, paramHint, pickScrew, screwTable, libraryTypes, resolveRecess, LID_MODES, PARAM_FIELDS, rfZoneParts, isRfLossy, isRfConductive, PORT_ADJ_LIMITS } from './design.js';
+import { SNAP_RELEASE, SNAP_COUNTS } from './snap.js';
 import { buildSheets, exportPdf } from './drawing.js';
 import { createToolbox, headIcon, insertIcon, panelIcon } from './toolbox.js';
 import { FACE_LABEL, holeText } from './panel.js';
@@ -190,6 +191,7 @@ export function createDesignUI({ viewer, ui }) {
     lidMode: 'screw',
     cornerAxis: 'auto',
     cornerSpec: null, // köşe kapak vidaları (null: PCB vidasıyla aynı tip, boyut otomatik)
+    snapSpec: { release: 'releasable', count: 'auto' }, // geçmeli kapak: kanca tipi ve sayısı (snap.js)
     selectedHoles: new Set(),
     portOverrides: new Map(), // "partId|kenar" → { enabled, style, add (elle eklenen), pad, plugW, plugH, plugDu, plugDz }
     portEdit: new Set(), // düzeltme alanları açık port satırları (yalnızca arayüz)
@@ -420,6 +422,51 @@ export function createDesignUI({ viewer, ui }) {
     $('#corner-axis').innerHTML = [['auto', 'Otomatik'], ['x', 'X ekseni'], ['y', 'Y ekseni']].map(([id, label]) =>
       `<button type="button" role="radio" data-axis="${id}" aria-checked="${state.cornerAxis === id}">${label}</button>`).join('');
   }
+  /** Geçmeli kapak seçenekleri: geçersiz alanlar varsayılana döner (eski proje dosyalarında alan yoktur) */
+  function normalizeSnapSpec(s) {
+    const release = s && SNAP_RELEASE[s.release] ? s.release : 'releasable';
+    const count = s && SNAP_COUNTS.includes(s.count) ? s.count : 'auto';
+    return { release, count };
+  }
+  /** Kapak bağlantısı kartındaki geçme kancası seçenekleri ve özeti */
+  function renderSnapOpts(d = state.design) {
+    const show = state.lidMode === 'snap';
+    $('#snap-wrap').classList.toggle('hidden', !show);
+    if (!show) return;
+    const sp = state.snapSpec;
+    $('#snap-release').innerHTML = Object.entries(SNAP_RELEASE).map(([id, r]) =>
+      `<button type="button" role="radio" data-snap-release="${id}" aria-checked="${sp.release === id}">${esc(r.label)}</button>`).join('');
+    $('#snap-count').innerHTML = SNAP_COUNTS.map((c) =>
+      `<button type="button" role="radio" data-snap-count="${c}" aria-checked="${sp.count === c}">${c === 'auto' ? 'Otomatik' : `${c} kanca`}</button>`).join('');
+    const si = d?.snap;
+    const w = si?.worst;
+    const al = si?.allow;
+    const relText = sp.release === 'permanent'
+      ? 'Kalıcı kanca bir kez takılır; söküm için pencereden diş içeri itilir.'
+      : 'Sökülebilir kanca 45° tutma yüzüyle kapak çekilerek açılır; izin verilen uzama sık söküm için %60\'a indirilir.';
+    $('#snap-desc').textContent = !si ? relText
+      : !si.count ? `Kanca yerleşmedi. ${relText}`
+        : `${si.count} kanca (${si.sides.join(', ')}) · kol ${f2(w.b)} × ${w.taper ? `${f2(w.hRoot)}→${f2(w.hTip)}` : f2(w.hRoot)} × ${f2(w.l)} mm, diş ${f2(w.e)} mm · ` +
+          `uzama %${f2(w.strain)} / izin %${f2(al.allow)}${al.factors.length ? ` (${al.factors.map((q) => q.label).join(', ')})` : ''}. ${relText}`;
+  }
+  $('#snap-release').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-snap-release]');
+    if (!btn || btn.dataset.snapRelease === state.snapSpec.release) return;
+    state.snapSpec = normalizeSnapSpec({ ...state.snapSpec, release: btn.dataset.snapRelease });
+    renderSnapOpts();
+    state.actionLabel = 'Kanca tipi';
+    update();
+  });
+  $('#snap-count').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-snap-count]');
+    if (!btn) return;
+    const v = btn.dataset.snapCount === 'auto' ? 'auto' : Number(btn.dataset.snapCount);
+    if (v === state.snapSpec.count) return;
+    state.snapSpec = normalizeSnapSpec({ ...state.snapSpec, count: v });
+    renderSnapOpts();
+    state.actionLabel = 'Kanca sayısı';
+    update();
+  });
   $('#corner-axis').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-axis]');
     if (!btn || btn.dataset.axis === state.cornerAxis) return;
@@ -630,6 +677,7 @@ export function createDesignUI({ viewer, ui }) {
     lidMode: state.lidMode,
     cornerAxis: state.cornerAxis,
     cornerSpec: state.cornerSpec,
+    snapSpec: state.snapSpec,
     selectedHoles: state.selectedHoles,
     portOverrides: state.portOverrides,
     sealing: sealingLevel(),
@@ -1029,6 +1077,11 @@ export function createDesignUI({ viewer, ui }) {
       return setLidSel({ ...state.lidSel, material: value }).then(() => true);
     }
     if (key === 'lidMode') { state.lidMode = value; renderFastening(); refreshAutoParams(); update(); return true; }
+    if (key === 'snapRelease' || key === 'snapCount') {
+      const next = key === 'snapRelease' ? { release: value } : { count: value === 'auto' ? 'auto' : Number(value) };
+      state.snapSpec = normalizeSnapSpec({ ...state.snapSpec, ...next });
+      renderFastening(); update(); return true;
+    }
     if (key === 'cornerAxis') { state.cornerAxis = value; refreshAutoParams(); update(); return true; }
     if (key === 'panelAdd') {
       const t = panelTypes().find((x) => x.id === value);
@@ -1120,6 +1173,7 @@ export function createDesignUI({ viewer, ui }) {
       : 'Sızdırmazlık yok: kapak doğrudan gövdeye oturur.';
     $('#sum-ip').textContent = lvl && lvl.id !== 'none' ? lvl.label : 'Yok';
     $('#sum-lid').textContent = (LID_MODES.find((m) => m.id === state.lidMode)?.label || '').toLocaleLowerCase('tr');
+    renderSnapOpts();
   }
 
   $('#hole-list').addEventListener('change', (e) => {
@@ -1847,6 +1901,7 @@ export function createDesignUI({ viewer, ui }) {
     renderScrewPick(d);
     renderInsertPick(d);
     renderCornerPick(d);
+    renderSnapOpts(d);
     renderPanelCard(d);
     renderTolerance(d);
     renderMount(d);
@@ -3290,6 +3345,13 @@ export function createDesignUI({ viewer, ui }) {
         ...(p.manual ? { manual: true } : {}), ...(p.adj ? { adj: p.adj, plug: p.plug } : {}),
       })),
       lidMode: state.lidMode,
+      ...(d.snap ? {
+        snap: {
+          release: d.snap.release, beta: d.snap.beta, count: d.snap.count, wanted: d.snap.wanted, allow: d.snap.allow?.allow ?? null,
+          arms: d.snap.arms.map((a) => ({ side: a.side, u0: a.u0, u1: a.u1, b: a.b, hRoot: a.hRoot, hTip: a.hTip, l: a.l, e: a.e, R: a.R, strain: a.strain })),
+          windows: d.snap.windows.map((w) => ({ side: w.side, a0: w.a0, a1: w.a1, z0: w.z0, z1: w.z1 })),
+        },
+      } : {}),
       sealing: d.sealing,
       fastening: d.fasteningMethod,
       standoffs: d.standoffs.map((s) => ({ x: s.x, y: s.y, od: s.od, holeD: s.holeD, depth: s.depth, screw: s.screw })),
@@ -3327,6 +3389,7 @@ export function createDesignUI({ viewer, ui }) {
       lidMode: state.lidMode,
       cornerAxis: state.cornerAxis,
       cornerSpec: state.cornerSpec,
+      snapSpec: { ...state.snapSpec },
       selectedHoles: [...state.selectedHoles],
       portOverrides: [...state.portOverrides.entries()],
       sealing: state.sealing,
@@ -3381,6 +3444,7 @@ export function createDesignUI({ viewer, ui }) {
     state.lidMode = LID_MODES.some((m) => m.id === s.lidMode) ? s.lidMode : 'screw';
     state.cornerAxis = ['auto', 'x', 'y'].includes(s.cornerAxis) ? s.cornerAxis : 'auto';
     state.cornerSpec = s.cornerSpec ? normalizeSpec(s.cornerSpec) : null;
+    state.snapSpec = normalizeSnapSpec(s.snapSpec);
     state.portOverrides = new Map(Array.isArray(s.portOverrides) ? s.portOverrides : []);
     state.sealing = (state.sealingIndex?.levels || []).some((l) => l.id === s.sealing) ? s.sealing : 'none';
     if (s.screwSpec) state.screwSpec = normalizeSpec(s.screwSpec) || state.screwSpec;

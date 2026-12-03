@@ -63,7 +63,7 @@ indirmeden önce açık hatalar listelenip onay istenir. Alttaki durum çubuğu 
 "Geri al" düğmeli bildirimler, kaydedilmemiş tasarımda dosya değiştirmeden önce onay, açık / koyu / sistem teması,
 WCAG 2.2 AA renk ve odak belirteçleri, zorlanmış renk modu, klavyeyle tam kullanım (aşama çubuğu ve seçim gruplarında ok tuşları).
 
-## Şu anki durum: V2.2 (kaynaklı DFM incelemesi ve düzeltme döngüsü + port düzeltme: ek pay, fiş gövdesi, elle açıklık + Toolbox: 18 vida tipi, Phillips / Pozidriv, eski DIN karşılıkları + malzeme kütüphanesi + proje dosyası + kutunun sabitlenmesi + kapak malzemesi + kart kenarı tutucu + DIN ray klipsi)
+## Şu anki durum: V2.3 (kaynaklı DFM incelemesi ve düzeltme döngüsü + geçmeli kapak: kanca kolu ve duvar penceresi + port düzeltme: ek pay, fiş gövdesi, elle açıklık + Toolbox: 18 vida tipi, Phillips / Pozidriv, eski DIN karşılıkları + malzeme kütüphanesi + proje dosyası + kutunun sabitlenmesi + kapak malzemesi + kart kenarı tutucu + DIN ray klipsi)
 
 **Analiz**
 - STEP (.step / .stp) yükleme: dosya seçme ya da sürükle-bırak
@@ -79,6 +79,13 @@ WCAG 2.2 AA renk ve odak belirteçleri, zorlanmış renk modu, klavyeyle tam kul
 - Kural dosyalarından gelen et kalınlığı, boşluk, köşe radyüsü; kullanıcı değiştirebilir
 - Alt gövde + kapak (kenar başına konumlandırma dili; yüksek bileşen varsa kısaltılır/kaldırılır, duvara ulaşmayan
   konnektörün önünde fiş yolunu kapatmasın diye bölünür ya da fiş yolunun üstünde biter)
+- Geçmeli kapak (V2.3): kapak bağlantısında "Geçme kancası" seçilirse kapaktan inen konsol kanca kolları gövde
+  duvarındaki pencerelere oturur. Kol FDM ve enjeksiyonda incelen, CNC'de sabit kesitlidir; kanca tipi sökülebilir
+  (45°) ya da kalıcı (90°), sayısı otomatik, 2 ya da 4 seçilir. Kol boyu, takarken kökteki uzamanın malzemenin
+  izin verilen değerini (Bayer ATI 1119 ve veri sayfaları; sık sökmede × 0,6, FDM'de Z yönü × 0,5) ve l/h ≥ 5'i
+  aşmayacağı en kısa boydur. Kol kartın ve bileşenlerin üstünde biter, kapak dili kol yanlarında kesilir; yer
+  yetmezse üst boşluk düzeltmesi önerilir. Enjeksiyonda kol çıkma açılıdır, pencereler yan maça ister
+  (LID-SNAP-PROCESS); contalı kapakta ve metal kapakta hata verir. Pencereler teknik resim notunda ölçülüdür
 - DFM kontrolleri: et kalınlığı aralığı, nozzle katı (FDM), takım yarıçapı ve cep derinliği (CNC),
   draft ve çöküntü riski (enjeksiyon), metal muhafazada RF uyarısı, duvardan geçen konnektörler
 - STEP (gövde + kapak, PCB ile aynı koordinatlarda) ve STL indirme
@@ -362,7 +369,8 @@ Dişli burçlar `web/rules/toolbox/inserts.json`: insert varyantları (boy, dı�
 | V1.14 | DIN ray klipsi (EN 60715 TS35): ayrı parça, esnek kilit dili, kutuya içeriden 2 × M3 |
 | V2.0 | Kaynaklı DFM kural kataloğu, inceleme ve güvenli otomatik düzeltme döngüsü, katı modelde kenar işlemleri ve kalıp çıkma açısı, son inceleme, muafiyetler, DFM rapor paftası, freze takım çapı seçimi |
 | V2.1 | Toolbox 18 vida tipine: ISO 7047 bombeli havşa, ISO 7048 silindir, DIN 7985 (geri çekilmiş), ISO 10644 kombi vida (takılı pul), ISO 7051 bombeli havşa sac vidası; Phillips (H) / Pozidriv (Z) iz seçimi; eski DIN karşılıkları ve DIN numarasıyla arama |
-| **V2.2** | Port düzeltme: açıklığa ek pay, karşı fiş gövdesi ölçüsü ve kayması; otomatik bulunmayan bileşene elle açıklık ekleme ve kaldırma; PORT-RECESS uyarısından düzeltme alanlarına geçiş |
+| V2.2 | Port düzeltme: açıklığa ek pay, karşı fiş gövdesi ölçüsü ve kayması; otomatik bulunmayan bileşene elle açıklık ekleme ve kaldırma; PORT-RECESS uyarısından düzeltme alanlarına geçiş |
+| **V2.3** | Geçmeli kapak: kapaktan inen incelen kanca kolları, gövde duvarında kanca pencereleri, kol yanlarında kesilen kapak dili; uzama, l/h ve yerleşim denetimi, yer yetmezse üst boşluk düzeltmesi; enjeksiyonda kol çıkma açısı, CNC'de freze çapına göre pencere; izin verilen geçme uzaması tek tabloda (DIN klipsi de kullanır); 7 yeni kural (135) |
 
 ## Yerelde çalıştırma
 

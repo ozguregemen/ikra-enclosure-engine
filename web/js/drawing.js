@@ -606,6 +606,11 @@ function baseSheet(ctx) {
     n.push(`DIN ray klipsi (EN 60715 TS35, ayrı parça ${d1(mi.clipL)} × ${d1(mi.clipW)} mm, ray ${mi.axis === 0 ? 'X' : 'Y'} yönünde): kutuya içeriden 2 × M3×${mi.len}; esnek kilit dilleri ${mi.latchSide} tarafında. Klips STL/STEP ayrı indirilir.`);
   }
   if (panelRows.length) n.push('Panel delikleri (E): merkez konumu duvar boyunca sıfır noktasından, Z gövde altından; D-deliklerde düzlük üstte. Lamba, parçanın panel kalınlığı sınırı için yerel et inceltmedir.');
+  if (d.snap?.count) {
+    const w0 = d.snap.windows[0];
+    const ww = d.snap.windows.map((w) => `${w.side} ${d1(w.a0 - (w.axis === 0 ? d.cavity.min[1] : d.cavity.min[0]))}–${d1(w.a1 - (w.axis === 0 ? d.cavity.min[1] : d.cavity.min[0]))}`).join(', ');
+    n.push(`Geçme kancası pencereleri: ${d.snap.windows.length} × ${d1(w0.a1 - w0.a0)} × ${d1(w0.z1 - w0.z0)} mm, Z ${d1(w0.z0 - d.z.z0)}–${d1(w0.z1 - d.z.z0)} (gövde altından); duvar boyunca kavite köşesinden: ${ww}. Kanca dişi pencerenin üst kenarına oturur.`);
+  }
   if (d.sealing) {
     const sg = d.sealing.groove;
     n.push(`Conta kanalı ${d2(sg.width)} × ${d2(sg.depth)} mm, duvar üstünde orta eksende; Ø${d1(d.sealing.cord_d)} kordon (%${Math.round(d.sealing.squeeze * 100)} sıkışma), ${d.sealing.label}.`);

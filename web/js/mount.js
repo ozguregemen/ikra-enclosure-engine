@@ -6,6 +6,7 @@
  * DIN'de axis ray yönüdür; klips ayrı bir parçadır (out.din), kutu tabanına içeriden iki M3 ile bağlanır.
  */
 import { ISO273 } from './fits.js';
+import { snapAllow } from './snap.js';
 
 const nf = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 2 });
 const f = (v) => nf.format(Math.round(v * 100) / 100);
@@ -24,12 +25,8 @@ const SLOT_EXTRA = 3; // mm: uzun delikte merkezler arası ek boy (hizalama pay�
 const RAIL = { w: 35, flange: 1, channel: 25, depth: 6.5, h: 7.5 };
 // Klips: ayrı basılan plaka + sabit kanca (+v) + iki esnek kilit dili (−v, plaka düzleminde esner)
 const CLIP = { L: 45, tp: 4, side: 0.2, under: 1.0, lipGap: 0.2, hookH: 2.7, wall: 2.5, slot: 1.5, root: 6, hookL: 8, boss: 4, tMin: 1.6 };
-// Yaklaşık izin verilen geçme (snap-fit) uzaması, % — birkaç kez takılıp sökülen dil için başlangıç değeri
-const SNAP_STRAIN = {
-  pla: 1.5, petg: 2.5, abs: 2, asa: 2, pc: 3, pa12: 4, pacf: 1, petgcf: 1,
-  pom: 4, pomh: 4, pa6: 3, pa66: 3, pet: 2.5, peek: 3, pei: 3, ptfe: 5, uhmw: 5, pp: 5, pmma: 1.2, pvc: 1.5,
-  pcabs: 2.5, al6061: 0.4,
-};
+// İzin verilen geçme (snap-fit) uzaması, %: geçmeli kapakla aynı tablo (snap.js, Bayer ATI 1119 / veri sayfaları).
+// Klips plakası tablaya yatık basılır, dil kendi düzleminde esner (Z yönünde değil); bir kez takılan geçme değeri.
 const STD_LEN = [4, 5, 6, 8, 10, 12, 14, 16, 20, 25];
 
 /**
@@ -228,7 +225,7 @@ function planDin(ctx, m, out, add, s) {
   const fixedSide = axis === 0 ? '+Y' : '−X';
 
   // Esnek dil: plaka düzleminde esneyen ankastre kiriş; uzama ε ≈ 1,5·t·δ / L² (δ: dudağın flanşı geçmesi için esneme)
-  const allow = SNAP_STRAIN[rules.material] ?? 2;
+  const allow = snapAllow(rules.material).allow;
   const delta = C.under + 0.1;
   const Lt = (C.L - C.root) / 2;
   const Leff = Lt - C.hookL / 2;
