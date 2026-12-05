@@ -304,7 +304,7 @@ Sorun satırında düzeltmenin ilk seçeneği ve "Göster" bulunur; düzeltmesi 
 
 **Otomatik ve Kilitli.** Her parametre alanı "Otomatik" ya da "Kilitli" rozeti ve kilit düğmesi taşır; alana değer yazmak kilitler (Esc yazmayı iptal eder, kilitlemez). Alanın altında döngünün değiştirdiği değer ya da kilit nedeniyle uygulanmayan kural önerisi yazılır. CNC'de "Freze takım çapı" alanı da kilit, geri alma ve "Tüm kilitleri kaldır" kapsamındadır.
 
-**Anında tasarım.** 2. adımın birincil "Kutuyu tasarla" düğmesi kart yüklenince etkindir. Kesikli kararları arar, uygular ve 3. adımı açar. Kullanıcı 3. adıma doğrudan gelirse ve kararlar varsayılandaysa, aynı düğme bir şeritte durur: "Bu kutu varsayılan kararlarla…". Şerit, proje dosyasından açılan tasarımda gösterilmez. Karar raporu Gelişmiş görünümde 3. adımın başındadır (§6.10).
+**Anında tasarım.** 2. adımın birincil "Kutuyu tasarla" düğmesi kart yüklenince etkindir. Kartın kuralları henüz inerken de (ilk açılış) basılabilir: düğme "Tasarlanıyor…" gösterir ve kurallar inince çalışır; basış kaybolmaz. Kesikli kararları arar, uygular ve 3. adımı açar. Kullanıcı 3. adıma doğrudan gelirse ve kararlar varsayılandaysa, aynı düğme bir şeritte durur: "Bu kutu varsayılan kararlarla…". Şerit, proje dosyasından açılan tasarımda gösterilmez. Karar raporu Gelişmiş görünümde 3. adımın başındadır (§6.10).
 
 **3B önizleme.** Önizleme yalnızca görseldir; katı modele, malzeme listesine, teknik resme ve hesaplara girmez. *Malzeme görünümü:* gövde ve DIN klipsi gövdenin, ayrı malzeme seçildiyse kapak kendi malzemesinin varsayılan görünümüyle çizilir (`web/rules/appearance.json`, `web/js/surface.js`). Renk polimerin katkısız (doğal) rengidir; karbon fiber katkılılar siyah, alüminyum metaldir; PC ve PMMA saydam, PETG, PP ve PEI yarı saydamdır. Doğal rengi kaynakta okunanlar POM-C, PEEK, PA 6, PA 66 ve PTFE [V1]–[V5], PC, PMMA ve PEI'dir [V6]; diğer renkler ile tüm opaklık ve parlaklık değerleri temsilîdir (filaman ve levha rengi tedarikçiye göre değişir). Üretim yönteminin yüzeyi gölgelendiricide parça koordinatından desen olarak eklenir: FDM'de kural setinin katman yüksekliğinde yuvarlak katman izi (yatay yüzlerde iz yoktur), alüminyumda parça ekseni boyunca fırça izi ve iri iz kümeleri, enjeksiyonda ince kalıp dokusu, CNC plastikte düz yüzey. Desen, periyodu beş pikselden kısalınca zayıflar ve iki pikselde tamamen söner; yakından görünür, uzaktan titremez ve hare yapmaz. Görünüm temadan bağımsızdır; tablo yüklenemezse ya da kayıt yoksa tema rengine dönülür. Kenar çizgisi açık malzemede koyu, koyu malzemede açıktır. "Şeffaf" açıkken opaklık en çok 0,32'dir; kapalıyken malzemenin kendi opaklığı kullanılır. *Patlatılmış görünüş* (`web/js/explode.js`): parçalar montaj sırasıyla katman katman ayrılır. Taban sabittir; burç ve aralayıcı, kart, kart pulu, kart vidası, kapak, kapak pulu ve kapak vidası yukarı; aralayıcının alttan vidası ve alttan cebe giren somun aşağı, DIN klipsi bunların ve tabanın altına; kare somun yuvasının açıldığı yöne, panel elemanları dış yöne ayrılır (kapaktakiler kapakla birlikte). Her katman tek ofsetle ayrılır; bir parça kendinden önce yerleşmiş ve XY'de örtüşen her parçanın bir boşluk üstünde durur, pul ve vida kartın levhasına göre dizilir. Boşluk gövde ve kapak yüksekliğinin %12'sidir (2,5–10 mm). Geçiş 450 ms sürer (hareket azaltma tercihinde anlık); patlatılmış hâl ekrana sığmazsa görünüm sığdırılır; bağlantı ve panel elemanlarının montaj yolu kesik çizgiyle gösterilir. Katı model patlatılmışken yenilenirse patlatılmış kalır.
 
@@ -339,7 +339,7 @@ Korunanlar: süreç ve malzeme, kapak malzemesi, IP seviyesi, sıcaklık gereksi
 
 Kulak sayısı (`mountCount`) ve montaj vidası (`mountSize`) o anki seçimden başlar; aday tasarımda `null`, seçimin korunması demektir. İkisi de ancak bir uyarının düzeltmesiyle değişir; yeni bir boyutlandırma sezgisi yoktur:
 
-- **2 kulak (duvar ortasında):** MNT-EARS'teki "duvar dört kulak için kısa" uyarısı önerir. MNT-EAR-CONFLICT de, öbür duvar çakışmayı azaltmıyorsa, aynı düzeltmeyi önerir.
+- **2 kulak (duvar ortasında):** MNT-EARS'teki "duvar dört kulak için kısa" uyarısı önerir. MNT-EAR-CONFLICT de aynı düzeltmeyi önerir: öbür duvar çakışmayı azaltmıyorsa ve 2 kulaklı yerleşim (aynı duvar seçimiyle) farklı çakışma sayısını azaltıyorsa. Aynı porta binen iki kulak tek çakışmadır; ortadaki kulak da bir portun altında kalıyorsa çakışma yalnızca yer değiştirir ve düzeltme önerilmez (V2.7.1).
 - **Bir küçük montaj vidası:** MNT-EARS'teki "kulak genişliği köşe radyüsüne biner" uyarısı, vida M3'ten büyükse önerir.
 
 Yeni kartta sabitleme 4 kulak, M4 ile başlar. Proje dosyasında sabitleme alanı yoksa eski projeler "serbest" açılır.
@@ -607,6 +607,11 @@ Ikra'nın raporu ve DFM paftası yalnızca şunu söyler: **"Tasarım niyeti bel
 Kurallar yayımlanmış kılavuzların tipik değerleridir; üretici (baskı servisi, atölye, kalıpçı) kendi sınırlarını uygular ve nihai karar üreticinin DFM incelemesi ile prototip testleriyle verilir. Otomatik uyarı parçanın yapılamayacağının kanıtı değildir [A14]; geçen bir denetim de kusursuzluk güvencesi vermez. Kozmetik yüz, yolluk girişi (gate) ya da ayırma çizgisi gibi seçimler mühendis incelemesine bırakılır; sürümden önce son katı model ayrıca incelenmelidir [A19].
 
 ## 13. Sürüm geçmişi
+
+- **V2.7.1 (Aralık 2026):** iki düzeltme.
+  - MNT-EAR-CONFLICT'in "2 kulak" düzeltmesi yalnızca 2 kulaklı yerleşim farklı çakışma sayısını azaltıyorsa önerilir (§6.10). Raspberry Pi 4'te 2 kulak, −Y'deki USB-C çakışmasını +X'teki USB yığınına taşıyordu.
+  - "Kutuyu tasarla" ilk açılışta kurallar inerken de basılabilir: "Tasarlanıyor…" gösterir, kurallar inince çalışır (§6.8). Önceden düğme kapalıydı ve basış sessizce kayboluyordu.
+  - Ölçü hesapları ve kural sayısı değişmedi (136).
 
 - **V2.7 (Aralık 2026):** arayüz yenileme (§6.8).
   - Yedi aşama üç adıma indi: Kart, Üretim ve sabitleme, Kutu.

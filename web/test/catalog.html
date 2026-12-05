@@ -1656,6 +1656,37 @@ for (const [rid, extra] of cases) {
   const rN = await runInstant(cK);
   check('v27: çakışmasız kutuda 4 × M4 korunur', rN.spec.mountCount === null && rN.spec.mountSize === null &&
     runDesignLoop(analysis, petg, { userParams: {} }, instantOptions(cK, rN.spec)).design.mount.info.count === 4, desc(rN));
+
+  // Kulak üstündeki port (MNT-EAR-CONFLICT): "2 kulak" yalnızca farklı çakışma sayısını azaltıyorsa önerilir.
+  // Raspberry Pi 4'te 2 kulak, −Y'deki USB-C çakışmasını +X'teki USB yığınına taşıyordu (uyarı sayısı aynı kalıyordu).
+  const cube = (bx) => {
+    const [x0, y0, z0] = bx.min; const [x1, y1, z1] = bx.max;
+    return { position: new Float32Array([x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1]),
+      index: new Uint32Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]) };
+  };
+  // 80 × 50 kart; konnektörler kart kenarından 1,5 mm taşar, kart üstünde 3,4 mm yükseklikte
+  const withPorts = (defs) => {
+    const b = boardOf(80, 50);
+    const all = [{ name: 'TEST_PCB', box: b.board.box, isBoard: true }, ...defs];
+    return { ...b, parts: all.map((p, i) => ({ id: i, name: p.name, meshIdx: [i], box: p.box, isBoard: !!p.isBoard, edges: [] })),
+      meshBoxes: all.map((p) => p.box), meshes: all.map((p) => cube(p.box)), maxAbove: { value: 3.4, partId: 1, name: defs[0].name } };
+  };
+  const STACK = { name: 'USB_A_Stack', box: { min: [74, 8, 1.6], max: [81.5, 42, 5] } }; // +X duvarının ortası boyunca: iki kulağın da üstünde
+  const USBC = { name: 'USB_C_Power', box: { min: [8, -1.5, 1.6], max: [17, 6, 5] } }; // −Y sol uç
+  const JACK = { name: 'Barrel_Jack', box: { min: [63, 44, 1.6], max: [72, 51.5, 5] } }; // +Y sağ uç
+  const HDMI = { name: 'HDMI_Mid', box: { min: [36, -1.5, 1.6], max: [44, 6, 5] } }; // −Y orta
+  const earConf = (an, mount) => runDesignLoop(an, petg, { userParams: {} }, opts({ mount })).findings.filter((fd) => fd.rule === 'MNT-EAR-CONFLICT');
+  const show = (fs) => fs.map((fd) => `${fd.text} → ${fd.fix ? `${fd.fix.key}=${fd.fix.value}` : 'düzeltme yok'}`).join(' | ') || 'çakışma yok';
+  const anA = withPorts([STACK, USBC, JACK, HDMI]);
+  const cA = earConf(anA, EARS);
+  const cA2 = earConf(anA, { ...EARS, count: 2 });
+  check('v27: kulak üstünde port: 2 kulak çakışmayı yalnızca başka porta taşıyorsa önerilmez (Raspberry Pi 4 benzeri)',
+    cA.length > 0 && cA2.length > 0 && !cA.some((fd) => fd.fix?.key === 'mountCount'), `4 kulak: ${show(cA)} || 2 kulak: ${show(cA2)}`);
+  const anB = withPorts([STACK, USBC, JACK]);
+  const cB = earConf(anB, EARS);
+  const cB2 = earConf(anB, { ...EARS, count: 2 });
+  check('v27: kulak üstünde port: 2 kulak çakışmayı gideriyorsa önerilir, uygulanınca çakışma kalmaz',
+    cB.length > 0 && cB.every((fd) => fd.fix?.key === 'mountCount' && fd.fix.value === 2) && !cB2.length, `4 kulak: ${show(cB)} || 2 kulak: ${show(cB2)}`);
 }
 
 // ---------- V2.6 Patlatma (explode.js): katman yığını, montaj sırası, çakışmasız ayrılma ----------
@@ -1824,6 +1855,20 @@ for (const [rid, extra] of cases) {
     JSON.stringify(facts) === JSON.stringify([['Kart', '80 × 50 mm, 1,6 mm'], ['Montaj delikleri', '4 × Ø3,2'],
       ['En yüksek parça', 'üstte 10 mm, altta 2 mm'], ['Kenar bağlantıları', 'Module_PCB_Antenna']]),
     `${chipsA.join(' · ')} | ${chipsB.join(' · ')} | ${JSON.stringify(facts)}`);
+
+  // "Kutuyu tasarla": yeni kartın kuralları inerken (soğuk yükleme) basış kaybolmaz; bekletilir ve tasarım hazır olunca çalışır
+  const { instantButton } = await import('../js/steps.js');
+  const ib = (flags) => (instantButton ? JSON.stringify(instantButton(flags)) : 'instantButton yok');
+  const IB = (disabled, busy, action) => JSON.stringify({ disabled, busy, label: busy ? 'Tasarlanıyor…' : null, action });
+  const ibCases = [
+    [{ preparing: true }, IB(false, false, 'queue')], // kurallar iniyor: düğme açık, basış bekletilir
+    [{ preparing: true, queued: true }, IB(false, true, 'none')], // bekleyen istek: "Tasarlanıyor…", yeni basış yok sayılır
+    [{ ready: true }, IB(false, false, 'run')],
+    [{ ready: true, running: true }, IB(false, true, 'none')],
+    [{}, IB(true, false, 'none')], // kart yok ya da kurallar yüklenemedi
+  ];
+  check('v27: Kutuyu tasarla: kart hazırlanırken açık ve basış bekletilir; hazırken çalışır; sürerken ya da beklerken yeni basış yok sayılır; kart yokken kapalı',
+    ibCases.every(([f, want]) => ib(f) === want), ibCases.map(([f]) => `${JSON.stringify(f)} → ${ib(f)}`).join(' | '));
 }
 
 // ---------- V2.7 Kontrol listesi (checklist.js) ----------

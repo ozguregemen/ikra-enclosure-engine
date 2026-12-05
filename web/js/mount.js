@@ -73,12 +73,12 @@ export function planMount(ctx) {
     const slot = m.hole === 'slot' ? SLOT_EXTRA : 0;
     const reach = z0 + t + hk + 6; // kulak + vida başı + el/fiş payı yüksekliği
     // Bir duvar çifti için kulak yerleşimi ve kulak üstündeki port/panel elemanı çakışmaları
-    const layout = (axis) => {
+    const layout = (axis, count = m.count) => {
       const along = 1 - axis;
       const straight = (along === 0 ? outer.L : outer.W) / 2 - rOut; // düz duvar yarı boyu
       const notes = []; // [düzey, metin, düzeltme]
       let offs = [0];
-      if (m.count !== 2) {
+      if (count !== 2) {
         const a = straight - w / 2 - 0.5;
         if (a < w / 2 + 2) {
           notes.push(['warn', `Duvar dört kulak için kısa (düz kısım ${f(2 * straight)} mm); her duvara bir kulak kondu.`,
@@ -119,14 +119,14 @@ export function planMount(ctx) {
       return { axis, ears, notes, conflicts, load };
     };
     // Otomatik: çakışması az olan duvar çifti; eşitse port/panel yükü az olan; o da eşitse kısa duvarlar (kulak aralığı uzun eksende)
-    let L;
-    if (m.axis === 'x' || m.axis === 'y') L = layout(m.axis === 'x' ? 0 : 1);
-    else {
-      const [lx, ly] = [layout(0), layout(1)];
+    const pick = (count) => {
+      if (m.axis === 'x' || m.axis === 'y') return layout(m.axis === 'x' ? 0 : 1, count);
+      const [lx, ly] = [layout(0, count), layout(1, count)];
       const key = (o) => [o.conflicts.length, o.load];
       const [kx, ky] = [key(lx), key(ly)];
-      L = kx[0] !== ky[0] ? (kx[0] < ky[0] ? lx : ly) : kx[1] !== ky[1] ? (kx[1] < ky[1] ? lx : ly) : (outer.W <= outer.L ? lx : ly);
-    }
+      return kx[0] !== ky[0] ? (kx[0] < ky[0] ? lx : ly) : kx[1] !== ky[1] ? (kx[1] < ky[1] ? lx : ly) : (outer.W <= outer.L ? lx : ly);
+    };
+    const L = pick(m.count);
     const axis = L.axis;
     for (const [lv, tx, fx] of L.notes) add(lv, tx, fx || null, 'MNT-EARS');
     out.ears = L.ears;
@@ -142,12 +142,15 @@ export function planMount(ctx) {
     add('ok', `${out.ears.length} montaj kulağı (${axis === 0 ? '±X' : '±Y'} duvarlarında, taban hizasında): ${m.size} için Ø${f(d)}${slot ? ` × ${f(d + slot)} uzun` : ''} delik, kalınlık ${f(t)} mm; delik aralığı ${[sx, sy].filter((v) => v > 0).map(f).join(' × ')} mm.`, null, 'MNT-EARS');
     add('info', `Kulaklarla kutunun taban izi ${f(out.footprint.L)} × ${f(out.footprint.W)} mm; delik merkezi duvardan ${f(e)} mm (Ø${f(hd)} vida başı/pul + tornavida payı).`, null, 'MNT-EARS');
 
-    // Kulak üstündeki portlar ve panel elemanları: fiş / dış gövde kulağa ya da vida başına çarpabilir
+    // Kulak üstündeki portlar ve panel elemanları: fiş / dış gövde kulağa ya da vida başına çarpabilir.
+    // 2 kulak yalnızca yeni yerleşim (aynı duvar seçimiyle) farklı çakışma sayısını azaltıyorsa önerilir: aynı porta binen
+    // iki kulak tek uyarıdır; ortadaki kulak da bir portun altında kalıyorsa uyarı yalnızca yer değiştirir.
     if (L.conflicts.length) {
       const other = layout(1 - axis);
+      const distinct = (o) => new Set(o.conflicts).size;
       const fix = other.conflicts.length < L.conflicts.length
         ? { key: 'mountAxis', value: axis === 0 ? 'y' : 'x', label: `Kulakları ${axis === 0 ? '±Y' : '±X'} duvarlarına al` }
-        : m.count !== 2 ? { key: 'mountCount', value: 2, label: '2 kulak (duvar ortasında)' } : null;
+        : m.count !== 2 && distinct(pick(2)) < distinct(L) ? { key: 'mountCount', value: 2, label: '2 kulak (duvar ortasında)' } : null;
       for (const c of [...new Set(L.conflicts)]) add('warn', `${c}.`, fix, 'MNT-EAR-CONFLICT');
     }
     if (ctx.hasFeet) add('warn', 'Lastik ayak ve montaj kulağı birlikte: kutu ayaklara oturur, kulaklar yüzeye değmez. Duvara montajda ayaklar kaldırılmalı.', null, 'MNT-FEET');

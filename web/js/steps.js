@@ -120,6 +120,18 @@ export function summaryChips({ process, materialLabel, mount, mountCount, sealin
   return [PROCESS_CARDS.find((c) => c.id === process)?.name || process, materialLabel, fix, env.name];
 }
 
+/**
+ * "Kutuyu tasarla" (Anında tasarım) düğmesi. ready: tasarım hazır; preparing: yeni kartın kuralları iniyor;
+ * running: arama sürüyor; queued: hazırlanırken basıldı. Hazırlanırken düğme açık kalır ve basış bekletilir
+ * (tasarım hazır olunca çalışır), soğuk yüklemede tıklama kaybolmaz.
+ * Dönüş: { disabled, busy, label (meşgulken 'Tasarlanıyor…', değilse null), action: 'run' | 'queue' | 'none' }
+ */
+export function instantButton({ ready = false, preparing = false, running = false, queued = false } = {}) {
+  const busy = running || queued;
+  const action = busy ? 'none' : ready ? 'run' : preparing ? 'queue' : 'none';
+  return { disabled: !ready && !preparing, busy, label: busy ? 'Tasarlanıyor…' : null, action };
+}
+
 const nfx = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 2 });
 
 /** 1. adımın "Kart okundu" özeti: [etiket, değer] satırları (sayılar tr-TR) */

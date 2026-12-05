@@ -29,7 +29,7 @@ import { reviewBuild, summarize, toFinding, mergeBuildFindings, staleWaivers, ap
 import { ruleInfo } from './dfm/catalog.js';
 import { treatmentFor } from './treat.js';
 import { appearanceFor } from './appearance.js';
-import { ctrlCat, worstOf, DEFAULT_MATERIAL, stepStatus, PROCESS_CARDS, envCards, materialChoices, materialSummary, defaultMaterialId, summaryChips } from './steps.js';
+import { ctrlCat, worstOf, DEFAULT_MATERIAL, stepStatus, PROCESS_CARDS, envCards, materialChoices, materialSummary, defaultMaterialId, summaryChips, instantButton } from './steps.js';
 import { fixList, canShowFinding, buildChecklist } from './checklist.js';
 import { zipStore, safeStem } from './zip.js';
 
@@ -233,6 +233,8 @@ export function createDesignUI({ viewer, ui }) {
     actionLabel: null,
     instant: null, // son anında tasarım: { res (dfm/instant.js sonucu), ms, snap (uygulandığı andaki geçmiş anlık görüntüsü) }
     instantBusy: false,
+    instantQueued: false, // kart hazırlanırken "Kutuyu tasarla"ya basıldı: tasarım hazır olunca çalışır (setAnalysis sonu)
+    preparing: false, // yeni kartın kuralları iniyor (setAnalysis bekliyor; proje açılırken değil)
     instantRan: false, // bu kartta Anında tasarım (Kutuyu tasarla) başarıyla çalıştı: 3. adımın "varsayılan kararlar" şeridi kalkar
     fromProject: false, // tasarım proje dosyasından açıldı: şerit gösterilmez (kararlar zaten verilmiş)
     hist: { undo: [], redo: [], present: null, saved: null, seq: 0, busy: Promise.resolve() },
@@ -1246,17 +1248,34 @@ export function createDesignUI({ viewer, ui }) {
     };
   }
 
-  /** Anında tasarım düğmeleri: sürerken etiket "Tasarlanıyor…" (bitince data-label); meşgulken aria-disabled, odak düğmede kalır */
+  /** Anında tasarım düğmesinin girdileri (steps.js instantButton): tasarım hazır, kart hazırlanıyor, arama sürüyor, bekleyen basış */
+  const instantFlags = (running = state.instantBusy) => ({
+    ready: hasDesign() && !!state.design, preparing: state.preparing, running, queued: state.instantQueued,
+  });
+
+  /**
+   * Anında tasarım düğmeleri: sürerken ya da bekleyen basışta etiket "Tasarlanıyor…" (bitince data-label); meşgulken
+   * aria-disabled, odak düğmede kalır. Kart hazırlanırken düğme açıktır (basış bekletilir).
+   */
   function setInstantBusy(busy) {
+    const st = instantButton(instantFlags(busy));
     document.querySelectorAll('[data-instant]').forEach((b) => {
-      b.disabled = !hasDesign();
-      b.setAttribute('aria-disabled', String(busy));
-      b.setAttribute('aria-busy', String(busy));
+      b.disabled = st.disabled;
+      b.setAttribute('aria-disabled', String(st.busy));
+      b.setAttribute('aria-busy', String(st.busy));
       const lbl = b.querySelector('.btn-label') || b;
       if (!b.dataset.label) b.dataset.label = lbl.textContent;
-      const text = busy ? 'Tasarlanıyor…' : b.dataset.label;
+      const text = st.label || b.dataset.label;
       if (lbl.textContent !== text) lbl.textContent = text;
     });
+  }
+
+  /** Kart hazırlanırken basılan "Kutuyu tasarla": tasarım hazır olunca bir kez çalışır (bu arada yeni kart yüklendiyse çalışmaz) */
+  function runQueuedInstant() {
+    if (!state.instantQueued) return;
+    state.instantQueued = false;
+    setInstantBusy(state.instantBusy);
+    runInstantDesign();
   }
 
   /**
@@ -1446,7 +1465,12 @@ export function createDesignUI({ viewer, ui }) {
     if (e.target.closest('[data-open-review]')) { ui.openReview({ focus: true }); return; }
     if (e.target.closest('#instant-close')) { state.instant = null; renderInstantReport(); }
   });
-  document.querySelectorAll('[data-instant]').forEach((b) => b.addEventListener('click', () => { runInstantDesign(); }));
+  // Kart hazırlanırken (kurallar iniyor) basış kaybolmaz: bekletilir, setAnalysis bitince çalışır
+  document.querySelectorAll('[data-instant]').forEach((b) => b.addEventListener('click', () => {
+    const { action } = instantButton(instantFlags());
+    if (action === 'run') runInstantDesign();
+    else if (action === 'queue') { state.instantQueued = true; setInstantBusy(state.instantBusy); }
+  }));
 
   /* ---------- Kartın tutulması, kapak bağlantısı, IP ---------- */
 
@@ -3839,16 +3863,23 @@ export function createDesignUI({ viewer, ui }) {
     state.lastStatus = null;
     state.instant = null;
     state.instantRan = false;
+    state.instantQueued = false;
+    // Yeni kartın kuralları inerken "Kutuyu tasarla" açık kalır, basılırsa bekletilir (proje açılırken değil: ayarlar sonra gelir)
+    state.preparing = !deferBuild;
     state.fromProject = false;
     state.holdBuild = deferBuild;
     state.filter = { level: 'all', cat: 'all' };
     $('#enc-toggles').classList.add('hidden');
     viewer.setMountMarks(null);
+    setInstantBusy(state.instantBusy);
     try {
       await loadIndex();
       await loadRules();
       await loadLidRules();
     } catch (err) {
+      state.preparing = false;
+      state.instantQueued = false;
+      setInstantBusy(state.instantBusy);
       ui.alert(err.message);
       return;
     }
@@ -3874,6 +3905,9 @@ export function createDesignUI({ viewer, ui }) {
     update({ record: false });
     state.silent = false;
     historyReset();
+    state.preparing = false;
+    // Hazırlanırken basılan "Kutuyu tasarla": setAnalysis'i bekleyen işler (main.js: kart yüklendi duyurusu) bittikten sonra
+    if (state.instantQueued) setTimeout(runQueuedInstant, 0);
   }
 
   function reportSection() {
