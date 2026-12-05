@@ -92,8 +92,9 @@ export function relLuminance(hex) {
 }
 
 /**
- * app: appearanceFor çıktısı. Dönen malzemede userData.baseOpacity (Şeffaf kapalıykenki opaklık) ve userData.edgeColor
- * (opak görünüşte kenar çizgisinin rengi: açık malzemede koyu, koyu malzemede açık) bulunur.
+ * app: appearanceFor çıktısı. Dönen malzemede userData.baseOpacity (malzemenin doğal opaklığı; yalnızca Şeffaflaştır
+ * açıkken üst sınırdır, bkz. view-rules.js) ve userData.edgeColor (opak görünüşte kenar çizgisinin rengi: açık malzemede
+ * koyu, koyu malzemede açık) bulunur.
  */
 export function createSurfaceMaterial(app, { envMap = null } = {}) {
   const metal = app.metalness > 0.5;

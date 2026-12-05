@@ -486,7 +486,7 @@
 
     <main class="viewer-wrap" id="viewer-wrap" aria-label="3B görünüm">
       <div id="viewer" tabindex="0" role="region" aria-label="3B model görünümü" aria-describedby="viewer-help"></div>
-      <p class="visually-hidden" id="viewer-help">Fareyle döndürülür, kaydırılır ve yakınlaştırılır. Görünüm odaktayken kısayollar: F sığdır, H ana görünüm, 1–6 ön, arka, sol, sağ, üst, alt, I içini göster, M montaj yerleri, E patlat, G kılavuzlar, T Toolbox.</p>
+      <p class="visually-hidden" id="viewer-help">Fareyle döndürülür, kaydırılır ve yakınlaştırılır. Görünüm odaktayken kısayollar: F sığdır, H ana görünüm, 1–6 ön, arka, sol, sağ, üst, alt, I şeffaflaştır, M montaj yerleri, E patlat, G kılavuzlar, T Toolbox.</p>
 
       <div class="viewer-progress hidden" id="viewer-progress" aria-hidden="true"><span></span></div>
       <!-- Üst şerit: solda "son geçerli model" etiketi, sağda (yön küpünün solunda) kutunun durum etiketi -->
@@ -509,14 +509,14 @@
 
       <!-- Alt görünüm çubuğu -->
       <div class="view-dock" role="group" aria-label="Görünüm seçenekleri">
-        <button type="button" class="dock-btn on adv-only" id="guides-btn" aria-pressed="true" title="PCB ve zarf kutuları, montaj deliği işaretleri (G)">Kılavuzlar</button>
+        <button type="button" class="dock-btn on adv-only" id="guides-btn" aria-pressed="true" title="PCB ve zarf kutuları, montaj deliği işaretleri; kutu gösterilirken kapalı başlar (G)">Kılavuzlar</button>
         <div class="dock-group hidden" id="enc-toggles" role="group" aria-label="Muhafaza görünümü">
           <span class="dock-sep adv-only" aria-hidden="true"></span>
           <button type="button" class="dock-btn toggle-item on adv-only box-only" data-enc="base" aria-pressed="true">Gövde</button>
           <button type="button" class="dock-btn toggle-item on adv-only box-only" data-enc="lid" aria-pressed="true">Kapak</button>
           <button type="button" class="dock-btn toggle-item on adv-only" data-enc="pcb" aria-pressed="true">PCB</button>
           <span class="dock-sep adv-only box-only" aria-hidden="true"></span>
-          <button type="button" class="dock-btn toggle-item box-only" data-enc="transparent" aria-pressed="false" title="Kutunun içini göster (I)">İçini göster</button>
+          <button type="button" class="dock-btn toggle-item box-only" data-enc="transparent" aria-pressed="false" title="Kutuyu şeffaflaştır: gövde ve kapak saydam görünür (I)">Şeffaflaştır</button>
           <button type="button" class="dock-btn toggle-item box-only" id="mount-btn" aria-pressed="false" title="Sabitleme seçilmedi" disabled>Montaj yerleri</button>
           <button type="button" class="dock-btn toggle-item box-only" data-enc="exploded" aria-pressed="false" title="Parçaları ayır (E)">Patlat</button>
         </div>
@@ -695,7 +695,7 @@
         <h3 class="sub-title">Temel ve Gelişmiş</h3>
         <p>Üst çubuktaki <b>Temel | Gelişmiş</b> seçimi yalnızca neyin gösterildiğini değiştirir; tasarım, geri alma geçmişi ve seçili adım aynı kalır. Seçim bu tarayıcıda hatırlanır; ilk açılışta Temel gelir.</p>
         <ul class="plain">
-          <li><b>Temel</b>: her adımda temel kararlar; 3. adımda durum başlığı, kontrol listesi ve indirme. Görünüm çubuğunda İçini göster, Montaj yerleri ve Patlat bulunur.</li>
+          <li><b>Temel</b>: her adımda temel kararlar; 3. adımda durum başlığı, kontrol listesi ve indirme. Görünüm çubuğunda Şeffaflaştır, Montaj yerleri ve Patlat bulunur.</li>
           <li><b>Gelişmiş</b>: ek olarak kartın ayrıntılı özeti ve bileşen tablosu; malzeme özellikleri, tam malzeme listesi, sıcaklık gereksinimi, kapak malzemesi, tüm IP sınıfları ve sabitleme ayrıntıları; 3. adımda Anında tasarım raporu ve ayrıntı kartları (ölçüler, kartın tutulması, kapak bağlantısı, port açıklıkları, panel elemanları, toleranslar, dosyalar ve rapor); sağda bulguları, inceleme döngüsünü, katı modeli ve son incelemeyi gösteren <b>Kontrol</b> paneli; Toolbox; görünüm çubuğunda kılavuz, gövde, kapak ve PCB düğmeleri.</li>
         </ul>
         <p>Temel'de düzeltmesi olmayan bir bulgunun satırındaki <b>Gelişmiş'te düzenle</b>, Gelişmiş'e geçip ilgili kartı açar ve odaklar. 3B görünümün sağ üstündeki durum etiketi Temel'de kontrol listesine, Gelişmiş'te Kontrol paneline götürür.</p>
@@ -777,8 +777,8 @@
           <tr><td><kbd>H</kbd></td><td>Ana (izometrik) görünüm</td></tr>
           <tr><td><kbd>F</kbd></td><td>Modeli ekrana sığdır</td></tr>
           <tr><td><kbd>1</kbd>…<kbd>6</kbd></td><td>Ön, arka, sol, sağ, üst, alt</td></tr>
-          <tr><td><kbd>G</kbd></td><td>Kılavuzları aç/kapat</td></tr>
-          <tr><td><kbd>I</kbd></td><td>İçini göster: kutuyu saydam yap (kutu varken)</td></tr>
+          <tr><td><kbd>G</kbd></td><td>Kılavuzları aç/kapat (PCB ve zarf kutuları, montaj deliği işaretleri; kutu gösterilirken kapalı başlar)</td></tr>
+          <tr><td><kbd>I</kbd></td><td>Şeffaflaştır: gövde ve kapak saydam görünür (kutu varken)</td></tr>
           <tr><td><kbd>M</kbd></td><td>Montaj yerlerini vurgula (sabitleme seçiliyken)</td></tr>
           <tr><td><kbd>E</kbd></td><td>Patlatılmış görünüş (katı model varken)</td></tr>
           <tr><td><kbd>T</kbd></td><td>Toolbox</td></tr>

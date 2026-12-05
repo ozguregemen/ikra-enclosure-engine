@@ -12,7 +12,7 @@ import { createDesignUI } from './design-ui.js';
 import { readUiMode, writeUiMode, UI_MODES } from './ui-mode.js';
 import { STEPS, STEP_LABELS, stepOfStage, stepStatus, boardFacts } from './steps.js';
 
-const APP_VERSION = '0.28.2 (V2.7.2)';
+const APP_VERSION = '0.28.3 (V2.7.3)';
 
 const LARGE_FILE_MB = 50;
 
@@ -143,6 +143,12 @@ $('#alert-close').addEventListener('click', () => ui.clearAlert());
 const viewer = new Viewer($('#viewer'), {
   onPick: (id) => { viewer.clearFocus(); selectPart(id, { scroll: true }); },
   cubeContainer: $('#viewcube'),
+  // Kılavuzlar bağlama göre açılıp kapanır (kutu gösterilirken kapalı başlar): düğmenin durumu görünüme uyar
+  onGuides: (on) => {
+    const b = $('#guides-btn');
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  },
 });
 $('#app-version').textContent = `v${APP_VERSION}`;
 $('#foot-version').textContent = `Sürüm ${APP_VERSION}`;
@@ -511,7 +517,7 @@ $('#help-close').addEventListener('click', () => helpDialog.close());
 // Tek tuş kısayolları yalnızca 3B görünüm odaktayken (WCAG 2.1.4); yazı alanında asla
 const KEY_VIEWS = { 1: 'front', 2: 'back', 3: 'left', 4: 'right', 5: 'top', 6: 'bottom' };
 // Görünüm çubuğu kısayolları: düğme görünür ve etkinken çalışır (1. adımda, kutu yokken ya da Serbest'te bir şey yapmaz).
-// Türkçe klavyede I tuşu "ı" üretir; ikisi de İçini göster.
+// Türkçe klavyede I tuşu "ı" üretir; ikisi de Şeffaflaştır.
 const DOCK_KEYS = { i: '[data-enc="transparent"]', 'ı': '[data-enc="transparent"]', m: '#mount-btn', e: '[data-enc="exploded"]' };
 function clickIfAvailable(btn) {
   if (!btn || btn.disabled || !btn.getClientRects().length) return false;
@@ -870,12 +876,8 @@ $('#save-ok').addEventListener('click', (e) => { e.preventDefault(); saveProject
 
 /* ---------- Görünüm araç çubuğu ---------- */
 
-$('#guides-btn').addEventListener('click', (e) => {
-  const on = !e.currentTarget.classList.contains('on');
-  e.currentTarget.classList.toggle('on', on);
-  e.currentTarget.setAttribute('aria-pressed', String(on));
-  viewer.setGuidesVisible(on);
-});
+// Düğmenin durumu viewer'ın onGuides bildirimiyle güncellenir
+$('#guides-btn').addEventListener('click', () => viewer.setGuidesVisible(!viewer.guidesShown()));
 
 /* ---------- Kart analizi özeti ---------- */
 

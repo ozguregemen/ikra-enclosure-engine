@@ -1835,6 +1835,30 @@ for (const [rid, extra] of cases) {
   check('v26: eksik malzeme kaydı bildirilir', mp.length === 1 && mp[0].includes('cnc/peek'), mp.join('; '));
 }
 
+// ---------- V2.7.3 3B görünüm kuralları (view-rules.js): kılavuzların bağlamı, Şeffaflaştır kapalıyken opak kutu ----------
+{
+  const { guideScope, GUIDE_DEFAULTS, surfaceOpacity, TRANSPARENT_OPACITY } = await import('../js/view-rules.js').catch(() => ({}));
+  const scope = (enclosure, boardOnly) => { try { return guideScope({ enclosure, boardOnly }); } catch { return null; } };
+  check('v273: kılavuz bağlamı: kutu gösterilirken "box"; kutu yokken ya da 1. adımda (yalnız kart) "board"',
+    scope(true, false) === 'box' && scope(false, false) === 'board' && scope(true, true) === 'board' && scope(false, true) === 'board',
+    [scope(true, false), scope(false, false), scope(true, true), scope(false, true)].join());
+  check('v273: kılavuzlar yalnız kart gösterilirken açık, kutu gösterilirken kapalı başlar (bitmiş tasarımı bozmasın)',
+    GUIDE_DEFAULTS?.board === true && GUIDE_DEFAULTS?.box === false && Object.isFrozen(GUIDE_DEFAULTS), JSON.stringify(GUIDE_DEFAULTS));
+  const apTable = await getJson('../rules/appearance.json').catch(() => null);
+  const mats = Object.entries(apTable?.materials || {});
+  const op = (own, on) => { try { return surfaceOpacity(own, on); } catch { return NaN; } };
+  const notOpaque = mats.filter(([, m]) => op(m.opacity, false) !== 1).map(([k]) => k);
+  check('v273: Şeffaflaştır kapalıyken her malzeme opak (doğal hâli saydam ya da yarı saydam olan PETG, PC, PMMA, PP, PEI dahil)',
+    mats.length > 0 && notOpaque.length === 0, notOpaque.join(', ') || `${mats.length} malzeme`);
+  check('v273: Şeffaflaştır açıkken opaklık en çok 0,32; daha saydam malzeme kendi değerinde kalır',
+    TRANSPARENT_OPACITY === 0.32 && op(1, true) === 0.32 && op(0.82, true) === 0.32 && op(0.2, true) === 0.2 && op(undefined, true) === 0.32,
+    [op(1, true), op(0.82, true), op(0.2, true), op(undefined, true)].join());
+  const html = await fetch('../index.html').then((r) => r.text()).catch(() => '');
+  const btn = html.match(/<button[^>]*data-enc="transparent"[^>]*>([^<]*)<\/button>/);
+  check('v273: görünüm düğmesinin adı eylem: "Şeffaflaştır" (İçini göster kalmadı)',
+    btn?.[1] === 'Şeffaflaştır' && !/[iİ]çini göster/.test(html), btn?.[1] || 'düğme bulunamadı');
+}
+
 // ---------- V2.7 Görünüm ve adımlar (ui-mode.js, steps.js) ----------
 {
   const m = new Map();

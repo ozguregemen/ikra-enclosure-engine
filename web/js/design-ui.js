@@ -2789,7 +2789,7 @@ export function createDesignUI({ viewer, ui }) {
     if (window.matchMedia('(max-width: 767px)').matches) $('#viewer-wrap').scrollIntoView({ block: 'nearest' });
   }
 
-  /** Kontrol listesi › Kart › Göster: kutunun içi gösterilir (PCB gizliyse görünür olur), kamera karta yaklaşır */
+  /** Kontrol listesi › Kart › Göster: kutu şeffaflaştırılır (PCB gizliyse görünür olur), kamera karta yaklaşır */
   function showBoard() {
     for (const sel of ['[data-enc="transparent"]', '[data-enc="pcb"]']) {
       const b = document.querySelector(sel);
@@ -2799,7 +2799,7 @@ export function createDesignUI({ viewer, ui }) {
     // Kartın kendisi dar çerçevelenir (bileşen bulgularının 2,4 payı kartı kutuyla birlikte uzaktan gösterirdi)
     if (!viewer.focus({ partId: Number.isFinite(id) ? id : null, margin: 1.25 })) { ui.toast('Kart 3B görünümde gösterilemiyor.'); return; }
     revealViewer();
-    ui.announce('Kart 3B görünümde vurgulandı; kutunun içi gösteriliyor.');
+    ui.announce('Kart 3B görünümde vurgulandı; kutu şeffaflaştırıldı.');
   }
 
   /** Kontrol listesi › Montaj › Göster: montaj yerleri vurgulanır (gövde gizliyse görünür olur), kamera taban izini çerçeveler */

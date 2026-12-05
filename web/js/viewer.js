@@ -9,6 +9,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildScrew, buildInsert, buildWasher, buildNut, buildStandoff, buildPanelPart, createFastenerMaterials } from './fastener-meshes.js';
 import { explodeLayout } from './explode.js';
 import { createSurfaceMaterial } from './surface.js';
+import { guideScope, GUIDE_DEFAULTS, surfaceOpacity } from './view-rules.js';
 
 // Kameranın hedeften bakan yönü (izleyicinin bulunduğu taraf)
 const VIEW_DIRS = {
@@ -74,13 +75,17 @@ function cssVar(name) {
 }
 
 export class Viewer {
-  constructor(container, { onPick, cubeContainer } = {}) {
+  constructor(container, { onPick, cubeContainer, onGuides } = {}) {
     this.container = container;
     this.onPick = onPick || (() => {});
+    // Kılavuzların görünürlüğü değişince (bağlam ya da düğme) çağrılır: Kılavuzlar düğmesinin durumu buna uyar
+    this.onGuides = onGuides || (() => {});
     this.materialCache = new Map();
     this.partMeshes = new Map();
     this.highlighted = null;
-    this.guidesVisible = true;
+    // Kılavuz ayarı bağlam başına (view-rules.js): yalnız kartta açık, kutu gösterilirken kapalı başlar
+    this.guidePrefs = { ...GUIDE_DEFAULTS };
+    this._guidesOn = null;
     this.modelBox = null;
     this.analysis = null;
 
@@ -133,7 +138,7 @@ export class Viewer {
     this.boardOnly = false;
     this.scene.add(this.modelGroup, this.guideGroup, this.gridGroup, this.enclosureGroup, this.trailGroup, this.mountGroup);
     this.enclosure = null;
-    // İçini göster (transparent) kapalı başlar: kutu malzeme görünümüyle opak
+    // Şeffaflaştır (transparent) kapalı başlar: kutu her malzemede opak (surfaceOpacity)
     this.encOpts = { base: true, lid: true, pcb: true, transparent: false, exploded: false };
     // Patlatma: explodeT 0 = toplu, 1 = tam patlatılmış (geçişte ara değer); explode = explode.js yerleşimi
     this.explodeT = 0;
@@ -176,6 +181,7 @@ export class Viewer {
     this.resize();
     this.setupPicking();
     this.buildGrid(new THREE.Box3(new THREE.Vector3(-50, -50, 0), new THREE.Vector3(50, 50, 0)));
+    this.syncGuides();
     this.render();
   }
 
@@ -656,7 +662,7 @@ export class Viewer {
 
   /**
    * Malzemeye göre görünüm (yalnızca görsel): base gövde ve DIN klipsi, lid kapak için appearanceFor çıktısı; null olan
-   * parça tema rengiyle çizilir. Görünüm temadan bağımsızdır; Şeffaf açıkken opaklık en çok 0,32 olur.
+   * parça tema rengiyle çizilir. Görünüm temadan bağımsızdır; Şeffaflaştır kapalıyken opak, açıkken opaklık en çok 0,32.
    */
   setAppearance({ base = null, lid = null } = {}) {
     for (const m of Object.values(this.appMats)) {
@@ -715,6 +721,7 @@ export class Viewer {
     this.mountBase.position.set(0, 0, 0);
     this.mountClip.position.set(0, 0, 0);
     this.syncMountLayer();
+    this.syncGuides();
     this.scene.updateMatrixWorld();
   }
 
@@ -729,6 +736,7 @@ export class Viewer {
 
   applyEnclosureOptions() {
     this.syncMountLayer();
+    this.syncGuides();
     if (!this.enclosure) return;
     const o = this.encOpts;
     // 1. adımda (boardOnly) gövde, kapak, klips ve tutuculardaki elemanlar gizlenir; encOpts korunur
@@ -739,11 +747,10 @@ export class Viewer {
     if (this.enclosure.clip) this.enclosure.clip.visible = box && o.base;
     for (const [part, line] of Object.entries(this._trails || {})) line.visible = box && this.explodeT > 0.02 && o[part] !== false;
     this.modelGroup.visible = o.pcb;
-    // Şeffaf açık: en çok 0,32; kapalı: malzemenin kendi opaklığı (PC, PMMA saydam; PETG, PP, PEI yarı saydam)
+    // Şeffaflaştır kapalı: her malzeme opak (PETG, PC gibi doğal hâli saydam olanlar da); açık: en çok 0,32
     const used = new Set(Object.keys(this.enclosure).map((k) => this.partMaterials(k).mesh));
     for (const mat of used) {
-      const own = mat.userData.baseOpacity ?? 1;
-      const opacity = o.transparent ? Math.min(0.32, own) : own;
+      const opacity = surfaceOpacity(mat.userData.baseOpacity, o.transparent);
       const transparent = opacity < 1;
       if (mat.transparent !== transparent) mat.needsUpdate = true;
       mat.transparent = transparent;
@@ -888,7 +895,6 @@ export class Viewer {
         this.guideGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), ringMat));
       }
     }
-    this.guideGroup.visible = this.guidesVisible;
   }
 
   buildGrid(box) {
@@ -905,9 +911,30 @@ export class Viewer {
     this.gridGroup.add(grid);
   }
 
-  setGuidesVisible(on) {
-    this.guidesVisible = on;
+  /** Kılavuzların o anki bağlamı (view-rules.js): kutu gösteriliyorsa 'box', yalnız kart gösteriliyorsa 'board' */
+  guideScope() {
+    return guideScope({ enclosure: !!this.enclosure, boardOnly: this.boardOnly });
+  }
+
+  /** Kılavuzlar o anki bağlamda açık mı */
+  guidesShown() {
+    return this.guidePrefs[this.guideScope()];
+  }
+
+  /** Kılavuz katmanını o anki bağlamın ayarına getirir; görünürlük değiştiyse onGuides bildirilir */
+  syncGuides() {
+    const on = this.guidesShown();
     this.guideGroup.visible = on;
+    if (on !== this._guidesOn) {
+      this._guidesOn = on;
+      this.onGuides(on);
+    }
+  }
+
+  /** Kılavuzlar düğmesi (G): yalnızca o anki bağlamın ayarını değiştirir (kutuda açmak 1. adımı etkilemez) */
+  setGuidesVisible(on) {
+    this.guidePrefs[this.guideScope()] = !!on;
+    this.syncGuides();
     this.render();
   }
 
