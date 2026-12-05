@@ -1571,6 +1571,7 @@ export function createDesignUI({ viewer, ui }) {
         const ov = state.portOverrides.get(p.key) || {};
         const meta = [p.crossing ? 'duvardan geçiyor' : p.manual ? 'elle eklendi' : 'duvara dayalı',
           !p.crossing && !p.manual && p.connectorLike ? 'konnektör' : null, p.autoNotch ? 'üstte ince duvar kaldığı için çentik' : null,
+          p.insertNotch ? 'kart yukarıdan inebilsin diye çentik' : null,
           p.adj ? 'düzeltildi' : null].filter(Boolean).join(' · ');
         const editor = !open ? '' : `
           <div class="port-edit" id="port-edit-${i}" role="group" aria-label="${esc(p.name)}: açıklık düzeltmesi">

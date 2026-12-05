@@ -85,7 +85,7 @@ indirmeden önce açık hatalar listelenip onay istenir. Alttaki durum çubuğu 
 "Geri al" düğmeli bildirimler, kaydedilmemiş tasarımda dosya değiştirmeden önce onay, açık / koyu / sistem teması,
 WCAG 2.2 AA renk ve odak belirteçleri, zorlanmış renk modu, klavyeyle tam kullanım (seçim gruplarında ve menülerde ok tuşları; WAI-ARIA APG radyo grubu ve menü düğmesi desenleri).
 
-## Şu anki durum: V2.7.1 (üç adımlı arayüz, Temel ve Gelişmiş görünüm, kontrol listesi ve tek tıkla STL ZIP'i + kaynaklı DFM incelemesi ve düzeltme döngüsü + anında tasarım: uyarısız kararları kendisi seçer, kulak sayısı ve montaj vidası dahil + katmanlı patlatma ve malzemeye göre 3B görünüm + geçmeli kapak: kanca kolu, duvar penceresi, takma ve sökme kuvveti + port düzeltme: ek pay, fiş gövdesi, elle açıklık + Toolbox: 18 vida tipi, Phillips / Pozidriv, eski DIN karşılıkları + malzeme kütüphanesi + proje dosyası + kutunun sabitlenmesi + kapak malzemesi + kart kenarı tutucu + DIN ray klipsi)
+## Şu anki durum: V2.7.2 (üç adımlı arayüz, Temel ve Gelişmiş görünüm, kontrol listesi ve tek tıkla STL ZIP'i + kaynaklı DFM incelemesi ve düzeltme döngüsü + anında tasarım: uyarısız kararları kendisi seçer, kulak sayısı ve montaj vidası dahil + katmanlı patlatma ve malzemeye göre 3B görünüm + geçmeli kapak: kanca kolu, duvar penceresi, takma ve sökme kuvveti + port düzeltme: ek pay, fiş gövdesi, elle açıklık + Toolbox: 18 vida tipi, Phillips / Pozidriv, eski DIN karşılıkları + malzeme kütüphanesi + proje dosyası + kutunun sabitlenmesi + kapak malzemesi + kart kenarı tutucu + DIN ray klipsi)
 
 **Analiz**
 - STEP (.step / .stp) yükleme: dosya seçme ya da sürükle-bırak
@@ -128,10 +128,13 @@ WCAG 2.2 AA renk ve odak belirteçleri, zorlanmış renk modu, klavyeyle tam kul
 - Duvardan geçen gövdeler üçgen ağın duvar düzlemindeki kesitiyle bulunur: yalnızca duvara taşan kısım
   (ör. modül içindeki RJ45) açıklığı belirler, kart altındaki pinler hesaba katılmaz
 - Duvara dayalı konnektörler (USB, jack, terminal…) aday olarak listelenir; diğer kenar bileşenleri kapalı gelir
-- Açıklık tipi: pencere veya üstten açık çentik (kapak kapatır). Üstte ince duvar kalırsa otomatik çentik;
-  enjeksiyonda yan maça gerektirmemesi için varsayılan çentik. CNC'de köşe radyüsü takım yarıçapına göre
+- Açıklık tipi: pencere veya üstten açık çentik (kapak kapatır). Kart yukarıdan indirildiği için duvarı geçen
+  konnektörde varsayılan çentik (V2.7.2; kapalı pencerede konnektör pencerenin üstündeki duvara çarpar, IP'de
+  pencere kalır). Üstte ince duvar kalırsa otomatik çentik; enjeksiyonda yan maça gerektirmemesi için varsayılan
+  çentik. CNC'de köşe radyüsü takım yarıçapına göre
 - Kontroller: konnektör ön yüzünün duvar içinde kalma payı, köşeye yakınlık, komşu açıklıklar arası duvar,
-  FDM köprü uzunluğu, kapalı bırakılmış ama duvardan geçen bileşen
+  FDM köprü uzunluğu, kapalı bırakılmış ama duvardan geçen bileşen, takma yolu (PORT-INSERT: duvarı geçen
+  konnektöre kapalı pencere tek duvardaysa uyarı, birden çok duvardaysa hata)
 - Port düzeltme (V2.2): "Ayarla" ile her yanda ek pay (0–10 mm, kural boşluğuna eklenir), karşı fişin gövdesi
   (en × yükseklik; boş: konnektör kesiti) ve fiş merkezinin kaydırılması (±30 mm). Açıklık konnektör kesiti ile fiş
   gövdesinin birleşimini kapsar, konnektörden küçük olmaz. PORT-RECESS uyarısındaki "Fiş ölçüsü gir" bu alanları açar;
@@ -403,6 +406,7 @@ Dişli burçlar `web/rules/toolbox/inserts.json`: insert varyantları (boy, dı�
 | **V2.6** | 3B önizleme: katmanlı patlatılmış görünüş (montaj sırasıyla burç ve aralayıcı, kart, pul ve vidalar, kapak; alttan elemanlar ve DIN klipsi aşağı; kare somun ve panel elemanları yana; yumuşak geçiş, sığdırma, kesik montaj yolu, E kısayolu); malzemeye göre görünüm (renk, parlaklık, metal, saydamlık; FDM katman izi, fırçalanmış alüminyum, kalıp dokusu; ayrı kapak malzemesi kendi görünümüyle); Anında tasarım üst çubukta birincil düğme; muhafaza "Göster" vurgusu Escape ile hemen kalkar; kural sayısı aynı (136) |
 | **V2.7** | Arayüz yenileme: yedi aşama üç adıma (Kart, Üretim ve sabitleme, Kutu); Temel ve Gelişmiş görünüm (tarayıcıda hatırlanır); 3. adımda durum başlığı, karar çipleri, kontrol listesi (kart sığıyor, toleranslar, montaj yerleri) ve tek birincil indirme (3B baskıda STL'ler tek ZIP'te, diğerlerinde STEP); Gelişmiş'te sağda Kontrol paneli; yeni kartta 4 kulak, M4; Anında tasarım kulak sayısını ve montaj vidasını da seçer; 3B'de İçini göster (I), Montaj yerleri (M) ve durum etiketi; kapalı menü öğeleri odaklanabilir (WAI-ARIA APG); kural sayısı aynı (136) |
 | **V2.7.1** | Düzeltmeler: kulak üstünde port uyarısı "2 kulak"ı yalnızca çakışmayı gerçekten azaltıyorsa önerir (Raspberry Pi 4'te çakışmayı başka bir porta taşıyordu); "Kutuyu tasarla" ilk açılışta kurallar inerken de basılabilir, "Tasarlanıyor…" gösterir ve kurallar inince çalışır; kural sayısı aynı (136) |
+| **V2.7.2** | Takma yolu düzeltmesi: kart yukarıdan indirildiği için duvarı geçen konnektörün açıklığı varsayılan olarak üstten açık çentik (örnek kartta SMA +X duvarını 5,5 mm geçiyor, kapalı pencerenin üstündeki duvara çarpıyordu; Raspberry Pi 4 ve Nucleo-64'te de vardı); yeni kural PORT-INSERT: kendiliğinden çentikte bilgi, kapalı pencere tek duvardaysa uyarı, birden çok duvardaysa hata, IP'de düzeltmesiz; "Kart sığıyor" cevabı takma yolunu da sayar; 1 yeni kural (137) |
 
 ## Yerelde çalıştırma
 

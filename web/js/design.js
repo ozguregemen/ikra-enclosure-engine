@@ -784,7 +784,12 @@ export function computeDesign(analysis, rules, params, options = {}) {
   const ports = detected.map((pt0) => {
     const ov = portOverrides.get(pt0.key) || {};
     const enabled = ov.enabled ?? (pt0.crossing || pt0.pulledIn || pt0.connectorLike || !!pt0.manual);
-    let style = ov.style || defaultStyle;
+    // Takma yolu (PORT-INSERT): kart kutuya yukarıdan indirilir. İç duvar düzlemini geçen parça kapalı pencereden geçemez,
+    // pencerenin üstündeki duvara çarpar; kullanıcı stil seçmediyse açıklık üstten açık çentik olur (kapak üstünü kapatır).
+    // IP'de çentik conta kanalını keseceği için pencere kalır ve takma yolu incelemede raporlanır.
+    const crossOpen = enabled && pt0.crossing && !seal;
+    let style = ov.style || (crossOpen ? 'notch' : defaultStyle);
+    const insertNotch = !ov.style && crossOpen && defaultStyle !== 'notch';
     // Kullanıcı düzeltmesi (ek pay, fiş gövdesi): açıklık geometrisi düzeltilmiş kesitten, konnektör kesiti (sec) değişmez
     const adj = portAdjust(ov);
     const as = adj ? adjustedSection(pt0, adj) : null;
@@ -811,13 +816,16 @@ export function computeDesign(analysis, rules, params, options = {}) {
     const inner = pt.dir > 0 ? cav.max[pt.axis] : cav.min[pt.axis];
     const outerPlane = inner + pt.dir * wall;
     const recess = pt.dir > 0 ? outerPlane - pt.front : pt.front - outerPlane; // > 0: ön yüz duvarın içinde
+    // protrude: parçanın iç duvar düzleminin ötesine geçtiği mesafe (yalnız duvardan geçen parçada > 0)
+    const protrude = pt0.crossing ? Math.max(0, pt.dir > 0 ? pt.front - inner : inner - pt.front) : 0;
     const cornerGap = Math.min(a0 - cav.min[pt.along], cav.max[pt.along] - a1);
     // Çentikte kesme aracı ağzın r + 0,5 mm üstüne kadar uzar ki aracın üst köşe yayları duvarda malzeme bırakmasın.
     // sec: konnektörün duvardaki kesiti (açıklık bundan boşluk ve köşe payı kadar büyük; test ve doğrulama için)
     // pathTop: fişin geçtiği açıklığın (pencere) üst kenarı, çentikte de; kapak dili planı için
     // adj: uygulanan düzeltme (sınırlanmış değerler), plug: fiş gövdesi dikdörtgeni (duvar boyunca a, düşey z)
+    // insertNotch: kart yukarıdan inebilsin diye kendiliğinden çentik (PORT-INSERT bilgisi)
     return { ...pt, sec: { a0: pt0.a0, a1: pt0.a1, z0: pt0.z0, z1: pt0.z1 }, adj, plug: as?.plug || null, manual: !!pt0.manual,
-      enabled, style, autoNotch, clippedBottom, a0, a1, zLo, zHi: style === 'notch' ? cavTop + Math.max(1, r + 0.5) : g.zHi,
+      enabled, style, autoNotch, insertNotch, protrude, clippedBottom, a0, a1, zLo, zHi: style === 'notch' ? cavTop + Math.max(1, r + 0.5) : g.zHi,
       pathTop: gw.zHi, reliefR: g.reliefR, openWidth: a1 - a0, openHeight, bridge, inner, outerPlane, recess, cornerGap, r };
   });
   const cutouts = ports.filter((pt) => pt.enabled).map((pt) => ({
@@ -2327,6 +2335,11 @@ export function computeDesign(analysis, rules, params, options = {}) {
     add('info', `${en.name} kartın dışına taşıyor; ${en.auto ? 'anten olduğu için' : 'seçiminizle'} duvardan açıklık açılmadı, kavite onu içine alacak kadar büyütüldü.`, null, { partId: en.partId }, 'PORT-ENCLOSED');
   }
   const styleText = (s) => (s === 'notch' ? 'çentik (üstten açık)' : 'pencere');
+  // Takma yolu (PORT-INSERT): kart kutuya yukarıdan indirilir; duvar düzlemini geçen parçanın kapalı penceresi bunu engeller.
+  // Bu pencereler tek duvardaysa kart eğilip konnektör pencereye sokularak (ya da kaydırılarak) takılabilir, bu yol modelde
+  // doğrulanmaz (uyarı). Birden çok duvardaysa kart hiçbir duvara doğru hareketle hepsini birden oturtamaz (hata).
+  const insertBlocked = ports.filter((pt) => pt.enabled && pt.crossing && pt.style === 'window');
+  const insertSides = [...new Set(insertBlocked.map((pt) => pt.side))];
   let sideMachining = false;
   for (const pt of ports) {
     const focus = { partId: pt.partId };
@@ -2336,6 +2349,22 @@ export function computeDesign(analysis, rules, params, options = {}) {
           { key: 'portEnable', value: pt.key, label: 'Açıklığı aç' }, focus, 'PORT-CROSS-CLOSED');
       }
       continue;
+    }
+    if (pt.insertNotch) {
+      add('info', `${pt.name} ${pt.side} duvarını ${f(pt.protrude)} mm geçiyor: kart yukarıdan indirilirken kapalı pencerenin üst kenarına çarpacağı için açıklık üstten açık (çentik) yapıldı; kapak üstünü kapatır.`,
+        null, focus, 'PORT-INSERT', { measured: num(pt.protrude), unit: 'mm' });
+    } else if (pt.crossing && pt.style === 'window') {
+      const others = insertSides.filter((s) => s !== pt.side);
+      const insFix = seal ? null : { key: 'portStyle', value: `${pt.key}|notch`, label: 'Çentik yap' };
+      const sealWhy = seal ? ` ${seal.label} için çentik açılamaz (conta kanalını keser): konnektör duvarın gerisinde kalacak biçimde yerleştirilmeli ya da sızdırmaz panel konnektörü kullanılmalı.` : '';
+      const insMeta = { measured: num(pt.protrude), unit: 'mm' };
+      if (others.length) {
+        add('error', `${pt.name} ${pt.side} duvarını ${f(pt.protrude)} mm geçiyor ama açıklığı kapalı pencere; ${others.join(', ')} duvarında da kapalı pencereden geçen parça var: kart ne yukarıdan indirilebilir ne de eğilip kaydırılarak yerleştirilebilir.${sealWhy}`,
+          insFix, focus, 'PORT-INSERT', insMeta);
+      } else {
+        add('warn', `${pt.name} ${pt.side} duvarını ${f(pt.protrude)} mm geçiyor ama açıklığı kapalı pencere: kart yukarıdan dik indirilemez; konnektör pencereye eğik sokulup kart aşağı döndürülerek ya da kaydırılarak takılmalı, bu takma yolu modelde doğrulanmadı.${sealWhy || ' Çentik açıklıkta kart dik iner.'}`,
+          insFix, focus, 'PORT-INSERT', insMeta);
+      }
     }
     // Kullanıcı düzeltmesi metinde: elle eklenen port, ek pay, fiş gövdesi
     const adjText = [pt.manual ? 'elle eklendi' : null, pt.adj?.pad > 0 ? `her yanda ${f(pt.adj.pad)} mm ek pay` : null,

@@ -1687,6 +1687,56 @@ for (const [rid, extra] of cases) {
   const cB2 = earConf(anB, { ...EARS, count: 2 });
   check('v27: kulak üstünde port: 2 kulak çakışmayı gideriyorsa önerilir, uygulanınca çakışma kalmaz',
     cB.length > 0 && cB.every((fd) => fd.fix?.key === 'mountCount' && fd.fix.value === 2) && !cB2.length, `4 kulak: ${show(cB)} || 2 kulak: ${show(cB2)}`);
+
+  // ---------- V2.7.2 Duvardan geçen parça ve kartın takılması (PORT-INSERT) ----------
+  // Kart kutuya yukarıdan indirilir: iç duvar düzlemini geçen bir konnektör kapalı pencereden geçemez, pencerenin üstündeki
+  // duvara çarpar (örnek kartta SMA +X duvarını 5,5 mm geçiyordu, açıklığı pencereydi ve inceleme "sorun yok" diyordu).
+  // En yüksek parça 12 mm'lik kondansatör: konnektörlerin üstünde pencere için yeterli duvar kalır (ince köprü çentiği devreye girmez)
+  const CAP = { name: 'CP_Elec_Tall', box: { min: [30, 15, 1.6], max: [40, 25, 13.6] } };
+  const SMA = { name: 'SMA_Edge_Mount', box: { min: [74, 21.8, 1.6], max: [86, 28.2, 7.95] } }; // +X, kart kenarından 6 mm taşar
+  const SMA2 = { name: 'SMA_Edge_Mount_2', box: { min: [-6, 21.8, 1.6], max: [6, 28.2, 7.95] } }; // −X, kart kenarından 6 mm taşar
+  const NEAR = { name: 'Micro_USB_Near', box: { min: [40, 44, 1.6], max: [48, 50, 4.5] } }; // +Y kart kenarında, duvara ulaşmaz
+  const tall = (defs) => ({ ...withPorts(defs), maxAbove: { value: 12, partId: 1, name: CAP.name } });
+  const anI = tall([CAP, SMA, USBC, NEAR]);
+  const portBy = (L, n) => (L.design.ports || []).find((pt) => pt.name === n);
+  const insOf = (L) => L.findings.filter((fd) => fd.rule === 'PORT-INSERT');
+  const showIns = (L) => `${(L.design.ports || []).map((pt) => `${pt.name} ${pt.side} ${pt.crossing ? 'geçiyor' : 'geçmiyor'} ${pt.style}`).join(', ')} || ` +
+    (insOf(L).map((fd) => `${fd.level}: ${fd.text} → ${fd.fix ? fd.fix.value : 'düzeltme yok'}`).join(' | ') || 'PORT-INSERT yok');
+  const I0 = runDesignLoop(anI, petg, { userParams: {} }, opts());
+  const sma0 = portBy(I0, SMA.name), usb0 = portBy(I0, USBC.name), near0 = portBy(I0, NEAR.name);
+  check('v272: duvardan geçen konnektörler (SMA +X, USB-C −Y) üstten açık çentikle açılır, kart yukarıdan iner; duvara ulaşmayan konnektör pencere kalır',
+    sma0?.crossing && sma0.enabled && sma0.style === 'notch' && usb0?.crossing && usb0.enabled && usb0.style === 'notch' &&
+    near0 && !near0.crossing && near0.enabled && near0.style === 'window' &&
+    !I0.design.ports.some((pt) => pt.enabled && pt.crossing && pt.style === 'window'), showIns(I0));
+  const i0 = insOf(I0);
+  const iS = i0.find((fd) => fd.focus?.partId === sma0?.partId);
+  check('v272: çentiğin nedeni PORT-INSERT bilgisinde, geçme miktarıyla (SMA iç duvar düzleminin 86 − iç düzlem kadar ötesinde)',
+    i0.length === 2 && i0.every((fd) => fd.level === 'info' && !fd.fix && /yukarıdan indirilirken/.test(fd.text)) &&
+    !!iS && Math.abs(iS.measured - (86 - sma0.inner)) < 0.01 && iS.unit === 'mm', showIns(I0));
+  const ovW = (...keys) => new Map(keys.map((k) => [k, { style: 'window' }]));
+  const I1 = runDesignLoop(anI, petg, { userParams: {} }, opts({ portOverrides: ovW(sma0?.key) }));
+  const i1 = insOf(I1).filter((fd) => fd.level !== 'info');
+  check('v272: kullanıcı yalnız bir duvarda kapalı pencere seçerse PORT-INSERT uyarısı (eğik ya da kaydırarak takma, doğrulanmadı) ve Çentik yap düzeltmesi',
+    portBy(I1, SMA.name)?.style === 'window' && portBy(I1, USBC.name)?.style === 'notch' && i1.length === 1 && i1[0].level === 'warn' &&
+    i1[0].focus?.partId === sma0.partId && i1[0].fix?.key === 'portStyle' && i1[0].fix.value === `${sma0.key}|notch` && /eğik/.test(i1[0].text), showIns(I1));
+  const I2 = runDesignLoop(anI, petg, { userParams: {} }, opts({ portOverrides: ovW(sma0?.key, usb0?.key) }));
+  const i2 = insOf(I2).filter((fd) => fd.level !== 'info');
+  check('v272: iki duvarda kapalı pencereden geçen parça: kart yerleştirilemez, her biri PORT-INSERT hatası ve kendi Çentik yap düzeltmesi',
+    i2.length === 2 && i2.every((fd) => fd.level === 'error' && fd.fix?.key === 'portStyle') &&
+    i2.map((fd) => fd.fix.value).sort().join() === [`${sma0?.key}|notch`, `${usb0?.key}|notch`].sort().join() && I2.status !== 'ready', showIns(I2));
+  const I3 = runDesignLoop(anI, petg, { userParams: {} }, opts({ portOverrides: new Map([[sma0?.key, { style: 'notch' }], [usb0?.key, { style: 'notch' }]]) }));
+  check('v272: düzeltme uygulanınca (kullanıcı çentik seçti) PORT-INSERT kalmaz', insOf(I3).length === 0 && portBy(I3, SMA.name)?.style === 'notch', showIns(I3));
+  // IP67'de kavite büyür; iki yandaki SMA 6 mm taştığı için yine duvarı geçer (karşılıklı iki duvar)
+  const I4 = runDesignLoop(tall([CAP, SMA, SMA2]), petg, { userParams: {} }, opts({ sealing: ip67 }));
+  const i4 = insOf(I4);
+  check('v272: IP67\'de pencere kalır (çentik conta kanalını keser); karşılıklı duvarları geçen SMA\'lar PORT-INSERT hatası, düzeltme önerilmez, IP-PORT-NOTCH çıkmaz',
+    portBy(I4, SMA.name)?.crossing && portBy(I4, SMA.name).style === 'window' && portBy(I4, SMA2.name)?.crossing && portBy(I4, SMA2.name).style === 'window' &&
+    i4.length === 2 && i4.every((fd) => fd.level === 'error' && !fd.fix && /IP67/.test(fd.text)) && !I4.findings.some((fd) => fd.rule === 'IP-PORT-NOTCH'), showIns(I4));
+  const kartOf = (L) => buildChecklist({ review: { findings: L.findings, ...summarize(L.findings), phase: 'post' }, phase: 'built', design: L.design, mount: null, materialLabel: 'PETG' })
+    .items.find((it) => it.kind === 'answer' && it.id === 'kart');
+  check('v272: "Kart sığıyor" cevabı takma yolunu da sayar (PORT-INSERT, PORT-CROSS-CLOSED)',
+    FIT_RULES.includes('PORT-INSERT') && FIT_RULES.includes('PORT-CROSS-CLOSED') && kartOf(I2)?.level === 'error' && kartOf(I1)?.level === 'warn' && kartOf(I0)?.level !== 'error',
+    `${kartOf(I0)?.title} / ${kartOf(I1)?.title} / ${kartOf(I2)?.title}`);
 }
 
 // ---------- V2.6 Patlatma (explode.js): katman yığını, montaj sırası, çakışmasız ayrılma ----------
@@ -1881,7 +1931,7 @@ for (const [rid, extra] of cases) {
   const loop = (rules, mount) => runDesignLoop(analysis, rules, { userParams: {} }, opts({ mount }));
   const cl = (L, rules, fs, extra = {}) => buildChecklist({ review: rv(fs), phase: 'built', design: L.design, mount: EARS,
     materialLabel: rules.label, hasResult: false, ...extra });
-  check('v27: FIT_RULES dondurulmuş, on kural, hepsi katalogda', Object.isFrozen(FIT_RULES) && FIT_RULES.length === 10 && FIT_RULES.every((id) => RULES[id]),
+  check('v27: FIT_RULES dondurulmuş, on iki kural (V2.7.2: takma yolu PORT-INSERT ve PORT-CROSS-CLOSED), hepsi katalogda', Object.isFrozen(FIT_RULES) && FIT_RULES.length === 12 && FIT_RULES.every((id) => RULES[id]),
     FIT_RULES.filter((id) => !RULES[id]).join() || FIT_RULES.join());
   check('v27: fixList ve canShowFinding',
     fixList({ fixes: [{ key: 'a' }, { value: 1 }], fix: { key: 'a' } }).length === 1 && fixList({ fix: { key: 'b' } })[0].key === 'b' &&

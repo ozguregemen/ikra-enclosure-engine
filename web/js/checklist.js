@@ -17,6 +17,8 @@ export const FIT_RULES = Object.freeze([
   'EDGE-LATERAL', // kart yanlara kaymamalı
   'FAS-SCREW-FIT', // vida kart deliğinden geçmezse kart vidalanamaz
   'PORT-ENCLOSED', // kutunun içine alınan taşan parça kartla birlikte sığmalıdır
+  'PORT-INSERT', // duvarı geçen parça kapalı pencereye çarpmadan kart yerine inmeli
+  'PORT-CROSS-CLOSED', // duvarı geçen parçanın açıklığı kapalıysa kart yerleşemez
 ]);
 
 /** Bulgunun düzeltme seçenekleri: motor fixes[] verdiyse hepsi (fixes[0] === fix, ör. Helicoil ya da daha küçük freze), yoksa yalnız fix */
