@@ -23,6 +23,22 @@ const VIEW_DIRS = {
 const ANIM_MS = 380;
 const EXPLODE_MS = 450;
 const ZERO3 = [0, 0, 0];
+/** Montaj vurgusu kabuğunun parçadan şişirme payı (mm): yüzeylerle çakışıp titremesin */
+const MOUNT_PAD = 0.3;
+
+/** Yarı uzunluğu hl, yarıçapı r olan yuva (hl = 0'da daire) dış hattı; x boyunca uzanır */
+function ringPath(p, hl, r) {
+  if (!(hl > 1e-6)) {
+    p.absarc(0, 0, r, 0, Math.PI * 2, false);
+    return p;
+  }
+  p.moveTo(-hl, -r);
+  p.lineTo(hl, -r);
+  p.absarc(hl, 0, r, -Math.PI / 2, Math.PI / 2, false);
+  p.lineTo(-hl, r);
+  p.absarc(-hl, 0, r, Math.PI / 2, (3 * Math.PI) / 2, false);
+  return p;
+}
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 /** Patlatmada yukarı ayrılan, aynı eksende dizilen eleman katmanları (patlatma çizgisi eksen boyunca birleşir) */
 const AXIAL_UP = new Set(['insert', 'pcbWasher', 'pcbScrew', 'lidWasher', 'lidScrew']);
@@ -105,9 +121,20 @@ export class Viewer {
     this.enclosureGroup = new THREE.Group();
     // Patlatma çizgileri (kesik): bağlantı elemanlarının ve panel elemanlarının montaj yolu; tutucu başına bir çizgi kümesi
     this.trailGroup = new THREE.Group();
-    this.scene.add(this.modelGroup, this.guideGroup, this.gridGroup, this.enclosureGroup, this.trailGroup);
+    // Montaj yerleri vurgusu (setMountMarks): kulak kabukları ve delik halkaları gövdeyle, DIN klips izi klipsle patlatılır
+    this.mountGroup = new THREE.Group();
+    this.mountBase = new THREE.Group();
+    this.mountClip = new THREE.Group();
+    this.mountGroup.add(this.mountBase, this.mountClip);
+    this.mountGroup.visible = false;
+    this.mountOn = false;
+    this._mountKey = '';
+    // 1. adım (setBoardOnly): kutuya ait her şey gizli, kart ve kılavuzlar kendi ayarlarıyla
+    this.boardOnly = false;
+    this.scene.add(this.modelGroup, this.guideGroup, this.gridGroup, this.enclosureGroup, this.trailGroup, this.mountGroup);
     this.enclosure = null;
-    this.encOpts = { base: true, lid: true, pcb: true, transparent: true, exploded: false };
+    // İçini göster (transparent) kapalı başlar: kutu malzeme görünümüyle opak
+    this.encOpts = { base: true, lid: true, pcb: true, transparent: false, exploded: false };
     // Patlatma: explodeT 0 = toplu, 1 = tam patlatılmış (geçişte ara değer); explode = explode.js yerleşimi
     this.explodeT = 0;
     this.explode = null;
@@ -128,6 +155,18 @@ export class Viewer {
       emissiveIntensity: 0.3, depthWrite: false,
     });
     this.focusedPart = null;
+    // Montaj vurgusu: odak renginde yarı saydam kabuk, her zaman önde çizilen delik halkası, klips izi kenarı
+    this.mountShellMat = new THREE.MeshStandardMaterial({
+      roughness: 0.5, metalness: 0.05, transparent: true, opacity: 0.45, depthWrite: false,
+      emissiveIntensity: 0.35, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+    });
+    this.mountRingMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false });
+    // Kulak halkası kulağın üst yüzünde: derinlik testli (kutunun arkasındaki kulağın halkası kapağın üstünde yüzmesin)
+    this.mountEarRingMat = new THREE.MeshBasicMaterial({
+      side: THREE.DoubleSide, transparent: true, opacity: 0.95, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    });
+    this.mountEdgeMat = new THREE.LineBasicMaterial({ transparent: true, opacity: 0.9 });
 
     this.applyTheme();
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => this.refreshTheme());
@@ -147,6 +186,11 @@ export class Viewer {
     this.highlightMaterial.emissive.copy(accent);
     this.focusMaterial.color.copy(accent);
     this.focusMaterial.emissive.copy(accent);
+    this.mountShellMat.color.copy(accent);
+    this.mountShellMat.emissive.copy(accent);
+    this.mountRingMat.color.copy(accent);
+    this.mountEarRingMat.color.copy(accent);
+    this.mountEdgeMat.color.copy(accent);
     this.enclosureMaterial.color.set(cssVar('--enclosure') || '#a9bccf');
     this.enclosureEdgeMaterial.color.set(cssVar('--enclosure-edge') || '#4a5866');
     this.trailMaterial.color.set(cssVar('--enclosure-edge') || '#4a5866');
@@ -196,6 +240,7 @@ export class Viewer {
   }
 
   clear() {
+    this.setMountMarks(null);
     this.clearEnclosure();
     for (const child of [...this.modelGroup.children]) {
       child.geometry.dispose();
@@ -269,11 +314,11 @@ export class Viewer {
     this.setView('iso', { animate: false });
   }
 
-  /** Muhafaza dahil görüntülenen her şeyin sınır kutusu (patlatılmışsa o anki konumlarla) */
+  /** Muhafaza dahil görüntülenen her şeyin sınır kutusu (patlatılmışsa o anki konumlarla; 1. adımda yalnız kart) */
   viewBox() {
     if (!this.modelBox) return null;
     const box = this.modelBox.clone().translate(this.modelGroup.position);
-    if (this.enclosure) box.union(new THREE.Box3().setFromObject(this.enclosureGroup));
+    if (this.enclosure && !this.boardOnly) box.union(new THREE.Box3().setFromObject(this.enclosureGroup));
     return box;
   }
 
@@ -512,8 +557,12 @@ export class Viewer {
     const offs = this.explode?.offsets;
     const off = (id) => (offs && offs.get(id)) || ZERO3;
     if (e) for (const key of ['base', 'lid', 'clip']) e[key]?.position.set(...off(key).map((v) => v * t));
+    this.mountBase.position.set(...off('base').map((v) => v * t));
+    this.mountClip.position.set(...off('clip').map((v) => v * t));
+    // 1. adımda kutu gizli: kart, kılavuzlar ve ızgara toplu konumda durur
+    const tb = this.boardOnly ? 0 : t;
     const pcb = off('pcb');
-    this.modelGroup.position.set(pcb[0] * t, pcb[1] * t, pcb[2] * t);
+    this.modelGroup.position.set(pcb[0] * tb, pcb[1] * tb, pcb[2] * tb);
     this.guideGroup.position.copy(this.modelGroup.position);
     const lidOff = off('lid');
     (this._fastenerObjs || []).forEach((o, i) => {
@@ -531,9 +580,9 @@ export class Viewer {
       });
       pos.needsUpdate = true;
       line.computeLineDistances();
-      line.visible = t > 0.02 && this.encOpts[part] !== false;
+      line.visible = !this.boardOnly && t > 0.02 && this.encOpts[part] !== false;
     }
-    this.gridGroup.position.z = t * (this.explode?.gridDz || 0);
+    this.gridGroup.position.z = tb * (this.explode?.gridDz || 0);
     this.scene.updateMatrixWorld();
   }
 
@@ -565,8 +614,12 @@ export class Viewer {
   /** Tam patlatılmış sınır kutusu görünüşe sığmıyorsa sığdır (yön korunur) */
   fitExplodedIfNeeded() {
     const b = this.explode?.bounds;
-    if (!b) return;
-    const box = new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max));
+    if (b) this.fitIfNeeded(new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max)));
+  }
+
+  /** Kutu görünüşe sığmıyorsa bakış yönünü koruyarak sığdır */
+  fitIfNeeded(box) {
+    if (!box || box.isEmpty()) return;
     this.camera.updateMatrixWorld();
     const v = new THREE.Vector3();
     let fits = true;
@@ -655,10 +708,13 @@ export class Viewer {
     }
     this.enclosure = null;
     this.modelGroup.visible = true;
-    // Patlatma ofsetleri muhafazayla gider: kart, kılavuzlar ve ızgara toplu konuma döner
+    // Patlatma ofsetleri muhafazayla gider: kart, kılavuzlar, ızgara ve montaj vurgusu toplu konuma döner
     this.modelGroup.position.set(0, 0, 0);
     this.guideGroup.position.set(0, 0, 0);
     this.gridGroup.position.set(0, 0, 0);
+    this.mountBase.position.set(0, 0, 0);
+    this.mountClip.position.set(0, 0, 0);
+    this.syncMountLayer();
     this.scene.updateMatrixWorld();
   }
 
@@ -672,13 +728,16 @@ export class Viewer {
   }
 
   applyEnclosureOptions() {
+    this.syncMountLayer();
     if (!this.enclosure) return;
     const o = this.encOpts;
-    this.enclosure.base.visible = o.base;
-    this.enclosure.lid.visible = o.lid;
+    // 1. adımda (boardOnly) gövde, kapak, klips ve tutuculardaki elemanlar gizlenir; encOpts korunur
+    const box = !this.boardOnly;
+    this.enclosure.base.visible = box && o.base;
+    this.enclosure.lid.visible = box && o.lid;
     // DIN klipsi gövdeyle birlikte görünür; patlatma konumları applyExplode'da (katmanlı, explode.js)
-    if (this.enclosure.clip) this.enclosure.clip.visible = o.base;
-    for (const [part, line] of Object.entries(this._trails || {})) line.visible = this.explodeT > 0.02 && o[part] !== false;
+    if (this.enclosure.clip) this.enclosure.clip.visible = box && o.base;
+    for (const [part, line] of Object.entries(this._trails || {})) line.visible = box && this.explodeT > 0.02 && o[part] !== false;
     this.modelGroup.visible = o.pcb;
     // Şeffaf açık: en çok 0,32; kapalı: malzemenin kendi opaklığı (PC, PMMA saydam; PETG, PP, PEI yarı saydam)
     const used = new Set(Object.keys(this.enclosure).map((k) => this.partMaterials(k).mesh));
@@ -691,6 +750,116 @@ export class Viewer {
       mat.opacity = opacity;
       mat.depthWrite = !transparent;
     }
+  }
+
+  /**
+   * 1. adım görünümü: açıkken gövde, kapak, klips, bağlantı ve panel elemanları, patlatma çizgileri ve montaj vurgusu
+   * gizlenir; kart ve kılavuzlar kendi ayarlarıyla kalır (patlatılmışsa toplu konumda). encOpts değişmez; kapanınca
+   * görünürlük encOpts'a göre geri gelir ve kutu ekrana sığmıyorsa bakış yönü korunarak sığdırılır.
+   */
+  setBoardOnly(on) {
+    const v = !!on;
+    if (this.boardOnly === v) return;
+    this.boardOnly = v;
+    this.applyEnclosureOptions();
+    this.applyExplode(this.explodeT);
+    if (!v && this.enclosure) this.fitIfNeeded(this.viewBox());
+    this.render();
+  }
+
+  /**
+   * Montaj yerleri katmanı (yalnızca görsel; katı model değişmez). m = { type, ears, holes, din, z0 }: design.geometry.ears,
+   * design.mount.holes, design.geometry.din, design.geometry.z0. Kulak: duvardan uca dikdörtgen + yarım daire uç, 0,3 mm
+   * şişirilmiş yarı saydam kabuk. Delik halkası (iç Ø d, dış Ø d + 2,4; uzun delikte aynı genişlikte yuva): kulakta üst
+   * yüzde (derinlik testli), tabandan vidada tabanın altında (her zaman önde, taban arkasından da görünür). DIN: klips plakasının izi (yarı saydam kutu + kenar);
+   * klipsin kutuya bağlantı vidalarına halka konmaz. null ya da type 'none' katmanı siler ve vurguyu kapatır; görünürlük
+   * setMountHighlight'a bağlıdır. Aynı girdiyle yeniden çağrı bir şey yapmaz.
+   */
+  setMountMarks(m) {
+    const key = m && m.type && m.type !== 'none' ? JSON.stringify(m) : '';
+    if (key === this._mountKey) return;
+    this._mountKey = key;
+    for (const g of [this.mountBase, this.mountClip]) {
+      for (const c of [...g.children]) { c.geometry.dispose(); g.remove(c); }
+    }
+    if (!key) {
+      this.mountOn = false;
+      this.syncMountLayer();
+      this.render();
+      return;
+    }
+    const P = MOUNT_PAD;
+    const ears = m.ears || [];
+    for (const ear of ears) {
+      const R = ear.w / 2 + P;
+      const s = new THREE.Shape();
+      s.moveTo(0, -R);
+      s.lineTo(ear.e, -R);
+      s.absarc(ear.e, 0, R, -Math.PI / 2, Math.PI / 2, false);
+      s.lineTo(0, R);
+      s.closePath();
+      const shell = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: ear.t + 2 * P, bevelEnabled: false, curveSegments: 24 }), this.mountShellMat);
+      // Yerel +x duvardan dışa, +y duvar boyunca: dönme (yansıma değil) yüz yönlerini korur
+      const p = [0, 0];
+      p[ear.axis] = ear.wallOut;
+      p[ear.along] = ear.a;
+      shell.position.set(p[0], p[1], (ear.z0 ?? m.z0) - P);
+      shell.rotation.z = ear.axis === 0 ? (ear.dir > 0 ? 0 : Math.PI) : (ear.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
+      this.mountBase.add(shell);
+    }
+    for (const h of m.holes || []) {
+      if (h.kind === 'din') continue;
+      const ear = h.kind === 'ear' ? ears.find((x) => Math.abs(x.hx - h.x) < 1e-6 && Math.abs(x.hy - h.y) < 1e-6) || ears[0] : null;
+      const z = ear ? (ear.z0 ?? m.z0) + ear.t + 0.05 : m.z0 - 0.05;
+      const hl = (h.slot || 0) / 2;
+      const shape = ringPath(new THREE.Shape(), hl, h.d / 2 + 1.2);
+      shape.holes.push(ringPath(new THREE.Path(), hl, h.d / 2));
+      const ring = new THREE.Mesh(new THREE.ShapeGeometry(shape, 32), ear ? this.mountEarRingMat : this.mountRingMat);
+      ring.renderOrder = 20;
+      ring.position.set(h.x, h.y, z);
+      if (hl > 0 && h.slotAxis === 1) ring.rotation.z = Math.PI / 2;
+      this.mountBase.add(ring);
+    }
+    const dn = m.din;
+    if (dn) {
+      // Klips yerel çerçevesi (mount.js): u ray boyunca, v raya dik, z = 0 kutu tabanı; ray Y'de (+90°): (cx − v, cy + u)
+      const vs = Array.isArray(dn.profile) && dn.profile.length ? dn.profile.map((q) => q[0]) : [-dn.width / 2, dn.width / 2];
+      const v0 = Math.min(...vs);
+      const v1 = Math.max(...vs);
+      const vc = (v0 + v1) / 2;
+      const geo = new THREE.BoxGeometry(dn.L + 2 * P, v1 - v0 + 2 * P, dn.tp + 2 * P);
+      const z = (dn.z0 ?? m.z0) - dn.tp / 2;
+      for (const o of [new THREE.Mesh(geo, this.mountShellMat), new THREE.LineSegments(new THREE.EdgesGeometry(geo), this.mountEdgeMat)]) {
+        if (dn.axis === 1) { o.position.set(dn.center[0] - vc, dn.center[1], z); o.rotation.z = Math.PI / 2; }
+        else o.position.set(dn.center[0], dn.center[1] + vc, z);
+        this.mountClip.add(o);
+      }
+    }
+    this.applyExplode(this.explodeT);
+    this.syncMountLayer();
+    this.render();
+  }
+
+  /**
+   * Montaj yerleri vurgusunu aç/kapat. İşaret yoksa false döner (vurgu kapalı kalır). frame: kamera bakış yönünü koruyarak
+   * gövdenin taban izini (kulaklar ve klips dahil) sığdırır.
+   */
+  setMountHighlight(on, { frame = false } = {}) {
+    const has = this.mountBase.children.length + this.mountClip.children.length > 0;
+    this.mountOn = !!on && has;
+    this.syncMountLayer();
+    if (this.mountOn && frame && this.enclosure?.base) {
+      const box = new THREE.Box3().setFromObject(this.enclosure.base).union(new THREE.Box3().setFromObject(this.mountGroup));
+      if (this.enclosure.clip) box.union(new THREE.Box3().setFromObject(this.enclosure.clip));
+      this.orientTo(this.camera.position.clone().sub(this.controls.target), { fit: true, box, margin: 1.15 });
+    }
+    this.render();
+    return has;
+  }
+
+  /** Vurgu yalnızca açıkken, kutu varken, gövde görünürken ve 1. adım dışında görünür */
+  syncMountLayer() {
+    this.mountGroup.visible = this.mountOn && !this.boardOnly && !!this.enclosure && this.encOpts.base !== false;
   }
 
   rebuildHelpers() {
@@ -789,14 +958,15 @@ export class Viewer {
   /**
    * İnceleme bulgusunu 3B'de göster: PCB bileşeni (partId) vurgulanır ya da muhafaza parçası (base | lid | clip)
    * renklendirilir; kamera mevcut bakış yönünü koruyarak o öğeye yaklaşır. Gösterilecek bir şey yoksa false.
+   * margin: PCB parçasının çerçeve payı (2,4: küçük bileşen çevresiyle görünür; kartın kendisi daha dar çerçevelenir)
    */
-  focus({ partId = null, part = null } = {}) {
+  focus({ partId = null, part = null, margin = 2.4 } = {}) {
     this.clearFocus();
     if (partId !== null && partId !== undefined && this.partMeshes.has(partId)) {
       this.highlight(partId);
       const box = new THREE.Box3();
       for (const m of this.partMeshes.get(partId)) box.expandByObject(m);
-      this.orientTo(this.camera.position.clone().sub(this.controls.target), { fit: true, box, margin: 2.4 });
+      this.orientTo(this.camera.position.clone().sub(this.controls.target), { fit: true, box, margin });
       return true;
     }
     const holder = part && this.enclosure ? this.enclosure[part] : null;

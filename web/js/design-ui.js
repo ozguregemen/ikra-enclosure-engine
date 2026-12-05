@@ -22,13 +22,16 @@ import { FACE_LABEL, holeText } from './panel.js';
 import { loadPreferred, savePreferred, parsePreferredCsv, matchPreferred, bomCsv, preferredTemplateCsv } from './bom.js';
 import { assemblyItems } from './assembly.js';
 import { FIT_CLASSES, toleranceOf } from './fits.js';
-import { MOUNT_TYPES, MOUNT_SIZES } from './mount.js';
+import { MOUNT_SIZES } from './mount.js';
 import { runDesignLoop, baseParams, AUTO_KEYS } from './dfm/loop.js';
 import { runInstant, instantPorts, minHolesKept, INSTANT_BUDGET, INSTANT_KEYS } from './dfm/instant.js';
 import { reviewBuild, summarize, toFinding, mergeBuildFindings, staleWaivers, applyWaiver } from './dfm/review.js';
 import { ruleInfo } from './dfm/catalog.js';
 import { treatmentFor } from './treat.js';
 import { appearanceFor } from './appearance.js';
+import { ctrlCat, worstOf, DEFAULT_MATERIAL, stepStatus, PROCESS_CARDS, envCards, materialChoices, materialSummary, defaultMaterialId, summaryChips } from './steps.js';
+import { fixList, canShowFinding, buildChecklist } from './checklist.js';
+import { zipStore, safeStem } from './zip.js';
 
 const $ = (sel) => document.querySelector(sel);
 const nf2 = new Intl.NumberFormat('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -123,23 +126,15 @@ const TOOL_KEY = 'toolDiameter';
 const TOOL_LABEL = 'Freze takım çapı';
 const TOOL_LIMITS = [0.5, 12];
 const PARAM_LABEL = { ...Object.fromEntries(PARAM_FIELDS.map((f) => [f.key, f.label])), [TOOL_KEY]: TOOL_LABEL };
-/** Bulgunun düzeltme seçenekleri: motor fixes[] verdiyse hepsi (fixes[0] === fix, ör. Helicoil ya da daha küçük freze), yoksa yalnız fix */
-const fixList = (fd) => (Array.isArray(fd?.fixes) && fd.fixes.length ? fd.fixes : fd?.fix ? [fd.fix] : []).filter((x) => x && x.key);
 const PARAM_LIMITS = { wall: [0.2, 20], pcbClearance: [0, 20], topClearance: [0, 100], standoffHeight: [0, 100], cornerRadius: [0, 50] };
 /** Katı modelden önce değerlendirilemeyen (yalnızca son incelemede üretilen) kurallar: muafiyetleri ön incelemede "eşleşmeyen" sayılmaz */
 const POST_ONLY_RULES = new Set(['GEO-TREAT', 'GEO-BUILD']);
-const STAGE_CATS = { req: ['surec', 'ip', 'montaj', 'rf'], design: ['genel', 'port', 'kapak', 'baglanti', 'panel'] };
-// Bulgunun düzeltildiği kart, kuralın katalog kategorisinden farklı olabilir: freze çapına bağlı süreç kuralları
-// Parametreler kartındaki "Freze takım çapı" satırından (genel), somun cebi freze kuralı "Kartın tutulması" kartından
-// (bağlantı) düzeltilir. Kart noktaları ve aşama durumları bu kategoriyle hesaplanır; inceleme paneli katalog kategorisini korur.
-const CONTROL_CAT = { 'CNC-NUT-POCKET-TOOL': 'baglanti', 'CNC-CORNER-TOOL': 'genel', 'CNC-CORNER-DEPTH': 'genel', 'CNC-POCKET-DEPTH': 'genel' };
-const ctrlCat = (fd) => CONTROL_CAT[fd?.rule] || fd?.cat || 'genel';
+// Bulgunun düzeltildiği kartın kategorisi (CONTROL_CAT, ctrlCat), worstOf, DEFAULT_MATERIAL ve adım durumları (stepStatus) steps.js'te.
 const CONF_LABEL = { high: 'yüksek', medium: 'orta', low: 'düşük' };
 const KIND_LABEL = {
   chamfer: 'pah', fillet: 'radyüs', draft: 'çıkma açısı', countersink: 'havşa', dogbone: 'köşe boşaltma',
   leadin: 'giriş pahı', boolean: 'Boole işlemi', build: 'parça', info: 'bilgi',
 };
-const DEFAULT_MATERIAL = { fdm: 'petg' }; // FDM'de varsayılan PETG (PLA ısıda şekil değiştirir)
 // Sıcaklık gereksinimi kuralı (dfm/catalog.js REQ-TEMP: başlık, gerekçe ve kaynaklar katalogdan; requirementFindings)
 const REQ_TEMP_RULE = 'REQ-TEMP';
 
@@ -162,8 +157,10 @@ const VERB_END = /^(uygula|yap|seç|ekle|aç|kapat|al|geç|kaldır|çıkar|kulla
 /**
  * ui: main.js'in bildirim ve gezinme yardımcıları
  *   toast(text, {action, onAction, timeout}), announce(text), alert(text, {actions}), clearAlert(), progress(text|null),
- *   confirm({title, html, buttons}) → Promise<id|null>, selectStage(id, {focus}), setStageStatus(id, status, sr),
- *   openReview(), closeReview(), isDrawer(), appVersion
+ *   confirm({title, html, buttons}) → Promise<id|null>, appVersion;
+ *   adımlar: selectStep(id, {focus}), setStepStatus(id, status, sr), selectStage(eski aşama kimliği, {focus}) (kapı);
+ *   Kontrol paneli: openKontrol(bölüm, {focus}), openReview(), closeReview(), isDrawer();
+ *   görünüm düzeyi: uiMode(), setUiMode(mode, {announce}); projectName()
  */
 export function createDesignUI({ viewer, ui }) {
   const state = {
@@ -213,7 +210,7 @@ export function createDesignUI({ viewer, ui }) {
     panelParts: [], // [{ uid, type, size, face, u, v, custom }] — null = otomatik
     preferred: loadPreferred(), // şirket tercihli parça listesi (yalnızca bu tarayıcıda)
     fits: { lid: 'normal', screw: 'normal' }, // geçme sınıfları
-    mount: { type: 'none', size: 'M4', count: 4, axis: 'auto', hole: 'round' }, // kutunun sabitlenmesi
+    mount: { type: 'ears', size: 'M4', count: 4, axis: 'auto', hole: 'round' }, // kutunun sabitlenmesi (yeni kartta kulak; proje açılışında importState)
     lidSel: null, // { process, material } — null: kapak gövdeyle aynı malzeme
     edgeHold: 'auto', // kart kenarı tutucu: auto (delik yoksa) / on / off
     encloseOverrides: new Map(), // partId → true (kutunun içine al) / false (duvardan çıkar)
@@ -236,6 +233,8 @@ export function createDesignUI({ viewer, ui }) {
     actionLabel: null,
     instant: null, // son anında tasarım: { res (dfm/instant.js sonucu), ms, snap (uygulandığı andaki geçmiş anlık görüntüsü) }
     instantBusy: false,
+    instantRan: false, // bu kartta Anında tasarım (Kutuyu tasarla) başarıyla çalıştı: 3. adımın "varsayılan kararlar" şeridi kalkar
+    fromProject: false, // tasarım proje dosyasından açıldı: şerit gösterilmez (kararlar zaten verilmiş)
     hist: { undo: [], redo: [], present: null, saved: null, seq: 0, busy: Promise.resolve() },
     commitTimer: null,
     paramsRendering: false, // parametre alanları yeniden çiziliyor: kaldırılan alanın blur/change olayı uygulanmaz
@@ -537,23 +536,56 @@ export function createDesignUI({ viewer, ui }) {
     $('#screw-pick-sub').textContent = parts.join(' · ');
   }
 
-  /* ---------- Süreç ve malzeme (Gereksinimler) ---------- */
+  /* ---------- Süreç ve malzeme (2. adım: Üretim ve sabitleme) ---------- */
 
+  // Kapak süreci (Gelişmiş): index.json uzun adlarıyla bölümlü seçim
   const processSeg = (cur) => state.index.processes.map((p) =>
     `<button type="button" role="radio" data-process="${p.id}" aria-checked="${p.id === cur}">${esc(p.label)}</button>`).join('');
-  // Malzemeler gruplu (index.json "group"); sıcaklık gereksinimi verildiyse yetersiz malzemeler işaretlenir
+
+  // 2. adımın çizgi resimleri (currentColor; 64 × 36): üretim yöntemleri ve sabitleme biçimleri
+  const PICK_ART = {
+    fdm: '<rect x="27" y="3" width="10" height="7" rx="1"/><path d="M29 10l2 4h2l2-4"/><path d="M14 17h18M14 21h36M14 25h36M14 29h36M8 33h48"/>',
+    cnc: '<rect x="29" y="1" width="6" height="9" rx="1"/><path d="M30 10v14h4V10M30 14l4 2M30 19l4 2"/><path d="M8 20h14v4h20v-4h14v12H8z"/>',
+    injection: '<path d="M32 1v11M29 1h6"/><rect x="10" y="7" width="44" height="10.5" rx="1"/><rect x="10" y="18.5" width="44" height="10.5" rx="1"/><rect x="22" y="12" width="20" height="12" rx="2"/>',
+    ears: '<rect x="18" y="5" width="28" height="23" rx="2"/><path d="M18 10h28"/><path d="M6 28v-4h12M58 28v-4H46"/><path d="M12 21v11M9.5 21h5M52 21v11M49.5 21h5"/><path d="M2 28h60"/>',
+    floor: '<rect x="12" y="4" width="40" height="24" rx="2"/><path d="M12 9h40"/><path d="M22 22v11M19.5 22h5M42 22v11M39.5 22h5"/><path d="M2 28h60"/>',
+    din: '<rect x="16" y="2" width="32" height="19" rx="2"/><path d="M16 7h32"/><path d="M22 21v4h20v-4"/><path d="M2 31h10v-6h40v6h10"/>',
+    none: '<rect x="16" y="5" width="32" height="23" rx="2"/><path d="M16 10h32"/><path d="M20 28v2h5v-2M39 28v2h5v-2"/><path d="M4 30h56"/>',
+  };
+  /** Seçim kartı (radyo): resim, ad, ipucu; ad aria-labelledby, ipucu aria-describedby ile bağlı (kimlik: key) */
+  const pickCard = ({ data, key, checked, name, hint = '', art = '', extra = '' }) =>
+    `<button type="button" class="pick" role="radio" ${data} aria-checked="${checked}" aria-labelledby="${key}-n"${hint ? ` aria-describedby="${key}-h"` : ''}>` +
+    (art ? `<svg class="pick-art" viewBox="0 0 64 36" aria-hidden="true" focusable="false">${art}</svg>` : '') +
+    `<span class="pick-name" id="${key}-n">${esc(name)}</span>` +
+    (hint ? `<span class="pick-hint" id="${key}-h">${esc(hint)}</span>` : '') + extra + '</button>';
+  /** Üretim yöntemi kartları: kısa ad ve ipucu (steps.js PROCESS_CARDS); index.json uzun adı Gelişmiş'te (kısa adı yinelemiyorsa) */
+  const processCards = (cur) => state.index.processes.map((p) => {
+    const c = PROCESS_CARDS.find((x) => x.id === p.id) || { name: p.label, hint: '' };
+    const extra = !c.name.toLocaleLowerCase('tr').includes(p.label.toLocaleLowerCase('tr'));
+    return pickCard({
+      data: `data-process="${p.id}"`, key: `pk-proc-${p.id}`, checked: p.id === cur, name: c.name, hint: c.hint, art: PICK_ART[p.id] || '',
+      extra: extra ? `<span class="pick-long adv-only">${esc(p.label)}</span>` : '',
+    });
+  }).join('');
+
+  /** Malzeme çipi; sıcaklık gereksinimi verildiyse yetersiz malzeme işaretlenir; rec: sürecin varsayılanı ("önerilen") */
+  function materialChip(processId, m, cur, rec = false) {
+    const tmax = state.req.tempMax;
+    const r = tmax ? rulesOf(processId, m.id) : null;
+    const low = r && Number.isFinite(r.max_service_temp_c) && r.max_service_temp_c < tmax;
+    const tip = `${m.title || m.label}${r && Number.isFinite(r.max_service_temp_c) ? ` · sürekli kullanım ≈ ${r.max_service_temp_c} °C` : ''}${low ? ' · sıcaklık gereksinimini karşılamıyor' : ''}`;
+    return `<button type="button" class="chip" role="radio" data-material="${m.id}" aria-checked="${m.id === cur}" title="${esc(tip)}">${esc(m.label)}` +
+      (rec ? '<span class="chip-rec">önerilen</span>' : '') +
+      `${low ? `<span class="chip-warn" aria-hidden="true">!</span><span class="vh"> (sıcaklık gereksinimi karşılanmıyor)</span>` : ''}</button>`;
+  }
+  // Gelişmiş: malzemeler gruplu tam liste (index.json "group")
   function materialChips(processId, cur) {
     const proc = state.index.processes.find((p) => p.id === processId);
-    const tmax = state.req.tempMax;
     let lastGroup = null;
     return proc.materials.map((m) => {
       const head = m.group && m.group !== lastGroup ? `<span class="chip-group" aria-hidden="true">${esc(m.group)}</span>` : '';
       lastGroup = m.group || lastGroup;
-      const r = tmax ? rulesOf(processId, m.id) : null;
-      const low = r && Number.isFinite(r.max_service_temp_c) && r.max_service_temp_c < tmax;
-      const tip = `${m.title || m.label}${r && Number.isFinite(r.max_service_temp_c) ? ` · sürekli kullanım ≈ ${r.max_service_temp_c} °C` : ''}${low ? ' · sıcaklık gereksinimini karşılamıyor' : ''}`;
-      return `${head}<button type="button" class="chip" role="radio" data-material="${m.id}" aria-checked="${m.id === cur}" title="${esc(tip)}">${esc(m.label)}` +
-        `${low ? `<span class="chip-warn" aria-hidden="true">!</span><span class="vh"> (sıcaklık gereksinimi karşılanmıyor)</span>` : ''}</button>`;
+      return head + materialChip(processId, m, cur);
     }).join('');
   }
   const materialProps = (r) => (r ? [
@@ -567,8 +599,17 @@ export function createDesignUI({ viewer, ui }) {
   ].filter(Boolean).join(' · ') : '');
 
   function renderSelectors() {
-    $('#process-seg').innerHTML = processSeg(state.process);
+    const proc = state.index.processes.find((p) => p.id === state.process);
+    $('#process-seg').innerHTML = processCards(state.process);
+    // Malzeme: Temel'de yaygınlar + "Diğer malzemeler (n)", Gelişmiş'te gruplu tam liste; ikisi de her seferinde çizilir
+    const def = defaultMaterialId(proc);
+    const { common, more } = materialChoices(proc, state.material);
+    $('#mat-common').innerHTML = common.map((m) => materialChip(state.process, m, state.material, m.id === def)).join('');
+    $('#mat-more').hidden = !more.length;
+    $('#mat-more-label').textContent = `Diğer malzemeler (${more.length})`;
+    $('#mat-more-body').innerHTML = more.map((m) => materialChip(state.process, m, state.material, m.id === def)).join('');
     $('#material-chips').innerHTML = materialChips(state.process, state.material);
+    $('#mat-summary').textContent = materialSummary(proc.materials.find((m) => m.id === state.material)?.title);
     $('#mat-props').innerHTML = materialProps(state.rules);
     $('#rule-notes').innerHTML = (state.rules?.notes || []).map((n) => `<li>${esc(n)}</li>`).join('');
     renderTempReq();
@@ -627,20 +668,31 @@ export function createDesignUI({ viewer, ui }) {
     update();
   });
 
-  $('#process-seg').addEventListener('click', async (e) => {
-    const btn = e.target.closest('[data-process]');
-    if (!btn || btn.dataset.process === state.process) return;
-    state.process = btn.dataset.process;
-    const proc = state.index.processes.find((p) => p.id === state.process);
-    state.material = (proc.materials.find((m) => m.id === DEFAULT_MATERIAL[state.process]) || proc.materials[0]).id;
+  /** Üretim yöntemi: malzeme sürecin varsayılanına döner; kilitli değerler korunur (applyRules) */
+  async function chooseProcess(id) {
+    const proc = state.index.processes.find((p) => p.id === id);
+    if (!proc || id === state.process) return;
+    state.process = id;
+    state.material = defaultMaterialId(proc);
     if (state.req.tempMax) await ensureProcessRules(state.process).catch(() => null);
     await applyRules(`Süreç: ${proc.label}`);
-  });
-  $('#material-chips').addEventListener('click', async (e) => {
-    const btn = e.target.closest('[data-material]');
-    if (!btn || btn.dataset.material === state.material) return;
-    state.material = btn.dataset.material;
+  }
+  /** Malzeme (Temel çipleri, "Diğer malzemeler" ve Gelişmiş'teki tam liste aynı yoldan) */
+  async function chooseMaterial(id) {
+    if (!id || id === state.material) return;
+    state.material = id;
     await applyRules('Malzeme');
+  }
+  $('#process-seg').addEventListener('click', (e) => { const b = e.target.closest('[data-process]'); if (b) chooseProcess(b.dataset.process); });
+  $('#material-chips').addEventListener('click', (e) => { const b = e.target.closest('[data-material]'); if (b) chooseMaterial(b.dataset.material); });
+  $('#mat-common').addEventListener('click', (e) => { const b = e.target.closest('[data-material]'); if (b) chooseMaterial(b.dataset.material); });
+  // "Diğer malzemeler"den seçilen malzeme yaygınların sonuna geçer: odak oradaki çipine taşınır
+  $('#mat-more-body').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-material]');
+    if (!b) return;
+    const id = b.dataset.material;
+    await chooseMaterial(id);
+    $(`#mat-common [data-material="${CSS.escape(id)}"]`)?.focus();
   });
 
   /** Kapak kural dosyası (ayrı malzeme seçiliyse) */
@@ -685,7 +737,7 @@ export function createDesignUI({ viewer, ui }) {
     const btn = e.target.closest('[data-process]');
     if (!btn || !state.lidSel || btn.dataset.process === state.lidSel.process) return;
     const proc = state.index.processes.find((p) => p.id === btn.dataset.process);
-    setLidSel({ process: proc.id, material: (proc.materials.find((m) => m.id === DEFAULT_MATERIAL[proc.id]) || proc.materials[0]).id });
+    setLidSel({ process: proc.id, material: defaultMaterialId(proc) });
   });
   $('#lid-material-chips').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-material]');
@@ -1120,6 +1172,7 @@ export function createDesignUI({ viewer, ui }) {
     if (key === 'mountAxis') { setMount({ axis: value }); return true; }
     if (key === 'mountType') { setMount({ type: value }); return true; }
     if (key === 'mountCount') { setMount({ count: Number(value) }); return true; }
+    if (key === 'mountSize') { setMount({ size: value }); return true; }
     if (key === TOOL_KEY) {
       // Takım çapı önerisi: değer yazılır ve kilitlenir (kullanıcı kararı); null kural değerine döndürür; aralık dışı öneri uygulanmaz
       const v = value === null || value === '' ? null : Number(value);
@@ -1193,10 +1246,16 @@ export function createDesignUI({ viewer, ui }) {
     };
   }
 
+  /** Anında tasarım düğmeleri: sürerken etiket "Tasarlanıyor…" (bitince data-label); meşgulken aria-disabled, odak düğmede kalır */
   function setInstantBusy(busy) {
     document.querySelectorAll('[data-instant]').forEach((b) => {
-      b.disabled = busy || !hasDesign();
+      b.disabled = !hasDesign();
+      b.setAttribute('aria-disabled', String(busy));
       b.setAttribute('aria-busy', String(busy));
+      const lbl = b.querySelector('.btn-label') || b;
+      if (!b.dataset.label) b.dataset.label = lbl.textContent;
+      const text = busy ? 'Tasarlanıyor…' : b.dataset.label;
+      if (lbl.textContent !== text) lbl.textContent = text;
     });
   }
 
@@ -1239,8 +1298,10 @@ export function createDesignUI({ viewer, ui }) {
       ui.toast('Anında tasarım uygulanmadı: arama sürerken tasarım değişti; yeniden deneyin.');
       return null;
     }
+    state.instantRan = true; // applyInstant yeniden çizer: şerit o çizimde kalkar
     applyInstant(res, Math.round(performance.now() - t0), before);
-    if (!quiet) ui.selectStage('design');
+    // Başarıda 3. adım açılır ve başlığına odaklanılır; hata yolunda 2. adımda kalınır (uyarı yukarıda)
+    if (!quiet) ui.selectStep('kutu', { focus: true });
     return res;
   }
 
@@ -1257,7 +1318,15 @@ export function createDesignUI({ viewer, ui }) {
     state.insertSpec = { ...s.insert };
     state.fits = { ...state.fits, lid: s.fitLid };
     state.edgeHold = s.edgeHold;
-    if (s.mountAxis) state.mount = { ...state.mount, axis: s.mountAxis };
+    // Sabitleme kararları (null = seçim korunur): kulak duvarı, sayısı ve montaj vidası tek geri alma adımında
+    if (s.mountAxis || s.mountCount != null || s.mountSize != null) {
+      state.mount = {
+        ...state.mount,
+        ...(s.mountAxis ? { axis: s.mountAxis } : {}),
+        ...(s.mountCount != null ? { count: s.mountCount } : {}),
+        ...(s.mountSize != null ? { size: s.mountSize } : {}),
+      };
+    }
     if (usesCnc() && state.toolDiameter === null) state.toolDiameter = s.tool;
     for (const [k, v] of Object.entries(s.locks)) { state.params[k] = v; state.locks.add(k); }
     renderFastening();
@@ -1303,6 +1372,8 @@ export function createDesignUI({ viewer, ui }) {
       case 'fitLid': return `Kapak geçmesi: ${FIT_CLASSES.find((x) => x.id === v)?.label || v}`;
       case 'edgeHold': return `Kart kenarı tutucu: ${v === 'on' ? 'açık' : v === 'off' ? 'kapalı' : 'otomatik'}`;
       case 'mountAxis': return `Montaj ekseni: ${String(v).toUpperCase()}`;
+      case 'mountCount': return `Kulak sayısı: ${Number(v)}`;
+      case 'mountSize': return `Montaj vidası: ${v}`;
       case 'toolDiameter': return `Freze: Ø${fx(Number(v))} mm${m.with?.cornerRadius ? ` ve en az R${fx(m.with.cornerRadius)} mm iç köşe` : ''}`;
       case 'portStyle': {
         const [pid, side, st] = String(v).split('|');
@@ -1369,7 +1440,7 @@ export function createDesignUI({ viewer, ui }) {
     const was = b0.errors + b0.warns ? `${b0.errors ? `${b0.errors} hata, ` : ''}${b0.warns} uyarı` : 'uyarı yoktu';
     $('#instant-foot').innerHTML = `Varsayılan kararlarla ön incelemede ${was}. ${res.evaluations} aday ${fx(ms / 1000)} s'de değerlendirildi${res.exhausted ? ' (arama bütçesi doldu)' : ''}. ` +
       'Gereksinimler ve kilitli değerler korundu; ayrıntılı seçimler aşağıdaki kartlardan değiştirilebilir. ' +
-      `${open.length ? '<button type="button" class="link-btn" data-open-review>İncelemeyi aç</button>' : ''}`;
+      `${open.length ? '<button type="button" class="link-btn" data-open-review>Kontrol panelini aç</button>' : ''}`;
   }
   $('#instant-report').addEventListener('click', (e) => {
     if (e.target.closest('[data-open-review]')) { ui.openReview({ focus: true }); return; }
@@ -1398,11 +1469,13 @@ export function createDesignUI({ viewer, ui }) {
     const levels = state.sealingIndex?.levels || [];
     $('#ip-level').innerHTML = levels.map((l) =>
       `<button type="button" role="radio" data-ip="${l.id}" aria-checked="${l.id === state.sealing}">${esc(l.label)}</button>`).join('');
+    // Ortam kartları (iki görünümde): İç mekân / Dış mekân · IP65 (IP66 seçiliyse IP66) / Su geçirmez · IP67
+    $('#env-cards').innerHTML = envCards(state.sealing).map((c) =>
+      pickCard({ data: `data-env="${c.id}" data-ip="${c.ip}"`, key: `pk-env-${c.id}`, checked: c.checked, name: c.name, hint: c.hint })).join('');
     const lvl = sealingLevel();
     $('#ip-desc').textContent = lvl && lvl.id !== 'none'
       ? `${lvl.desc}. Duvar üstünde Ø${f2(lvl.cord_d)} kordon conta kanalı açılır; kapak vidaları contayı sıkıştırır.`
       : 'Sızdırmazlık yok: kapak doğrudan gövdeye oturur.';
-    $('#sum-ip').textContent = lvl && lvl.id !== 'none' ? lvl.label : 'Yok';
     $('#sum-lid').textContent = (LID_MODES.find((m) => m.id === state.lidMode)?.label || '').toLocaleLowerCase('tr');
     renderSnapOpts();
   }
@@ -1426,14 +1499,20 @@ export function createDesignUI({ viewer, ui }) {
     state.actionLabel = 'Kapak bağlantısı';
     update();
   });
-  $('#ip-level').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-ip]');
-    if (!btn || btn.dataset.ip === state.sealing) return;
-    state.sealing = btn.dataset.ip;
+  /** Sızdırmazlık düzeyi: Ortam kartları ve Gelişmiş'teki IP sınıfları aynı yoldan */
+  function chooseSealing(ip) {
+    if (!ip || ip === state.sealing || !(state.sealingIndex?.levels || []).some((l) => l.id === ip)) return;
+    state.sealing = ip;
     renderFastening();
     refreshAutoParams();
     state.actionLabel = 'IP seviyesi';
     update();
+  }
+  $('#ip-level').addEventListener('click', (e) => { const b = e.target.closest('[data-ip]'); if (b) chooseSealing(b.dataset.ip); });
+  // Seçili kart yeniden seçilmez (IP66 seçiliyken "Dış mekân" IP65'e dönmesin)
+  $('#env-cards').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-env]');
+    if (b && b.getAttribute('aria-checked') !== 'true') chooseSealing(b.dataset.ip);
   });
 
   /* ---------- Port açıklıkları ---------- */
@@ -1641,13 +1720,30 @@ export function createDesignUI({ viewer, ui }) {
   }
   // Satır vurgusu fareyle ve klavye odağıyla (yalnızca fareye bağlı değil)
   const hlRow = (e) => {
-    const row = e.target.closest('.port-row, .enc-row');
+    const row = e.target.closest('.port-row, .enc-row, .kp-row');
     viewer.highlight(row ? Number(row.dataset.part) : null);
   };
   $('#port-list').addEventListener('mouseover', hlRow);
   $('#port-list').addEventListener('focusin', hlRow);
   $('#port-list').addEventListener('mouseleave', () => viewer.highlight(null));
   $('#port-list').addEventListener('focusout', (e) => { if (!$('#port-list').contains(e.relatedTarget)) viewer.highlight(null); });
+
+  /** 1. adım (Gelişmiş) "Açılacak bağlantılar": port kartındaki anahtarlarla aynı biçim ve aynı geçersiz kılma yolu */
+  function renderKartPorts(d) {
+    const ports = d?.ports || [];
+    rerender($('#kart-ports-list'), ports.length
+      ? ports.map((p) => `<label class="kp-row ${p.enabled ? '' : 'off'}" data-part="${p.partId}"><input type="checkbox" data-port="${esc(p.key)}" ${p.enabled ? 'checked' : ''}>` +
+        `<span class="port-name" title="${esc(p.name)}">${esc(p.name)}</span><span class="pill side">${esc(p.side)}</span></label>`).join('')
+      : '<div class="hole-empty">Duvara değen veya dayalı bileşen yok.</div>');
+  }
+  $('#kart-ports-list').addEventListener('change', (e) => {
+    const cb = e.target.closest('input[data-port]');
+    if (cb) setPortOverride(cb.dataset.port, (ov) => { ov.enabled = cb.checked; }, 'Port açıklığı');
+  });
+  $('#kart-ports-list').addEventListener('mouseover', hlRow);
+  $('#kart-ports-list').addEventListener('focusin', hlRow);
+  $('#kart-ports-list').addEventListener('mouseleave', () => viewer.highlight(null));
+  $('#kart-ports-list').addEventListener('focusout', (e) => { if (!$('#kart-ports-list').contains(e.relatedTarget)) viewer.highlight(null); });
 
   /* ---------- Toleranslar ve geçmeler ---------- */
 
@@ -1791,11 +1887,20 @@ export function createDesignUI({ viewer, ui }) {
     din: 'EN 60715 TS35 ray için ayrı basılan klips: kutunun altına içeriden 2 × M3 ile vidalanır; sabit kanca + iki esnek kilit dili, aletsiz takılır.',
   };
 
+  // 2. adımın sabitleme kartları (2 × 2): sıra, adlar ve ipuçları spec 7.5
+  const MOUNT_CARDS = [
+    { id: 'ears', name: 'Kulakçıkla', hint: 'Kutunun iki yanına vida kulağı eklenir.' },
+    { id: 'floor', name: 'Tabandan vida', hint: 'Tabana vida delikleri açılır; vidalar içeriden takılır.' },
+    { id: 'din', name: 'DIN ray', hint: 'Tabana 35 mm DIN ray klipsi eklenir.' },
+    { id: 'none', name: 'Serbest', hint: 'Kutu bir yere bağlanmaz.' },
+  ];
+
   function renderMount(d = state.design) {
     const mt = state.mount;
     const seg = (items, cur, attr) => items.map(([id, label]) =>
       `<button type="button" role="radio" data-${attr}="${id}" aria-checked="${String(cur) === String(id)}">${esc(label)}</button>`).join('');
-    $('#mount-type').innerHTML = seg(MOUNT_TYPES.map((t) => [t.id, t.label]), mt.type, 'mtype');
+    $('#mount-type').innerHTML = MOUNT_CARDS.map((c) =>
+      pickCard({ data: `data-mtype="${c.id}"`, key: `pk-mt-${c.id}`, checked: mt.type === c.id, name: c.name, hint: c.hint, art: PICK_ART[c.id] })).join('');
     $('#mount-desc').textContent = MOUNT_DESC[mt.type];
     $('#mount-opts').classList.toggle('hidden', mt.type === 'none');
     const din = mt.type === 'din';
@@ -1811,7 +1916,6 @@ export function createDesignUI({ viewer, ui }) {
     const info = d?.mount?.info;
     const fp = d?.mount?.footprint;
     const n2 = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
-    $('#sum-mount').textContent = mt.type === 'none' ? 'yok' : din ? `DIN TS35${info ? ` · ray ${info.axis === 0 ? 'X' : 'Y'}` : ''}` : `${info ? info.count : ''} × ${mt.size} ${mt.type === 'ears' ? 'kulak' : 'taban'}`;
     if (!info) { $('#mount-info').innerHTML = ''; return; }
     if (din) {
       const sp = info.spacing.filter((v) => v > 0.05).map(n2).join('');
@@ -1840,7 +1944,7 @@ export function createDesignUI({ viewer, ui }) {
     state.actionLabel = 'Kutunun sabitlenmesi';
     update();
   }
-  $('#mount-type').addEventListener('click', (e) => { const b = e.target.closest('[data-mtype]'); if (b) setMount({ type: b.dataset.mtype }); });
+  $('#mount-type').addEventListener('click', (e) => { const b = e.target.closest('[data-mtype]'); if (b && b.dataset.mtype !== state.mount.type) setMount({ type: b.dataset.mtype }); });
   $('#mount-size').addEventListener('click', (e) => { const b = e.target.closest('[data-msize]'); if (b) setMount({ size: b.dataset.msize }); });
   $('#mount-count').addEventListener('click', (e) => { const b = e.target.closest('[data-mcount]'); if (b) setMount({ count: Number(b.dataset.mcount) }); });
   $('#mount-axis').addEventListener('click', (e) => { const b = e.target.closest('[data-maxis]'); if (b) setMount({ axis: b.dataset.maxis }); });
@@ -1893,7 +1997,7 @@ export function createDesignUI({ viewer, ui }) {
         custom = `<div class="pp-custom">${[['d', 'Delik Ø'], ['flat', 'Düzlük'], ['af', 'Somun SW'], ['panelMax', 'En kalın et'], ['inner', 'İç boy']].map(([k, label]) =>
           `<label class="pp-f num"><span>${label}</span><input type="text" inputmode="decimal" data-pp="c-${k}" value="${n2(c[k])}"></label>`).join('')}</div>`;
       }
-      const first = it ? (it.autoFail ? { level: 'error', text: 'çakışmasız yer bulunamadı (inceleme panelindeki bulguya bakın)' } : it.issues.find((q) => q.level === 'error') || it.issues.find((q) => q.level === 'warn')) : null;
+      const first = it ? (it.autoFail ? { level: 'error', text: 'çakışmasız yer bulunamadı (Kontrol panelindeki bulguya bakın)' } : it.issues.find((q) => q.level === 'error') || it.issues.find((q) => q.level === 'warn')) : null;
       const info = !it ? '' : it.kind === 'lightpipe' ? `${it.positions.length} LED · L ${[...new Set(it.positions.map((q) => n2(q.L)))].join(' / ')} mm`
         : it.kind === 'foot' ? `taban köşeleri · Ø${n2(it.pd.d)} × ${n2(it.pd.h)}`
           : `${holeText(it.hole)}${it.spot ? ` · lamba Ø${n2(it.spot.d)} × ${n2(it.spot.depth)}` : ''}${it.pigtail ? ` · pigtail ${it.pigtail} mm` : ''}` +
@@ -2125,8 +2229,10 @@ export function createDesignUI({ viewer, ui }) {
     refreshShownParts();
 
     renderPorts(d);
+    renderKartPorts(d);
     const bom = d.bom || [];
     $('#bom-title').classList.toggle('hidden', !bom.length);
+    $('#dl-bom').disabled = !(d.parts || []).length; // "Diğer dosyalar" menüsündeki BOM öğesi de kapanır
     $('#bom-list').innerHTML = bom.map((line) => `<li>${esc(line)}</li>`).join('');
     renderPreferredMatch(d);
     renderScrewPick(d);
@@ -2150,8 +2256,6 @@ export function createDesignUI({ viewer, ui }) {
 
   function renderSummaries() {
     const d = state.design;
-    const proc = state.index.processes.find((pp) => pp.id === state.process);
-    $('#sum-process').textContent = `${proc.label} · ${state.rules.label}${state.lidSel && state.lidRules ? ` · kapak ${state.lidRules.label}` : ''}`;
     $('#sum-params').textContent = d.params
       ? `et ${f2(d.params.wall)} · PCB altı ${f2(d.params.standoffHeight)} mm${usesCnc() ? ` · takım Ø${fx(state.toolDiameter ?? ruleToolD())}` : ''}${lockCount() ? ` · ${lockCount()} kilitli` : ''}`
       : 'geçersiz değer';
@@ -2165,14 +2269,80 @@ export function createDesignUI({ viewer, ui }) {
   function renderAll() {
     renderReview();
     renderCardStatus();
-    renderStages();
+    renderSteps();
     renderPipeline();
     renderLoopTimeline();
     renderSolidState();
     renderFinal();
     renderOutputs();
+    renderKutu();
     renderViewerState();
     syncAppearance();
+    syncMountMarks();
+  }
+
+  /* ---------- 3. adım: durum başlığı, özet çipleri, şerit, kontrol listesi (Temel), 3B durum etiketi ---------- */
+
+  const LEVEL_SR = { error: 'Hata', warn: 'Uyarı', ok: 'Tamam', info: 'Bilgi' };
+  const kutuDrawn = { chips: null, list: null }; // son çizilen çipler ve kontrol listesi
+  /** Düzey simgesi; "run" dönen simgedir. Simge yalnız düzey değişince yeniden yazılır (dönme animasyonu her çizimde baştan başlamasın) */
+  function setToneIcon(el, tone) {
+    if (el.dataset.tone === tone) return;
+    el.dataset.tone = tone;
+    el.innerHTML = tone === 'run' ? '<span class="spinner" aria-hidden="true"></span>' : lvlIcon(tone);
+  }
+
+  /** Kontrol listesi satırı: sorun (açık hata ya da uyarı, aynı kural tek satır) ya da ilk üç sorunun cevabı */
+  function checklistRow(it) {
+    const sr = `<span class="vh">${LEVEL_SR[it.level] || ''}: </span>`;
+    if (it.kind === 'problem') {
+      const fid = it.fids[0];
+      const fd = findingById(fid);
+      const tid = `cl-${safeId(fid)}`;
+      const d = `data-fid="${esc(fid)}" aria-describedby="${tid}"`;
+      const acts = [];
+      const fix = it.hasFix && fd ? fixList(fd)[0] : null;
+      if (fix) acts.push(`<button type="button" class="btn sm" data-act="fix" data-fi="0" ${d}>${esc(fixLabel(fix))}</button>`);
+      if (it.show) acts.push(`<button type="button" class="btn sm" data-act="show" ${d}>Göster</button>`);
+      if (!fix) acts.push(`<button type="button" class="link-btn" data-act="edit-adv" ${d}>Gelişmiş'te düzenle</button>`);
+      return `<li class="cl-row ${it.level}" data-fid="${esc(fid)}">${lvlIcon(it.level)}<div class="cl-body">` +
+        `<span class="cl-title" id="${tid}">${sr}${esc(it.title)}</span><span class="cl-text">${esc(it.text)}</span>` +
+        `${it.more > 0 ? `<span class="cl-more">ve ${it.more} yerde daha</span>` : ''}<div class="cl-actions">${acts.join('')}</div></div></li>`;
+    }
+    const tid = `cl-a-${it.id}`;
+    const label = { 'show-board': 'Göster', 'show-mount': 'Göster', 'goto-uretim': 'Değiştir' }[it.action];
+    const act = label ? `<div class="cl-actions"><button type="button" class="btn sm" data-act="${it.action}" aria-describedby="${tid}">${label}</button></div>` : '';
+    return `<li class="cl-row answer ${it.level}" data-answer="${it.id}">${lvlIcon(it.level)}<div class="cl-body">` +
+      `<span class="cl-title" id="${tid}">${sr}${esc(it.title)}</span><span class="cl-text">${esc(it.text)}</span>${act}</div></li>`;
+  }
+
+  function renderKutu() {
+    const d = state.design;
+    const list = buildChecklist({
+      review: state.review, phase: phase(), design: d, mount: state.mount, materialLabel: state.rules?.label || '', hasResult: !!state.result,
+    });
+    const h = list.head;
+    $('#kutu-head').dataset.tone = h.tone;
+    setToneIcon($('#kutu-ico'), h.tone);
+    $('#kutu-title-text').textContent = h.title;
+    $('#kutu-sub-text').textContent = h.sub;
+    $('#kutu-retry').hidden = !h.retry;
+    const chips = d && !d.error && state.rules
+      ? summaryChips({ process: state.process, materialLabel: state.rules.label, mount: state.mount, mountCount: d.mount?.holes?.length || 0, sealing: state.sealing })
+      : [];
+    const chipHtml = chips.map((c) => `<li>${esc(c)}</li>`).join('');
+    if (kutuDrawn.chips !== chipHtml) { kutuDrawn.chips = chipHtml; $('#kutu-chips').innerHTML = chipHtml; }
+    // Şerit: kararlar henüz Ikra'ya bırakılmadıysa (Kutuyu tasarla bu kartta çalışmadı, proje dosyasından da açılmadı)
+    $('#kutu-banner').hidden = !(d && !d.error && !state.instantRan && !state.fromProject);
+    // Liste yalnız değişince yeniden çizilir (ekran okuyucu ve klavye kullanıcısının yeri her çizimde sıfırlanmasın)
+    const listHtml = list.items.map(checklistRow).join('');
+    if (kutuDrawn.list !== listHtml) { kutuDrawn.list = listHtml; rerender($('#checklist'), listHtml); }
+    // 3B görünümün sağ üstündeki durum etiketi (1. adımda gizli: .box-only)
+    const bs = $('#box-status');
+    bs.hidden = !state.analysis;
+    bs.dataset.tone = h.tone;
+    setToneIcon($('#box-status-ico'), h.tone);
+    $('#box-status-text').textContent = h.chip;
   }
 
   function announceStatus() {
@@ -2217,7 +2387,7 @@ export function createDesignUI({ viewer, ui }) {
     const last = l.split(/\s+/).pop().toLocaleLowerCase('tr');
     return VERB_END.test(last) ? l : `Uygula: ${l}`;
   };
-  const canShow = (fd) => (fd.focus && Number.isFinite(fd.focus.partId)) || (['base', 'lid', 'clip'].includes(fd.part) && state.result);
+  const canShow = (fd) => canShowFinding(fd, !!state.result);
   const safeId = (id) => String(id).replace(/[^a-zA-Z0-9_-]/g, '_');
 
   /** Bulgunun eylem düğmeleri; describedBy: düğmeyi hangi bulgunun anlattığı (kart başlığı ya da grup öğesinin metni) */
@@ -2368,10 +2538,11 @@ export function createDesignUI({ viewer, ui }) {
     const proc = state.index.processes.find((p) => p.id === state.process);
     const ph = phase();
     $('#review-phase').textContent = r.phase === 'post' ? 'Son inceleme' : ph === 'building' ? 'Ön inceleme · model bekleniyor' : 'Ön inceleme';
-    const issues = r.counts.error + r.counts.warn;
+    // Rozet en kötü açık düzeyin sayısını rengiyle gösterir (hata varsa hata sayısı): 3B durum etiketiyle ("Kontrol: N hata") aynı sayı
+    const issues = r.counts.error || r.counts.warn;
     badge.classList.toggle('hidden', !issues);
     badge.className = `count-badge ${r.counts.error ? 'error' : r.counts.warn ? 'warn' : ''}${issues ? '' : ' hidden'}`;
-    badge.textContent = issues ? String(issues) : '';
+    badge.innerHTML = issues ? `${issues}<span class="vh"> ${r.counts.error ? 'hata' : 'uyarı'}</span>` : '';
     badge.setAttribute('aria-label', `${r.counts.error} hata, ${r.counts.warn} uyarı`);
 
     const open = r.findings.filter((fd) => !fd.waived && fd.level !== 'ok');
@@ -2481,34 +2652,65 @@ export function createDesignUI({ viewer, ui }) {
       return;
     }
     const btn = e.target.closest('[data-act]');
-    if (!btn) return;
+    if (btn) handleFindingAction(btn);
+  });
+  $('#checklist').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-act]');
+    if (btn) handleFindingAction(btn);
+  });
+
+  /**
+   * Bulgu eylemleri: inceleme paneli (Gelişmiş) ve 3. adımın kontrol listesi (Temel) aynı işleyiciyi kullanır.
+   * Kontrol listesinden gelen düzeltmede satır kalkarsa odak aynı sıradaki satıra geçer (inceleme başlığı Temel'de görünmez).
+   */
+  function handleFindingAction(btn) {
     const act = btn.dataset.act;
+    const fromList = !!btn.closest('#checklist');
     if (act === 'revert') { revertChange(Number(btn.dataset.ci)); return; }
     if (act === 'unstale') { removeStale([btn.dataset.wid]); return; }
     if (act === 'unstale-all') { removeStale((state.review?.stale || []).map((w) => w.id)); return; }
+    if (act === 'show-board') { showBoard(); return; }
+    if (act === 'show-mount') { showMount(); return; }
+    if (act === 'goto-uretim') { ui.selectStep('uretim', { focus: true }); return; }
     const fd = findingById(btn.dataset.fid);
     if (!fd) return;
-    if (act === 'fix') fixFinding(fd, Number(btn.dataset.fi) || 0);
-    else if (act === 'show') showFinding(fd);
+    if (act === 'fix') fixFinding(fd, Number(btn.dataset.fi) || 0, fromList ? { refocus: listFocus(btn) } : {});
+    else if (act === 'show') showFinding(fd, { fromList });
+    else if (act === 'edit-adv') editInAdvanced(fd);
     else if (act === 'waive') openWaiver(fd);
     else if (act === 'unwaive') unwaive(fd);
-  });
+  }
 
-  /** Odak kaybolduysa (kart yeniden çizildi ya da kalktı) inceleme başlığına ya da verilen öğeye dön */
-  function keepFocus(selector) {
+  /** Kontrol listesi satırı kalkarsa odaklanacak öğe: aynı sıradaki (yoksa önceki) satırın ilk düğmesi, liste boşsa 3. adım başlığı */
+  function listFocus(btn) {
+    const li = btn.closest('li');
+    const idx = li?.parentElement ? [...li.parentElement.children].indexOf(li) : 0;
+    return () => {
+      const rows = [...$('#checklist').children];
+      for (const r of [...rows.slice(idx), ...rows.slice(0, idx).reverse()]) {
+        const b = r.querySelector('[data-act]');
+        if (b) return b;
+      }
+      return $('#kutu-title');
+    };
+  }
+
+  /** Odak kaybolduysa (kart yeniden çizildi ya da kalktı) verilen öğeye, o yoksa yedeğe (seçici ya da işlev), o da yoksa inceleme başlığına dön */
+  function keepFocus(selector, fallback = '#review-title') {
     setTimeout(() => {
       if (document.activeElement && document.activeElement !== document.body) return;
-      const el = (selector && document.querySelector(selector)) || $('#review-title');
+      const pick = (s) => (typeof s === 'function' ? s() : s ? document.querySelector(s) : null);
+      const el = pick(selector) || pick(fallback);
       el?.focus({ preventScroll: false });
     }, 30);
   }
 
-  /** fi: düzeltme seçeneğinin sırası (fixList; 0 = birincil düzeltme) */
-  async function fixFinding(fd, fi = 0) {
+  /** fi: düzeltme seçeneğinin sırası (fixList; 0 = birincil düzeltme); refocus: odak kaybolursa gidilecek öğe (kontrol listesi) */
+  async function fixFinding(fd, fi = 0, { refocus = null } = {}) {
     const fix = fixList(fd)[fi] || fd.fix;
     if (!fix) return;
-    // Ayar değiştirmeyen yönlendirme: portun düzeltme alanları açılır, değer kullanıcıdan
-    if (fix.key === 'portEdit') { openPortEditor(fix.value); return; }
+    // Ayar değiştirmeyen yönlendirme: portun düzeltme alanları açılır, değer kullanıcıdan (alanlar Gelişmiş görünümdedir)
+    if (fix.key === 'portEdit') { if (ui.uiMode() !== 'advanced') ui.setUiMode('advanced'); openPortEditor(fix.value); return; }
     const before = numericFixText(fix);
     state.actionLabel = `Düzeltme: ${fd.title}`;
     // Geri alma kaydı düzeltmenin adını taşır (alt işlevler kendi genel etiketlerini yazsa da)
@@ -2517,7 +2719,8 @@ export function createDesignUI({ viewer, ui }) {
     const ok = await Promise.resolve(applyFix(fix.key, fix.value, fix)).catch((err) => { console.error(err); return false; }).finally(() => { state.fixActionLabel = null; });
     if (!ok) { ui.toast('Bu öneri otomatik uygulanamıyor; ilgili ayar elle değiştirilmeli.'); return; }
     toastUndo(`Düzeltme uygulandı: ${fd.title}${before ? ` — ${before}` : ''}.`);
-    keepFocus(`#review-body [data-fid="${CSS.escape(fd.id)}"] [data-act]`);
+    if (refocus) keepFocus(null, refocus);
+    else keepFocus(`#review-body [data-fid="${CSS.escape(fd.id)}"] [data-act]`);
   }
   /** Seçim düzeltmesinin etiketi ("Helicoil seç", "Pencere yap") bildirimde geçmiş zamanla: "Helicoil seçildi" */
   const PAST_TENSE = { 'Açıklığı aç': 'açıklık açıldı', 'Pencere yap': 'pencere yapıldı', 'Çentik yap': 'çentik yapıldı', 'Bu deliği kullanma': 'delik kullanım dışı bırakıldı' };
@@ -2546,12 +2749,65 @@ export function createDesignUI({ viewer, ui }) {
     return `${PARAM_LABEL[fix.key]} ${fx(state.params[fix.key])} → ${fx(Number(fix.value))} mm (kilitlendi)`;
   };
 
-  function showFinding(fd) {
+  /** fromList: kontrol listesinden (Temel); odak düğmede kalır, dar ekranda 3B görünüm kaydırılarak gösterilir */
+  function showFinding(fd, { fromList = false } = {}) {
     const ok = viewer.focus({ partId: fd.focus && Number.isFinite(fd.focus.partId) ? fd.focus.partId : null, part: fd.part });
     syncDock(); // gizli parça gösterilmek için açıldıysa görünüm düğmeleri de güncellenir
     if (!ok) { ui.toast('Bu bulgu için 3B görünümde gösterilecek bir konum yok.'); return; }
-    if (ui.isDrawer()) { ui.closeReview(); $('#viewer').focus({ preventScroll: true }); $('#viewer-wrap').scrollIntoView({ block: 'nearest' }); }
+    if (fromList) revealViewer();
+    else if (ui.isDrawer()) { ui.closeReview(); $('#viewer').focus({ preventScroll: true }); $('#viewer-wrap').scrollIntoView({ block: 'nearest' }); }
     ui.announce(`${fd.title}: 3B görünümde vurgulandı.`);
+  }
+
+  /** Tek sütunlu dar ekranda 3B görünüm adım panelinin üstündedir: gösterilen yer görünür olsun diye oraya kaydırılır */
+  function revealViewer() {
+    if (window.matchMedia('(max-width: 767px)').matches) $('#viewer-wrap').scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Kontrol listesi › Kart › Göster: kutunun içi gösterilir (PCB gizliyse görünür olur), kamera karta yaklaşır */
+  function showBoard() {
+    for (const sel of ['[data-enc="transparent"]', '[data-enc="pcb"]']) {
+      const b = document.querySelector(sel);
+      if (b && b.getAttribute('aria-pressed') !== 'true') b.click();
+    }
+    const id = state.analysis?.board?.partId;
+    // Kartın kendisi dar çerçevelenir (bileşen bulgularının 2,4 payı kartı kutuyla birlikte uzaktan gösterirdi)
+    if (!viewer.focus({ partId: Number.isFinite(id) ? id : null, margin: 1.25 })) { ui.toast('Kart 3B görünümde gösterilemiyor.'); return; }
+    revealViewer();
+    ui.announce('Kart 3B görünümde vurgulandı; kutunun içi gösteriliyor.');
+  }
+
+  /** Kontrol listesi › Montaj › Göster: montaj yerleri vurgulanır (gövde gizliyse görünür olur), kamera taban izini çerçeveler */
+  function showMount() {
+    const base = document.querySelector('[data-enc="base"]');
+    if (base && base.getAttribute('aria-pressed') !== 'true') base.click();
+    if (!setMountView(true, { frame: true })) { ui.toast('Montaj yerleri katı model hazır olunca gösterilir.'); return; }
+    revealViewer();
+    ui.announce('Montaj yerleri 3B görünümde vurgulandı.');
+  }
+
+  /**
+   * "Gelişmiş'te düzenle": Gelişmiş görünüme geçer; bulgunun düzeltildiği kartı (3. adım) ya da seçim grubunu (2. adım)
+   * açar ve odaklar. Kartı olmayan bulgu (ör. katı model, RF) Kontrol panelinde gösterilir.
+   */
+  function editInAdvanced(fd) {
+    ui.setUiMode('advanced');
+    const cat = ctrlCat(fd);
+    const target = document.querySelector(`#panel-design [data-cat="${cat}"]`) || document.querySelector(`#panel-req [data-cat="${cat}"]`);
+    if (!target) {
+      state.filter = { level: 'all', cat: 'all' };
+      revealFinding(fd);
+      renderReview();
+      ui.openKontrol(null, { focus: false });
+      setTimeout(() => (document.querySelector(`#review-body [data-fid="${CSS.escape(fd.id)}"] [data-act]`) || $('#review-title'))?.focus(), 40);
+      return;
+    }
+    ui.selectStep(target.closest('#panel-req') ? 'uretim' : 'kutu');
+    const tg = target.querySelector('[data-disclosure]');
+    if (tg && tg.getAttribute('aria-expanded') !== 'true') tg.click();
+    const el = tg || target.querySelector('[role="radio"][tabindex="0"]') || target.querySelector('button:not([disabled]), input, select');
+    target.scrollIntoView({ block: 'start' }); // açılan kartın içeriği görünsün diye kart panelin üstüne gelir
+    el?.focus({ preventScroll: true });
   }
 
   function revertChange(i) {
@@ -2640,20 +2896,9 @@ export function createDesignUI({ viewer, ui }) {
 
   /* ---------- Kart durum noktaları, aşamalar, durum çubuğu ---------- */
 
-  const worstOf = (list) => {
-    let w = null;
-    for (const fd of list) {
-      if (fd.waived) continue;
-      if (fd.level === 'error') return 'error';
-      if (fd.level === 'warn') w = 'warn';
-      else if (!w) w = 'ok';
-    }
-    return w;
-  };
-
   function renderCardStatus() {
     const fs = state.review?.findings || [];
-    document.querySelectorAll('#side .card[data-cat]').forEach((card) => {
+    document.querySelectorAll('#side .card[data-cat], #side .req-group[data-cat]').forEach((card) => {
       const cat = card.dataset.cat;
       const list = fs.filter((fd) => ctrlCat(fd) === cat);
       const w = worstOf(list);
@@ -2661,8 +2906,8 @@ export function createDesignUI({ viewer, ui }) {
       // Durum yalnızca renkle değil, biçimle de gösterilir (sekizgen ×, üçgen !, daire ✓)
       const dot = card.querySelector('.card-dot');
       if (dot && dot.dataset.lvl !== (w || '')) { dot.dataset.lvl = w || ''; dot.innerHTML = w ? lvlIcon(w) : ''; }
-      // Durum metni kartın açma düğmesinde (başlığın adı): "Kartın tutulması … (1 uyarı)"
-      const toggle = card.querySelector('.card-toggle');
+      // Durum metni kartın açma düğmesinde ya da 2. adım grubunun başlığında: "Kartın tutulması … (1 uyarı)"
+      const toggle = card.querySelector('.card-toggle') || card.querySelector('.req-title');
       if (!toggle) return;
       let sr = toggle.querySelector('.card-sr');
       if (!sr) { sr = document.createElement('span'); sr.className = 'vh card-sr'; toggle.appendChild(sr); }
@@ -2672,27 +2917,14 @@ export function createDesignUI({ viewer, ui }) {
     });
   }
 
-  function renderStages() {
+  /** Adım çubuğundaki 2. ve 3. adımın durumu (steps.js stepStatus: bulgu kategorileri ve katı model durumu) */
+  function renderSteps() {
     const r = state.review;
-    const ph = phase();
-    const fs = r?.findings || [];
-    const st = (cats) => {
-      const w = worstOf(fs.filter((fd) => cats.includes(ctrlCat(fd))));
-      return w === 'error' ? 'error' : w === 'warn' ? 'warn' : 'done';
-    };
-    const SR = { done: 'tamam', warn: 'uyarı var', error: 'hata var', run: 'çalışıyor', pending: 'bekliyor', wait: 'beklemede' };
-    const set = (id, s, extra = '') => ui.setStageStatus(id, s, `${SR[s] || ''}${extra ? ', ' + extra : ''}`);
     if (!r) return;
-    set('req', st(STAGE_CATS.req));
-    set('design', state.design?.error ? 'error' : st(STAGE_CATS.design));
-    const loopS = r ? STATUS_ICON[state.loop.status] : 'pending';
-    set('loop', loopS === 'ok' ? 'done' : loopS, `${state.loop.iterations} tur, ${state.loop.changes.length} otomatik düzeltme`);
-    const solid = ph === 'building' ? 'run' : ph === 'built' ? 'done' : ph === 'build-error' ? 'error' : ph === 'invalid' ? (state.design?.error ? 'error' : 'wait') : 'pending';
-    set('solid', solid);
-    const fin = r.phase === 'post' ? (r.status === 'ready' ? 'done' : r.status === 'advisories' ? 'warn' : 'error') : ph === 'building' ? 'run' : 'pending';
-    set('final', fin);
-    const outS = isCurrent() ? (r.status === 'blocked' ? 'warn' : 'done') : 'pending';
-    set('output', outS);
+    const findings = r.findings || [];
+    const ph = phase();
+    ui.setStepStatus('uretim', stepStatus('uretim', { findings, phase: ph }));
+    ui.setStepStatus('kutu', stepStatus('kutu', { findings, phase: ph }));
   }
 
   function renderPipeline() {
@@ -2724,8 +2956,8 @@ export function createDesignUI({ viewer, ui }) {
   $('#pipeline').addEventListener('click', (e) => {
     const b = e.target.closest('[data-goto]');
     if (!b) return;
+    // Kapı: adımı açar; Gelişmiş'te İnceleme döngüsü, Katı model ve Son inceleme Kontrol panelindeki bölümlerini de açar
     ui.selectStage(b.dataset.goto, { focus: true });
-    if (b.dataset.goto === 'loop' || b.dataset.goto === 'final') ui.openReview({ focus: false });
   });
 
   /** Görüntüleyici katmanları: güncelleniyor çubuğu ve "son geçerli model" etiketi */
@@ -2847,7 +3079,7 @@ export function createDesignUI({ viewer, ui }) {
     state.buildFail = null;
     generate({ force: true });
     // Düğme gizlenir ve "Katı modeli oluştur" oluşturma sürerken devre dışıdır: odak katı model paneline taşınır
-    setTimeout(() => { if (!document.activeElement || document.activeElement === document.body || document.activeElement.closest?.('[hidden], .hidden')) $('#panel-solid')?.focus(); }, 0);
+    setTimeout(() => { if (!document.activeElement || document.activeElement === document.body || document.activeElement.closest?.('[hidden], .hidden')) $('#ctl-solid-btn')?.focus(); }, 0);
   });
 
   function treatTableHtml(rep) {
@@ -2902,18 +3134,27 @@ export function createDesignUI({ viewer, ui }) {
   }
   $('#final-review').addEventListener('click', (e) => { if (e.target.closest('[data-open-review]')) ui.openReview({ focus: true }); });
 
-  /** Çıktı kapısı: model güncel değilse indirme kapalı (gerekçesiyle); üretime uygun değilse önce onay */
+  /**
+   * Çıktı kapısı: model güncel değilse indirme kapalı (gerekçesiyle); üretime uygun değilse önce onay.
+   * short: kapalıyken 3. adımın alt çubuğuna yazılan tek satırlık neden.
+   */
   function gateState() {
     const ph = phase();
     const r = state.review;
-    if (!state.result) return { ok: false, cls: '', ico: 'pending', title: 'Henüz katı model yok', lines: [ph === 'building' ? 'Katı model oluşturuluyor…' : 'Katı model oluşturulunca dosyalar burada indirilir.'] };
+    if (!state.result) {
+      const short = ph === 'build-error' ? 'Katı model oluşturulamadı.'
+        : ph === 'invalid' ? (state.design?.error ? 'Tasarım geçersiz; katı model oluşturulamaz.' : 'Açık hatalar giderilince katı model oluşturulur.')
+          : 'Katı model hazırlanıyor…';
+      return { ok: false, cls: '', ico: 'pending', title: 'Henüz katı model yok', lines: [ph === 'building' ? 'Katı model oluşturuluyor…' : 'Katı model oluşturulunca dosyalar burada indirilir.'], short };
+    }
     if (!isCurrent()) {
-      if (ph === 'building') return { ok: false, cls: 'run', ico: 'run', title: 'Model güncelleniyor: dosyalar indirilemez', lines: ['Tasarım değişti; katı model yeniden oluşturuluyor. Eski dosyalar bilerek sunulmaz.'] };
-      if (ph === 'build-error') return { ok: false, cls: 'error', ico: 'error', title: 'Model güncel değil: son oluşturma başarısız', lines: [esc(state.buildFail?.message || '')], action: '<button type="button" class="btn sm" data-retry>Yeniden oluştur</button>' };
+      if (ph === 'building') return { ok: false, cls: 'run', ico: 'run', title: 'Model güncelleniyor: dosyalar indirilemez', lines: ['Tasarım değişti; katı model yeniden oluşturuluyor. Eski dosyalar bilerek sunulmaz.'], short: 'Katı model güncelleniyor…' };
+      if (ph === 'build-error') return { ok: false, cls: 'error', ico: 'error', title: 'Model güncel değil: son oluşturma başarısız', lines: [esc(state.buildFail?.message || '')], action: '<button type="button" class="btn sm" data-retry>Yeniden oluştur</button>', short: 'Katı model oluşturulamadı; dosyalar güncel değil.' };
       const n = preOpenErrors().length;
       return { ok: false, cls: 'error', ico: 'error', title: state.design?.error ? 'Model güncel değil: tasarım geçersiz' : `Model güncel değil: tasarımda ${n} açık hata var`,
         lines: ['Görüntülenen ve indirilebilecek dosyalar son geçerli tasarıma ait olurdu; bu yüzden indirme kapalı. Hatalar düzeltilmeli, muaf tutulmalı ya da katı model bilerek oluşturulmalı.'],
-        action: '<button type="button" class="btn sm" data-open-review>Hataları göster</button>' };
+        action: '<button type="button" class="btn sm" data-open-review>Hataları göster</button>',
+        short: state.design?.error ? 'Tasarım geçersiz; dosyalar güncel değil.' : 'Açık hatalar giderilince katı model güncellenir.' };
     }
     if (r.status === 'blocked') return { ok: true, confirm: true, cls: 'error', ico: 'error', title: `${STATUS_LABEL.blocked}: ${r.counts.error} açık hata`, lines: ['Dosyalar indirilebilir; indirmeden önce açık hatalar listelenip onay istenir.'] };
     if (r.status === 'advisories') return { ok: true, cls: 'warn', ico: 'warn', title: `Uyarılarla hazır: ${r.counts.warn} açık uyarı`, lines: ['Son inceleme tamamlandı; uyarılar üretim öncesi gözden geçirilmeli.'] };
@@ -2928,6 +3169,20 @@ export function createDesignUI({ viewer, ui }) {
       if (!g.ok) b.setAttribute('aria-describedby', 'export-gate'); else b.removeAttribute('aria-describedby');
     });
     $('#dl-stl-clip').classList.toggle('hidden', !state.result?.files?.stlClip);
+    // 3. adımın alt çubuğu: birincil indirme sürece göre (3B baskıda STL ZIP'i, diğerlerinde STEP); kapalıyken nedeni tek satır
+    const mainLabel = state.process === 'fdm' ? 'STL indir' : 'STEP indir';
+    const mainLbl = $('#dl-main .btn-label');
+    if (mainLbl.textContent !== mainLabel) mainLbl.textContent = mainLabel;
+    $('#dl-main').disabled = !g.ok;
+    const drawingBusy = state.drawingId !== null;
+    $('#drawing-main').disabled = !g.ok || drawingBusy;
+    $('#drawing-main .btn-label').textContent = drawingBusy ? 'Hazırlanıyor…' : 'Teknik resim';
+    const msg = $('#kutu-foot-msg');
+    const msgText = g.ok ? '' : g.short || g.title;
+    if (msg.textContent !== msgText) msg.textContent = msgText;
+    msg.hidden = !msgText;
+    // "Diğer dosyalar" menüsü: kapalılık asıl düğmeden gelir (main.js syncProxies); klips öğesi klips yoksa gizli
+    $('#more-files-menu [data-proxy="#dl-stl-clip"]').hidden = !state.result?.files?.stlClip;
     const rep = state.result?.treatReport;
     const tc = treatCounts(rep);
     $('#treat-sum').textContent = state.result ? (rep ? `${tc.full} tam · ${tc.limited} sınırlı · ${tc.failed} uygulanamadı` : 'rapor yok') : 'katı model yok';
@@ -2956,9 +3211,21 @@ export function createDesignUI({ viewer, ui }) {
         <ul class="confirm-list">${errs.map((fd) => `<li><b>${esc(fd.title)}</b> <span class="rule-id">${esc(fd.rule || '')}</span><br>${esc(fd.text)}</li>`).join('')}</ul>`,
       buttons: [{ id: 'cancel', label: 'Vazgeç' }, { id: 'review', label: 'Hataları göster' }, { id: 'go', label: 'Yine de indir', primary: true, danger: true }],
     });
-    if (ans === 'review') { state.filter.level = 'error'; renderReview(); ui.openReview({ focus: true }); return false; }
+    // "Hataları göster": Temel'de 3. adımın başlığı (kontrol listesi altında), Gelişmiş'te Kontrol paneli
+    if (ans === 'review') {
+      if (ui.uiMode() === 'advanced') { state.filter.level = 'error'; renderReview(); ui.openKontrol(); } else ui.selectStep('kutu', { focus: true });
+      return false;
+    }
     return ans === 'go';
   }
+
+  // 3B durum etiketi: Temel'de 3. adımın başlığına (kontrol listesi), Gelişmiş'te Kontrol paneline götürür
+  $('#box-status').addEventListener('click', () => {
+    if (ui.uiMode() === 'advanced') ui.openKontrol();
+    else ui.selectStep('kutu', { focus: true });
+  });
+  $('#change-decisions').addEventListener('click', () => ui.selectStep('uretim', { focus: true }));
+  $('#kutu-retry').addEventListener('click', () => { state.buildFail = null; generate(); });
 
   function renderStats() {
     const d = state.design;
@@ -3144,7 +3411,24 @@ export function createDesignUI({ viewer, ui }) {
   /* ---------- İndirme ---------- */
 
   const fileStem = () => (state.fileName.replace(/\.(step|stp)$/i, '') || 'ikra');
-  $('#dl-step').addEventListener('click', () => gated(() => download(state.result.files.step, `${fileStem()}_ikra_${state.process}-${state.material}.step`, 'model/step')));
+  const downloadStep = () => download(state.result.files.step, `${fileStem()}_ikra_${state.process}-${state.material}.step`, 'model/step');
+  /**
+   * 3B baskının birincil indirmesi: basılacak parçaların STL'leri tek ZIP'te (gövde, kapak, varsa DIN klipsi). Ayrı ayrı indirme
+   * tarayıcıda "birden çok indirme" izni sordurur; ZIP sıkıştırmasızdır (zip.js). Ad: <proje ya da kart adı>-stl.zip
+   */
+  function downloadStlZip() {
+    const f = state.result.files;
+    // ZIP içi adlarda ters bölü yol ayırıcısı sayılır (APPNOTE 4.4.17.1); kart adı da safeStem'den geçer
+    const stem = safeStem(fileStem());
+    const files = [
+      { name: `${stem}_govde.stl`, data: f.stlBase },
+      { name: `${stem}_kapak.stl`, data: f.stlLid },
+      ...(f.stlClip ? [{ name: `${stem}_din_klipsi.stl`, data: f.stlClip }] : []),
+    ];
+    download(zipStore(files, new Date()), `${safeStem(ui.projectName() || fileStem())}-stl.zip`, 'application/zip');
+  }
+  $('#dl-main').addEventListener('click', () => gated(state.process === 'fdm' ? downloadStlZip : downloadStep));
+  $('#dl-step').addEventListener('click', () => gated(downloadStep));
   $('#dl-stl-base').addEventListener('click', () => gated(() => download(state.result.files.stlBase, `${fileStem()}_govde.stl`, 'model/stl')));
   $('#dl-stl-lid').addEventListener('click', () => gated(() => download(state.result.files.stlLid, `${fileStem()}_kapak.stl`, 'model/stl')));
   $('#dl-stl-clip').addEventListener('click', () => gated(() => { if (state.result?.files.stlClip) download(state.result.files.stlClip, `${fileStem()}_din_klipsi.stl`, 'model/stl'); }));
@@ -3222,10 +3506,15 @@ export function createDesignUI({ viewer, ui }) {
   /* ---------- Teknik resim ve montaj STEP'i ---------- */
 
   const dialog = $('#drawing-dialog');
+  let drawingOpener = null; // teknik resmi isteyen düğme: alt çubuktaki (#drawing-main) ya da Dosyalar kartındaki (#drawing-btn)
   // Hazırlık sırasında düğme devre dışı kaldığı için pencerenin açıldığı anda odak gövdedeydi: kapanınca düğmeye dönülür
   dialog.addEventListener('close', () => {
-    // Odak gövdeye düştüyse ya da kapanan pencerenin içinde kaldıysa (açılırken odak yoktu) teknik resim düğmesine dönülür
-    setTimeout(() => { const a = document.activeElement; if (!a || a === document.body || dialog.contains(a)) $('#drawing-btn')?.focus(); }, 0);
+    // Odak gövdeye düştüyse ya da kapanan pencerenin içinde kaldıysa (açılırken odak yoktu) isteyen (görünür) düğmeye dönülür
+    setTimeout(() => {
+      const a = document.activeElement;
+      if (a && a !== document.body && !dialog.contains(a)) return;
+      [drawingOpener, $('#drawing-main'), $('#drawing-btn')].find((b) => b && b.getClientRects().length)?.focus();
+    }, 0);
   });
 
   function requestDrawing() {
@@ -3235,6 +3524,7 @@ export function createDesignUI({ viewer, ui }) {
     const btn = $('#drawing-btn');
     btn.disabled = true;
     btn.querySelector('.dl-name').textContent = 'Hazırlanıyor…';
+    renderOutputs(); // alt çubuktaki "Teknik resim" de hazırlanırken kapalı
     ui.progress('Teknik resim görünüşleri hazırlanıyor…');
     const d = outputDesign();
     state.drawingDesign = d;
@@ -3348,7 +3638,8 @@ export function createDesignUI({ viewer, ui }) {
     $('#dd-body').setAttribute('aria-labelledby', `sheet-tab-${state.sheetIdx}`);
   }
 
-  $('#drawing-btn').addEventListener('click', () => gated(requestDrawing));
+  $('#drawing-btn').addEventListener('click', () => { drawingOpener = $('#drawing-btn'); gated(requestDrawing); });
+  $('#drawing-main').addEventListener('click', () => { drawingOpener = $('#drawing-main'); gated(requestDrawing); });
   $('#dd-tabs').addEventListener('click', (e) => {
     const b = e.target.closest('[data-sheet]');
     if (!b) return;
@@ -3408,6 +3699,32 @@ export function createDesignUI({ viewer, ui }) {
       viewer.setEnclosureOptions({ [btn.dataset.enc]: on });
     });
   });
+
+  /**
+   * Montaj yerleri katmanı görüntülenen katı modelin tasarımından çizilir (kutuyla örtüşsün). Güncel seçim ya da
+   * görüntülenen model "Serbest"se ya da model yoksa düğme kapalıdır ve vurgu söner.
+   */
+  function syncMountMarks() {
+    const btn = $('#mount-btn');
+    const shown = state.result?.design;
+    const g = shown?.geometry;
+    const type = shown?.mount?.type || 'none';
+    const has = !!(g && state.design) && type !== 'none' && (state.design.mount?.type || 'none') !== 'none';
+    viewer.setMountMarks(has ? { type, ears: g.ears || [], holes: shown.mount.holes || [], din: g.din || null, z0: g.z0 } : null);
+    btn.disabled = !has;
+    btn.title = has ? 'Montaj yerlerini vurgula (M)' : 'Sabitleme seçilmedi';
+    if (!has) setMountView(false);
+  }
+  /** Montaj yerleri vurgusu (düğme ve görüntüleyici birlikte); frame: kamera taban izini çerçeveler. Açıldıysa true. */
+  function setMountView(on, { frame = false } = {}) {
+    const btn = $('#mount-btn');
+    const ok = !!on && viewer.setMountHighlight(true, { frame });
+    if (!ok) viewer.setMountHighlight(false);
+    btn.classList.toggle('on', ok);
+    btn.setAttribute('aria-pressed', String(ok));
+    return ok;
+  }
+  $('#mount-btn').addEventListener('click', () => setMountView($('#mount-btn').getAttribute('aria-pressed') !== 'true'));
 
   /* ---------- Geri al / yinele (50 adım) ---------- */
 
@@ -3521,9 +3838,12 @@ export function createDesignUI({ viewer, ui }) {
     state.firstBuild = true;
     state.lastStatus = null;
     state.instant = null;
+    state.instantRan = false;
+    state.fromProject = false;
     state.holdBuild = deferBuild;
     state.filter = { level: 'all', cat: 'all' };
     $('#enc-toggles').classList.add('hidden');
+    viewer.setMountMarks(null);
     try {
       await loadIndex();
       await loadRules();
@@ -3720,6 +4040,7 @@ export function createDesignUI({ viewer, ui }) {
   async function importState(s) {
     if (!s || !state.analysis) return ['Proje ayarları uygulanamadı: önce kart yüklenmeli.'];
     state.instant = null;
+    state.fromProject = true;
     state.silent = true;
     let warnings = [];
     try {

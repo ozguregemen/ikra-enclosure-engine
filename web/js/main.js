@@ -2,14 +2,17 @@
  * Ikra Enclosure Engine — uygulama kabuğu:
  * STEP yükle → (Web Worker'da OpenCascade) oku → analiz et → tasarım arayüzü (design-ui.js) →
  * inceleme → katı model → son inceleme → çıktılar.
- * Bu dosya: uygulama çubuğu, aşama çubuğu, menüler, tema, bildirimler (durum çubuğu / bildirim / hata bandı),
- * onay pencereleri, klavye modeli, dosya girişi, proje kaydet/aç, kart analizi özeti ve otomatik test kancası.
+ * Bu dosya: uygulama çubuğu, adım çubuğu (Kart → Üretim ve sabitleme → Kutu), Temel / Gelişmiş görünüm, menüler, tema,
+ * bildirimler (durum çubuğu / bildirim / hata bandı), onay pencereleri, Kontrol paneli (çekmece), klavye modeli,
+ * dosya girişi, proje kaydet/aç, kart analizi özeti ve otomatik test kancası.
  */
 import { Viewer } from './viewer.js';
 import { analyzeAssembly } from './analysis.js';
 import { createDesignUI } from './design-ui.js';
+import { readUiMode, writeUiMode, UI_MODES } from './ui-mode.js';
+import { STEPS, STEP_LABELS, stepOfStage, stepStatus, boardFacts } from './steps.js';
 
-const APP_VERSION = '0.27.0 (V2.6)';
+const APP_VERSION = '0.28.0 (V2.7)';
 
 const LARGE_FILE_MB = 50;
 
@@ -121,11 +124,16 @@ const ui = {
     });
   },
 
+  selectStep: (id, opts) => selectStep(id, opts),
+  setStepStatus: (id, status, sr) => setStepStatus(id, status, sr),
   selectStage: (id, opts) => selectStage(id, opts),
-  setStageStatus: (id, status, sr) => setStageStatus(id, status, sr),
+  openKontrol: (sectionSel, opts) => openKontrol(sectionSel, opts),
   openReview: (opts) => openReview(opts),
   closeReview: () => closeReview(),
   isDrawer: () => window.matchMedia('(max-width: 1199px)').matches,
+  uiMode: () => uiModeNow,
+  setUiMode: (mode, opts) => setUiMode(mode, opts),
+  projectName: () => $('#project-name').textContent || '',
 };
 
 $('#alert-close').addEventListener('click', () => ui.clearAlert());
@@ -142,96 +150,135 @@ $('#help-version').textContent = `Sürüm ${APP_VERSION}`;
 // Görünüme tıklanınca klavye odağı görünüme geçer (tek tuş kısayolları yalnızca burada çalışır)
 $('#viewer').addEventListener('pointerdown', () => $('#viewer').focus({ preventScroll: true }));
 
-/* ---------- Aşama çubuğu (dikey sekmeler: dolaşan sekme sırası, ok tuşları, Home/End) ---------- */
+/* ---------- Adım çubuğu: Kart → Üretim ve sabitleme → Kutu (sıradan sekme sırasında düğmeler, seçili olan aria-current="step") ---------- */
 
-const STAGES = ['kart', 'req', 'design', 'loop', 'solid', 'final', 'output'];
-const stageTabs = () => [...document.querySelectorAll('#rail [role="tab"]')];
+const STEP_PANEL = { kart: '#panel-kart', uretim: '#panel-req', kutu: '#panel-design' };
+const STEP_SR = { done: 'tamam', warn: 'uyarı var', error: 'hata var', run: 'çalışıyor', pending: 'bekliyor' };
+const stepButtons = () => [...document.querySelectorAll('#stepper .step[data-step]')];
 
-function selectStage(id, { focus = false } = {}) {
-  if (!STAGES.includes(id) || !current) return;
-  for (const t of stageTabs()) {
-    const on = t.dataset.stage === id;
-    t.setAttribute('aria-selected', String(on));
-    t.tabIndex = on ? 0 : -1;
+/** Adımı göster (kart yüklenmeden yok sayılır); focus: panel başlığına odaklan ve adımı duyur */
+function selectStep(id, { focus = false } = {}) {
+  if (!STEPS.includes(id) || !current) return;
+  // Odak gizlenecek bir bölümdeyse (başlangıç paneli, öbür adımlar) ya da sayfa gövdesindeyse kaybolmasın: adımın başlığına geçer
+  const a = document.activeElement;
+  const lost = !a || a === document.body
+    || [$('#start-panel'), ...STEPS.filter((s) => s !== id).map((s) => $(STEP_PANEL[s]))].some((p) => p.contains(a));
+  for (const b of stepButtons()) {
+    if (b.dataset.step === id) b.setAttribute('aria-current', 'step');
+    else b.removeAttribute('aria-current');
   }
-  for (const s of STAGES) $(`#panel-${s}`).classList.toggle('hidden', s !== id);
-  renderRailCaption();
+  for (const s of STEPS) $(STEP_PANEL[s]).classList.toggle('hidden', s !== id);
+  document.documentElement.dataset.step = id;
+  const n = STEPS.indexOf(id) + 1;
+  $('#step-caption').textContent = `Adım ${n}/${STEPS.length} · ${STEP_LABELS[id]}`;
+  viewer.setBoardOnly?.(id === 'kart');
   $('#side').scrollTop = 0;
-  if (window.matchMedia('(max-width: 767px)').matches && focus) $('#side').scrollIntoView({ block: 'start' });
-  if (focus) $(`#panel-${id}`).focus({ preventScroll: true });
+  if (!focus) {
+    if (lost) $(`${STEP_PANEL[id]} .step-title`)?.focus({ preventScroll: true });
+    return;
+  }
+  if (narrowMq.matches) $('#side').scrollIntoView({ block: 'start' });
+  $(`${STEP_PANEL[id]} .step-title`)?.focus({ preventScroll: true });
+  ui.announce(`Adım ${n}/${STEPS.length}: ${STEP_LABELS[id]}`);
 }
-function setStageStatus(id, status, sr = '') {
-  const t = $(`#rail [data-stage="${id}"]`);
-  if (!t) return;
-  t.dataset.status = status;
-  const n = STAGES.indexOf(id) + 1;
+/** Adım simgesi: numara ya da durum işareti (tamam ✓, uyarı !, hata ×); sr verilmezse durumun adı okunur */
+function setStepStatus(id, status, sr = STEP_SR[status] || '') {
+  const b = $(`#stepper .step[data-step="${id}"]`);
+  if (!b) return;
+  b.dataset.status = status;
+  const n = STEPS.indexOf(id) + 1;
   const glyph = {
     done: '<svg viewBox="0 0 20 20"><path d="m5.5 10.2 3 3 6-6.2"/></svg>',
     warn: '<svg viewBox="0 0 20 20"><path d="M10 5v6M10 14.5h.01"/></svg>',
     error: '<svg viewBox="0 0 20 20"><path d="M6.5 6.5l7 7M13.5 6.5l-7 7"/></svg>',
   }[status];
-  t.querySelector('.stage-ico').innerHTML = glyph || `<span class="stage-num">${n}</span>`;
-  t.querySelector('.stage-sr').textContent = sr ? `, ${sr}` : '';
-  if (t.getAttribute('aria-selected') === 'true') renderRailCaption();
+  b.querySelector('.step-ico').innerHTML = glyph || `<span class="step-num">${n}</span>`;
+  b.querySelector('.step-sr').textContent = sr ? `, ${sr}` : '';
 }
-/** Dar ekran: aşama adları görsel olarak gizli; seçili aşamanın sırası, adı ve durumu rayın altında yazılır */
-function renderRailCaption() {
-  const cap = $('#rail-caption');
-  const t = stageTabs().find((x) => x.getAttribute('aria-selected') === 'true');
-  if (!cap || !t) return;
-  const n = STAGES.indexOf(t.dataset.stage) + 1;
-  const label = t.querySelector('.stage-label')?.textContent || '';
-  const sr = (t.querySelector('.stage-sr')?.textContent || '').replace(/^,\s*/, '');
-  cap.innerHTML = `<span class="muted">Aşama ${n}/${STAGES.length} · </span><b>${esc(label)}</b>${sr ? `<span class="muted"> · ${esc(sr)}</span>` : ''}`;
+/**
+ * Eski aşama kimlikleriyle gelen istekler için kapı: aşamanın adımını açar. Gelişmiş görünümde İnceleme döngüsü,
+ * Katı model ve Son inceleme ayrıca Kontrol panelindeki bölümlerini açar (odak o bölüme geçer).
+ */
+function selectStage(id, { focus = false } = {}) {
+  const step = stepOfStage(id);
+  if (!step) return;
+  const section = uiModeNow === 'advanced' && ['loop', 'solid', 'final'].includes(id) ? `#ctl-${id}` : null;
+  selectStep(step, { focus: focus && !section });
+  if (section) openKontrol(section, { focus });
 }
-$('#rail').addEventListener('click', (e) => {
-  const t = e.target.closest('[role="tab"]');
-  if (t && !t.disabled) selectStage(t.dataset.stage);
-});
-$('#rail').addEventListener('keydown', (e) => {
-  const tabs = stageTabs().filter((t) => !t.disabled);
-  const i = tabs.indexOf(document.activeElement);
-  if (i < 0) return;
-  const map = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 };
-  let j;
-  if (e.key in map) j = (i + map[e.key] + tabs.length) % tabs.length;
-  else if (e.key === 'Home') j = 0;
-  else if (e.key === 'End') j = tabs.length - 1;
-  else return;
-  e.preventDefault();
-  tabs[j].focus();
-  selectStage(tabs[j].dataset.stage);
+$('#stepper').addEventListener('click', (e) => {
+  const b = e.target.closest('.step[data-step]');
+  if (b && !b.disabled) selectStep(b.dataset.step, { focus: true });
 });
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-goto]');
   if (b && !b.closest('#pipeline')) selectStage(b.dataset.goto, { focus: true });
 });
 
-/* ---------- İnceleme paneli: geniş ekranda sabit, < 1200 px çekmece ---------- */
+/* ---------- Görünüm düzeyi: Temel / Gelişmiş (yalnızca gösterimi değiştirir; bu tarayıcıda hatırlanır) ---------- */
+
+const store = (() => { try { return window.localStorage; } catch { return null; } })();
+let uiModeNow = document.documentElement.dataset.mode === 'advanced' ? 'advanced' : 'basic';
+
+function setUiMode(mode, { announce = true } = {}) {
+  const m = UI_MODES.includes(mode) ? mode : 'basic';
+  const prev = uiModeNow;
+  uiModeNow = m;
+  document.documentElement.dataset.mode = m;
+  writeUiMode(store, m);
+  document.querySelectorAll('#ui-mode [role="radio"]').forEach((r) => r.setAttribute('aria-checked', String(r.dataset.mode === m)));
+  if (m === 'basic') closeReview();
+  // Odak artık görünmeyen bir öğede kaldıysa (Gelişmiş'e özgü bir alan) anahtarın seçili düğmesine geçer
+  const a = document.activeElement;
+  if (a && a !== document.body && !a.closest('dialog') && a.getClientRects().length === 0) $('#ui-mode [aria-checked="true"]')?.focus();
+  if (announce) ui.announce(m === 'advanced' ? 'Gelişmiş görünüm: tüm ayarlar gösteriliyor.' : 'Temel görünüm: yalnızca temel kararlar gösteriliyor.');
+  document.dispatchEvent(new CustomEvent('ikra:uimode', { detail: { mode: m, prev } }));
+}
+$('#ui-mode').addEventListener('click', (e) => {
+  const r = e.target.closest('[role="radio"][data-mode]');
+  if (r && r.dataset.mode !== uiModeNow) setUiMode(r.dataset.mode);
+});
+
+/* ---------- Kontrol paneli (Gelişmiş): geniş ekranda sabit, < 1200 px çekmece ---------- */
 
 const review = $('#review');
 const narrowMq = window.matchMedia('(max-width: 767px)');
+const drawerMq = window.matchMedia('(max-width: 1199px)');
 // < 768 px çekmece tüm ekranı kaplar: açıkken arkadaki bölgeler etkisizleştirilir (odak görünmeyen öğeye kaçmaz)
-const BEHIND_DRAWER = ['.skip-link', '.appbar', '#workspace > .rail', '#side', '#viewer-wrap', '#statusbar'];
+const BEHIND_DRAWER = ['.skip-link', '.appbar', '#side', '#viewer-wrap', '#statusbar'];
 function syncDrawerModal() {
   const modal = review.classList.contains('open') && narrowMq.matches;
   if (modal) { review.setAttribute('role', 'dialog'); review.setAttribute('aria-modal', 'true'); } else { review.removeAttribute('role'); review.removeAttribute('aria-modal'); }
   for (const sel of BEHIND_DRAWER) {
     document.querySelectorAll(sel).forEach((el) => { el.inert = modal; });
   }
+  // Kontrol düğmesi yalnızca çekmecede açıp kapatır; geniş ekranda panel hep açıktır (aria-expanded yazılmaz)
+  if (drawerMq.matches) $('#review-toggle').setAttribute('aria-expanded', String(review.classList.contains('open')));
+  else $('#review-toggle').removeAttribute('aria-expanded');
 }
 function openReview({ focus = true } = {}) {
   if (!ui.isDrawer()) { if (focus) $('#review-title').focus(); return; }
   review.classList.add('open');
-  $('#review-toggle').setAttribute('aria-expanded', 'true');
   syncDrawerModal();
   if (focus) setTimeout(() => $('#review-title').focus(), 30);
 }
 function closeReview({ returnFocus = false } = {}) {
   review.classList.remove('open');
-  $('#review-toggle').setAttribute('aria-expanded', 'false');
   syncDrawerModal();
   if (returnFocus) $('#review-toggle').focus();
+}
+/** Kontrol panelini aç; sectionSel verilirse o açılır bölümü (#ctl-loop, #ctl-solid, #ctl-final) açar, gösterir ve başlığına odaklanır */
+function openKontrol(sectionSel = null, { focus = true } = {}) {
+  const sec = sectionSel ? $(sectionSel) : null;
+  openReview({ focus: focus && !sec });
+  if (!sec) return;
+  const tg = sec.querySelector('[data-disclosure]');
+  if (tg && tg.getAttribute('aria-expanded') !== 'true') tg.click();
+  const show = () => {
+    sec.scrollIntoView({ block: 'nearest' });
+    if (focus) tg?.focus({ preventScroll: true });
+  };
+  if (ui.isDrawer()) setTimeout(show, 30); else show();
 }
 narrowMq.addEventListener('change', syncDrawerModal);
 $('#review-toggle').addEventListener('click', () => (review.classList.contains('open') ? closeReview() : openReview()));
@@ -239,17 +286,36 @@ $('#review-close').addEventListener('click', () => closeReview({ returnFocus: tr
 review.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && ui.isDrawer() && review.classList.contains('open') && !dialogOpen()) { e.preventDefault(); closeReview({ returnFocus: true }); }
 });
-window.matchMedia('(max-width: 1199px)').addEventListener('change', (m) => { if (!m.matches) closeReview(); });
-// "Tasarım incelemesine geç" bağlantısı: dar ekranda inceleme kapalı çekmecededir (görünmez); bağlantı çekmeceyi açar
+drawerMq.addEventListener('change', (m) => { if (!m.matches) closeReview(); else syncDrawerModal(); });
+syncDrawerModal();
+// "Kontrol paneline geç" bağlantısı: dar ekranda panel kapalı çekmecededir (görünmez); bağlantı çekmeceyi açar
 document.querySelectorAll('a.skip-link[href="#review"]').forEach((a) => a.addEventListener('click', (e) => {
   e.preventDefault();
   openReview({ focus: true });
 }));
 
-/* ---------- Menüler (örnek kart, tema): menü düğmesi deseni ---------- */
+// Görünüm düzeyi açılışta saklanan seçimden (yoksa Temel); <html data-mode> ilk boyamadan önce de yazılmıştı
+setUiMode(readUiMode(store), { announce: false });
+
+// Çekmece, yapışık alt çubuk ve odak kaydırma payı; üst çubuğun, durum çubuğunun ve adım alt çubuğunun gerçek
+// yüksekliğini kullanır (sarabilir, içerikleri değişebilir)
+const barObserver = new ResizeObserver(() => {
+  const st = document.documentElement.style;
+  st.setProperty('--appbar-h', `${$('.appbar').offsetHeight}px`);
+  st.setProperty('--sb-h', `${$('#statusbar').offsetHeight}px`);
+  const foot = Math.max(0, ...[...document.querySelectorAll('.step-foot')].map((f) => f.offsetHeight));
+  if (foot) st.setProperty('--foot-h', `${foot}px`);
+});
+barObserver.observe($('.appbar'));
+barObserver.observe($('#statusbar'));
+document.querySelectorAll('.step-foot').forEach((f) => barObserver.observe(f));
+
+/* ---------- Menüler (dosya, tema, dar ekran taşma menüsü): menü düğmesi deseni ---------- */
 
 function setupMenu(btn, pop) {
-  const items = () => [...pop.querySelectorAll('[role^="menuitem"]')];
+  // Gizli (görünüm düzeyine ya da içeriğe göre) öğeler ok tuşlarıyla atlanır. Kapalı öğeler disabled değil aria-disabled
+  // taşır: WAI-ARIA APG menü desenine göre odaklanabilir kalır, etkinleştirilemez (syncProxies)
+  const items = () => [...pop.querySelectorAll('[role^="menuitem"]')].filter((it) => !it.disabled && it.getClientRects().length > 0);
   const open = (focusIdx = 0) => {
     pop.hidden = false;
     btn.setAttribute('aria-expanded', 'true');
@@ -269,6 +335,7 @@ function setupMenu(btn, pop) {
   });
   pop.addEventListener('keydown', (e) => {
     const it = items();
+    if (!it.length) return;
     const i = it.indexOf(document.activeElement);
     if (e.key === 'ArrowDown') { e.preventDefault(); it[(i + 1) % it.length].focus(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); it[(i - 1 + it.length) % it.length].focus(); }
@@ -277,7 +344,11 @@ function setupMenu(btn, pop) {
     else if (e.key === 'Escape') { e.preventDefault(); close(); }
     else if (e.key === 'Tab') close(false);
   });
-  pop.addEventListener('click', (e) => { if (e.target.closest('[role^="menuitem"]')) close(); });
+  // Kapalı öğe (aria-disabled) odaklanır ama etkinleştirilemez: menü açık kalır (APG menü deseni)
+  pop.addEventListener('click', (e) => {
+    const it = e.target.closest('[role^="menuitem"]');
+    if (it && it.getAttribute('aria-disabled') !== 'true') close();
+  });
   document.addEventListener('pointerdown', (e) => { if (!pop.hidden && !pop.contains(e.target) && !btn.contains(e.target)) close(false); });
   return { open, close };
 }
@@ -300,6 +371,35 @@ $('#theme-menu').addEventListener('click', (e) => {
   const b = e.target.closest('[data-theme-set]');
   if (b) applyTheme(b.dataset.themeSet);
 });
+
+/* ---------- Dar ekran taşma menüsü: öğeler (data-proxy) gizli asıllarına tıklar; tema seçimi doğrudan ---------- */
+
+setupMenu($('#app-more'), $('#app-more-menu'));
+$('#app-more-menu').addEventListener('click', (e) => {
+  const p = e.target.closest('[data-proxy]');
+  if (p) { const t = $(p.dataset.proxy); if (t && !t.disabled) t.click(); return; }
+  const b = e.target.closest('[data-theme-set]');
+  if (b) applyTheme(b.dataset.themeSet);
+});
+/* 3. adımın "Diğer dosyalar" menüsü (yukarı açılır): öğeler "Dosyalar ve rapor" kartındaki asıl indirme düğmelerine tıklar */
+setupMenu($('#more-files'), $('#more-files-menu'));
+$('#more-files-menu').addEventListener('click', (e) => {
+  const p = e.target.closest('[data-proxy]');
+  if (p) { const t = $(p.dataset.proxy); if (t && !t.disabled) t.click(); }
+});
+/**
+ * Asıl düğme kapalıysa (ör. Geri al, Kaydet) menüdeki karşılığı da kapalıdır. Menü öğelerinde aria-disabled kullanılır:
+ * öğe ok tuşlarıyla odaklanır ve okunur, tıklama asıl düğmeye geçmez (WAI-ARIA APG menü deseni).
+ */
+function syncProxies() {
+  document.querySelectorAll('[data-proxy]').forEach((p) => {
+    const t = $(p.dataset.proxy);
+    const off = !t || t.disabled;
+    if (p.matches('[role^="menuitem"]')) {
+      if (p.getAttribute('aria-disabled') !== String(off)) p.setAttribute('aria-disabled', String(off));
+    } else if (p.disabled !== off) p.disabled = off;
+  });
+}
 (() => {
   let t = 'system';
   try { t = localStorage.getItem(THEME_KEY) || 'system'; } catch { /* yok */ }
@@ -329,9 +429,10 @@ let radioQueued = false;
 new MutationObserver(() => {
   if (radioQueued) return;
   radioQueued = true;
-  queueMicrotask(() => { radioQueued = false; normalizeRadios(); });
+  queueMicrotask(() => { radioQueued = false; normalizeRadios(); syncProxies(); });
 }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-checked', 'disabled'] });
 normalizeRadios();
+syncProxies();
 
 /** Yeniden çizimden sonra eşdeğer öğeyi bul (kimlik: id ya da kapsayan kimlik + data-* öznitelikleri) */
 function identityOf(el) {
@@ -409,6 +510,14 @@ $('#help-close').addEventListener('click', () => helpDialog.close());
 
 // Tek tuş kısayolları yalnızca 3B görünüm odaktayken (WCAG 2.1.4); yazı alanında asla
 const KEY_VIEWS = { 1: 'front', 2: 'back', 3: 'left', 4: 'right', 5: 'top', 6: 'bottom' };
+// Görünüm çubuğu kısayolları: düğme görünür ve etkinken çalışır (1. adımda, kutu yokken ya da Serbest'te bir şey yapmaz).
+// Türkçe klavyede I tuşu "ı" üretir; ikisi de İçini göster.
+const DOCK_KEYS = { i: '[data-enc="transparent"]', 'ı': '[data-enc="transparent"]', m: '#mount-btn', e: '[data-enc="exploded"]' };
+function clickIfAvailable(btn) {
+  if (!btn || btn.disabled || !btn.getClientRects().length) return false;
+  btn.click();
+  return true;
+}
 $('#viewer-wrap').addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || typingTarget(e.target) || dialogOpen()) return;
   if (!e.target.closest('#viewer')) return;
@@ -417,7 +526,7 @@ $('#viewer-wrap').addEventListener('keydown', (e) => {
   else if (k === 'h') viewer.setView('iso');
   else if (k === 'g') $('#guides-btn').click();
   else if (k === 't') $('#toolbox-btn').click();
-  else if (k === 'e' && !$('#enc-toggles').classList.contains('hidden')) $('[data-enc="exploded"]').click();
+  else if (DOCK_KEYS[k]) { if (!clickIfAvailable($(DOCK_KEYS[k]))) return; }
   else if (KEY_VIEWS[k]) viewer.setView(KEY_VIEWS[k]);
   else if (e.key === 'Escape') { viewer.clearFocus(); selectPart(null); }
   else return;
@@ -447,7 +556,6 @@ function showError(text) {
 
 function setControlsBusy(busy) {
   document.querySelectorAll('[data-action="sample"]').forEach((b) => { b.disabled = busy; });
-  $('#sample-btn').disabled = busy;
 }
 
 /* ---------- STEP okuma (Web Worker) ---------- */
@@ -519,12 +627,13 @@ function finishLoad(msg) {
     $('#empty-hint').classList.add('hidden');
     $('#start-panel').classList.add('hidden');
     $('#work').classList.remove('hidden');
-    stageTabs().forEach((t) => { t.disabled = false; });
+    stepButtons().forEach((b) => { b.disabled = false; });
+    // Kart yüklüyken dosya menüsündeki ilk komut "Başka kart aç…" olur (yüklenmeden "Kart aç…")
+    document.querySelectorAll('#open-step-btn, #app-more-menu [data-proxy="#open-step-btn"]').forEach((b) => { b.textContent = 'Başka kart aç…'; });
     renderSummary(current);
     renderParts(current);
-    selectStage('kart');
-    setStageStatus('kart', analysis.warnings.some((w) => w.level === 'warn') ? 'warn' : analysis.board ? 'done' : 'error',
-      analysis.board ? 'kart bulundu' : 'kart bulunamadı');
+    selectStep('kart');
+    setStepStatus('kart', stepStatus('kart', { analysis }));
     ui.progress(null);
     $('#viewer-progress').classList.add('hidden');
     const proj = job.project || pendingProject;
@@ -542,7 +651,7 @@ function finishLoad(msg) {
         projectApplied = true;
         if (mismatch) warnings.unshift(`Yüklenen STEP projedekinden farklı (${proj.step.fileName}); delik ve port seçimleri uyuşmayabilir.`);
         setProjectTitle(proj.name || '');
-        selectStage('design');
+        selectStep('kutu');
         if (warnings.length) ui.alert(`Proje açıldı: ${proj.name || job.fileName}. ${warnings.join(' ')}`);
         else ui.toast(`Proje açıldı: ${proj.name || job.fileName}.`);
       })
@@ -625,32 +734,33 @@ $('#sample-grid').innerHTML = SAMPLES.map((s) =>
   `<button type="button" class="sample-btn" data-action="sample" data-sample="${s.id}"><b>${esc(s.label)}</b><span>${esc(s.sub)}</span></button>`).join('');
 $('#sample-menu').innerHTML = SAMPLES.map((s) =>
   `<button type="button" role="menuitem" class="menu-item" data-action="sample" data-sample="${s.id}" tabindex="-1">${esc(s.label)}<span>${esc(s.sub)}</span></button>`).join('');
-setupMenu($('#sample-btn'), $('#sample-menu'));
+setupMenu($('#file-chip'), $('#file-menu'));
 document.querySelectorAll('[data-action="sample"]').forEach((b) => b.addEventListener('click', () => loadSample(b.dataset.sample || 'ornek-kart')));
 
 // Pencerenin her yerine sürükle-bırak
 let dragDepth = 0;
 const overlay = $('#drop-overlay');
-const dropzone = $('#dropzone');
+// Bırakma alanları (başlangıçtaki büyük alan ve 1. adımdaki "Başka bir kart mı?") sürüklerken vurgulanır
+const dropTargets = () => [$('#dropzone'), $('#kart-drop')];
 const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
 window.addEventListener('dragenter', (e) => {
   if (!hasFiles(e)) return;
   e.preventDefault();
   dragDepth++;
   overlay.classList.remove('hidden');
-  dropzone.classList.add('drag');
+  dropTargets().forEach((d) => d.classList.add('drag'));
 });
 window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
 window.addEventListener('dragleave', () => {
   dragDepth = Math.max(0, dragDepth - 1);
-  if (dragDepth === 0) { overlay.classList.add('hidden'); dropzone.classList.remove('drag'); }
+  if (dragDepth === 0) { overlay.classList.add('hidden'); dropTargets().forEach((d) => d.classList.remove('drag')); }
 });
 window.addEventListener('drop', (e) => {
   if (!hasFiles(e)) return;
   e.preventDefault();
   dragDepth = 0;
   overlay.classList.add('hidden');
-  dropzone.classList.remove('drag');
+  dropTargets().forEach((d) => d.classList.remove('drag'));
   handleFile(e.dataTransfer.files[0]);
 });
 // Kaydedilmemiş tasarımla sayfadan çıkılırken tarayıcı sorar
@@ -745,7 +855,7 @@ async function openProject(file) {
   if (current && proj.step?.sha256 && current.sha256 === proj.step.sha256) {
     const warnings = await designUI.importState(proj.design);
     setProjectTitle(proj.name || '');
-    selectStage('design');
+    selectStep('kutu');
     if (warnings.length) ui.alert(`Proje açıldı: ${proj.name}. ${warnings.join(' ')}`);
     else ui.toast(`Proje açıldı: ${proj.name}.`);
     return;
@@ -785,7 +895,7 @@ function renderSummary({ fileName, sizeBytes, seconds, analysis: a }) {
     rows.push(['Üst yüzeyden en yüksek', mmv(a.maxAbove.value), a.maxAbove.name || 'üstte bileşen yok']);
     rows.push(['Alt yüzeyden taşan', mmv(a.maxBelow.value), a.maxBelow.name || 'altta taşan yok']);
     rows.push(['Bileşen zarfı', `${fmt(a.envelope.length)} × ${fmt(a.envelope.width)} × ${fmt(a.envelope.height)} mm`,
-      'Kart ve tüm bileşenler, taşan konnektörler dahil; duvar boşlukları ve et kalınlığı Tasarım aşamasında eklenir.']);
+      'Kart ve tüm bileşenler, taşan konnektörler dahil; duvar boşlukları ve et kalınlığı Kutu adımında eklenir.']);
     rows.push(['Bileşen', `${int.format(a.partCount - 1)}`, `üst ${a.counts.top} · alt ${a.counts.bottom}`]);
     rows.push(['Kenarda / taşan', `${a.counts.edge} / ${a.counts.overhang}`, 'port açıklığı adayı']);
     const mount = (a.holes || []).filter((h) => h.mount);
@@ -800,16 +910,23 @@ function renderSummary({ fileName, sizeBytes, seconds, analysis: a }) {
   let html = `<table class="spec-table"><caption class="vh">PCB analizi</caption>${rows.map(([k, v, sub]) =>
     `<tr><th scope="row">${esc(k)}</th><td>${esc(v)}${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</td></tr>`).join('')}</table>`;
 
-  const notes = [...a.warnings];
+  // Ayrıntılı özetin notları (Gelişmiş); analiz uyarıları yalnızca "Kart okundu" altında çizilir
   if (a.board) {
-    notes.push({ level: 'info', text: `Kenar eşiği ${fmt(a.options.edgeMargin)} mm. Kenarda ya da kart dışına taşan bileşenler port açıklığı adayıdır (Tasarım › Port açıklıkları).` });
-    notes.push({ level: 'info', text: 'Kart sınırı gerçek kontur değil, sınır kutusu olarak alındı; dikdörtgen olmayan kartlarda fark olabilir.' });
-  }
-  if (notes.length) {
-    html += '<ul class="notes">' + notes.map((n) => `<li class="note ${n.level === 'warn' ? 'warn' : ''}">${n.level === 'warn' ? '<span class="vh">Uyarı: </span>' : ''}${esc(n.text)}</li>`).join('') + '</ul>';
+    const notes = [
+      `Kenar eşiği ${fmt(a.options.edgeMargin)} mm. Kenarda ya da kart dışına taşan bileşenler port açıklığı adayıdır (Kutu › Port açıklıkları).`,
+      'Kart sınırı gerçek kontur değil, sınır kutusu olarak alındı; dikdörtgen olmayan kartlarda fark olabilir.',
+    ];
+    html += `<ul class="notes">${notes.map((t) => `<li class="note">${esc(t)}</li>`).join('')}</ul>`;
   }
   el.innerHTML = '<h3 class="panel-title">PCB analizi</h3>' + html;
   el.classList.remove('hidden');
+
+  // "Kart okundu": kart ölçüsü, montaj delikleri, en yüksek parça, kenar bağlantıları (steps.js boardFacts)
+  $('#kart-facts').classList.toggle('no-board', !a.board);
+  $('#kart-facts-list').innerHTML = boardFacts(a).map(([k, v]) => `<div class="fact"><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
+  const warn = $('#kart-warn');
+  warn.innerHTML = a.warnings.map((n) => `<li class="note ${n.level === 'warn' ? 'warn' : ''}">${n.level === 'warn' ? '<span class="vh">Uyarı: </span>' : ''}${esc(n.text)}</li>`).join('');
+  warn.hidden = !a.warnings.length;
 }
 $('#report-btn').addEventListener('click', downloadReport);
 

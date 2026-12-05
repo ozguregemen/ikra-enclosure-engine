@@ -2,7 +2,9 @@
  * Anında tasarım: üretim yöntemi, malzeme ve gereksinimler (IP, sıcaklık, kutunun sabitlenmesi, panel elemanları,
  * kapak malzemesi, kilitli ölçüler, muafiyetler) seçildikten sonra kesikli tasarım kararlarını kendisi verir:
  * kart montaj deliği seçimi, kapak bağlantısı, köşe payı ekseni, geçme kancası, vida tipi/boyutu/boyu/malzemesi, pul,
- * gövde tarafı (burç, somun, aralayıcı), kapak geçmesi, kart kenarı tutucu, kulak duvarı, freze çapı ve port biçimi.
+ * gövde tarafı (burç, somun, aralayıcı), kapak geçmesi, kart kenarı tutucu, kulak duvarı, kulak sayısı ve montaj vidası,
+ * freze çapı ve port biçimi. Kulak sayısı ve montaj vidası o anki sabitleme seçiminden başlar (null = koru); yalnızca
+ * bir kural uyarısının düzeltmesiyle değişir.
  * Amaç hatasız ve uyarısız tasarımdır; bulunamazsa en az hatalı, sonra en az uyarılı olan seçilir.
  *
  * Arama: belirlenimci en-iyi-önce (best-first) arama. Her aday tasarım döngüsünden (loop.js) geçer; sayısal ölçüleri
@@ -18,12 +20,13 @@
  */
 import { runDesignLoop, AUTO_KEYS } from './loop.js';
 import { RULES } from './catalog.js';
+import { MOUNT_SIZES } from '../mount.js';
 
 /** Aramanın uygulayabildiği düzeltme anahtarları. Ölçü ya da gereksinim isteyenler (portEdit, panelAdd, panelAuto,
- * mountType, mountCount, material, lidMaterial) kullanıcıya kalır. */
+ * mountType, material, lidMaterial) kullanıcıya kalır. */
 export const INSTANT_KEYS = Object.freeze(['holeOff', 'lidMode', 'cornerAxis', 'snapRelease', 'snapCount', 'screwType', 'screwSize',
   'screwLength', 'screwMaterial', 'washer', 'insertType', 'nutType', 'standoffType', 'fitLid', 'edgeHold', 'mountAxis',
-  'toolDiameter', 'portStyle', 'portEnable', 'setParam']);
+  'mountCount', 'mountSize', 'toolDiameter', 'portStyle', 'portEnable', 'setParam']);
 
 /** Karar bedelleri (varsayılandan sapma): sağlamlık, parça sayısı ve işçilik farkının göreli ölçüsü. Vida boyutu ve malzemesi
  * tüm deliklere uygulandığından 2, kullanılmayan delik kartın bir tutma noktasını kaldırdığından 3. */
@@ -57,6 +60,8 @@ export function instantBase(ctx) {
     fitLid: 'normal',
     edgeHold: 'auto',
     mountAxis: null,
+    mountCount: null, // null: o anki sabitleme seçimi korunur
+    mountSize: null,
     tool: ctx.toolFixed ? ctx.toolDiameter : null,
     ports: {},
     locks: {},
@@ -72,7 +77,8 @@ const sortedEntries = (o, map) => Object.keys(o).sort().map((k) => [k, map(o[k])
 const sortedObj = (o) => Object.fromEntries(Object.keys(o).sort().map((k) => [k, o[k]]));
 /** Kararların kararlı anahtarı (aynı karar kümesi bir kez hesaplanır) */
 export const specKey = (s) => JSON.stringify([s.lidMode, s.cornerAxis, s.snap.release, s.snap.count, s.holes, sortedObj(s.screw), sortedObj(s.insert),
-  s.fitLid, s.edgeHold, s.mountAxis, s.tool, sortedEntries(s.ports, (v) => [v.style ?? null, v.enabled ?? null]), sortedEntries(s.locks, (v) => v)]);
+  s.fitLid, s.edgeHold, s.mountAxis, s.mountCount ?? null, s.mountSize ?? null, s.tool,
+  sortedEntries(s.ports, (v) => [v.style ?? null, v.enabled ?? null]), sortedEntries(s.locks, (v) => v)]);
 
 /** Port ayarları: kullanıcının girdileri (basePorts: ek pay, fiş gövdesi, elle port, açık/kapalı) + aramanın biçim seçimleri */
 export function instantPorts(ctx, s) {
@@ -84,6 +90,11 @@ export function instantPorts(ctx, s) {
 /** Karar kümesinin computeDesign seçenekleri (gereksinimler ctx.options'tan, kararlar s'den) */
 export function instantOptions(ctx, s) {
   const o = ctx.options || {};
+  // Sabitleme: aramanın seçtiği (null olmayan) kulak duvarı, sayısı ve vida boyu seçimin üstüne yazılır; hiçbiri yoksa seçim aynen
+  const mo = {};
+  if (s.mountAxis != null) mo.axis = s.mountAxis;
+  if (s.mountCount != null) mo.count = s.mountCount;
+  if (s.mountSize != null) mo.size = s.mountSize;
   return {
     ...o,
     lidMode: s.lidMode,
@@ -96,7 +107,7 @@ export function instantOptions(ctx, s) {
     insertSpec: { ...s.insert },
     fits: { ...(o.fits || { screw: 'normal' }), lid: s.fitLid },
     edgeHold: s.edgeHold,
-    mount: s.mountAxis ? { ...(o.mount || {}), axis: s.mountAxis } : o.mount,
+    mount: Object.keys(mo).length ? { ...(o.mount || {}), ...mo } : o.mount,
     toolDiameter: ctx.cnc ? s.tool : null,
   };
 }
@@ -142,6 +153,8 @@ export function instantCost(s, base, ctx = {}) {
   if (s.fitLid !== base.fitLid) c += C.other;
   if (s.edgeHold !== base.edgeHold) c += C.other;
   if (s.mountAxis !== base.mountAxis) c += C.other;
+  if ((s.mountCount ?? null) !== (base.mountCount ?? null)) c += C.other;
+  if ((s.mountSize ?? null) !== (base.mountSize ?? null)) c += C.other;
   if (s.tool !== base.tool) c += Number.isFinite(ctx.ruleTool) && Number.isFinite(s.tool) && s.tool < ctx.ruleTool - 1e-9 ? C.smallerTool : C.other;
   c += C.other * Object.keys(s.ports).length;
   c += C.other * Object.keys(s.locks).length;
@@ -195,6 +208,8 @@ export function applyMove(ctx, s, m) {
     case 'fitLid': n.fitLid = v; break;
     case 'edgeHold': if (!['auto', 'on', 'off'].includes(v)) return null; n.edgeHold = v; break;
     case 'mountAxis': n.mountAxis = v; break;
+    case 'mountCount': { const k = Number(v); if (k !== 2 && k !== 4) return null; n.mountCount = k; break; }
+    case 'mountSize': if (!MOUNT_SIZES.includes(v)) return null; n.mountSize = v; break;
     case 'toolDiameter': {
       // Freze çapı yalnızca CNC'de ve kullanıcı yazmadıysa; birlikte gereken radyüs (with) aramanın kendi kilidindeyse yükseltilir
       // (kilitli değilse döngü CNC-CORNER-TOOL ile kendisi yükseltir; kullanıcı kilidine dokunulmaz)
@@ -281,6 +296,8 @@ function effective(m, s) {
     case 'fitLid': return s.fitLid === v;
     case 'edgeHold': return s.edgeHold === v;
     case 'mountAxis': return s.mountAxis === v;
+    case 'mountCount': return s.mountCount === Number(v);
+    case 'mountSize': return s.mountSize === v;
     case 'toolDiameter': return Number.isFinite(s.tool) && Math.abs(s.tool - Number(v)) < 1e-6;
     case 'portStyle': { const [a, b, st] = String(v).split('|'); return s.ports[`${a}|${b}`]?.style === st; }
     case 'portEnable': { const [a, b] = String(v).split('|'); return s.ports[`${a}|${b}`]?.enabled === true; }

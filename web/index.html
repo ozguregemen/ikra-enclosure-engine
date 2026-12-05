@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="tr">
+<html lang="tr" data-mode="basic" data-step="kart">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,8 +7,8 @@
   <meta name="description" content="PCB STEP dosyasından üretime uygun muhafaza: kurallara göre tasarlanır, DFM incelemesinden geçer, otomatik düzeltilir ve ancak sonra sunulur. Tamamen tarayıcıda çalışır; dosya bilgisayardan çıkmaz.">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b7285'/%3E%3Cpath d='M16 6 26 11.5v9L16 26 6 20.5v-9z' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3Cpath d='M6 11.5 16 17l10-5.5M16 17v9' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
-  <!-- Tema tercihi ilk boyamadan önce uygulanır (açık/koyu arasında yanıp sönmesin) -->
-  <script>try { var t = localStorage.getItem('ikra.theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); } catch (e) { /* depolama kapalı */ }</script>
+  <!-- Tema ve görünüm düzeyi ilk boyamadan önce uygulanır (açık/koyu ya da Temel/Gelişmiş arasında yanıp sönmesin) -->
+  <script>try { var t = localStorage.getItem('ikra.theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); if (localStorage.getItem('ikra.uiMode') === 'advanced') document.documentElement.setAttribute('data-mode', 'advanced'); } catch (e) { /* depolama kapalı */ }</script>
   <link rel="stylesheet" href="css/style.css">
   <script type="importmap">
     {
@@ -21,116 +21,121 @@
   <script type="module" src="js/main.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#side">Aşama ayrıntılarına geç</a>
-  <a class="skip-link" href="#review">Tasarım incelemesine geç</a>
+  <a class="skip-link" href="#side">Adım paneline geç</a>
+  <a class="skip-link adv-only" href="#review">Kontrol paneline geç</a>
   <!-- Tek dosya girişi: tüm "aç" düğmeleri bunu çağırır (kendisi odaklanmaz) -->
   <input type="file" id="file-input" class="visually-hidden" accept=".step,.stp,.STEP,.STP,.json,.ikra" tabindex="-1" aria-hidden="true">
 
   <header class="appbar">
-    <div class="brand">
-      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
-        <rect width="32" height="32" rx="7"/>
-        <path d="M16 6 26 11.5v9L16 26 6 20.5v-9z"/>
-        <path d="M6 11.5 16 17l10-5.5M16 17v9"/>
-      </svg>
-      <span class="brand-name">Ikra</span>
-      <span class="brand-sub">Enclosure Engine</span>
-    </div>
-    <div class="project">
-      <h1 class="project-title" id="project-title">Kart yüklenmedi</h1>
-      <span class="dirty-flag" id="dirty-flag" hidden>kaydedilmedi</span>
-    </div>
-
-    <div class="appbar-group" role="group" aria-label="Dosya">
-      <button type="button" class="btn sm" id="open-step-btn" title="STEP dosyası aç (Ctrl+O)">
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 18v-6m0 0-2.5 2.5M12 12l2.5 2.5"/></svg>
-        <span class="label">STEP aç</span>
-      </button>
-      <div class="menu">
-        <button type="button" class="btn sm" id="sample-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="sample-menu">
-          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="1.5"/><path d="M7 10h3v4H7zM14 10h3M14 14h3"/></svg>
-          <span class="label">Örnek kart</span>
+    <div class="appbar-start">
+      <h1 class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="7"/>
+          <path d="M16 6 26 11.5v9L16 26 6 20.5v-9z"/>
+          <path d="M6 11.5 16 17l10-5.5M16 17v9"/>
+        </svg>
+        <span class="brand-name">Ikra</span>
+        <span class="brand-sub">Enclosure Engine</span>
+      </h1>
+      <!-- Dosya etiketi: kart dosyası ya da proje adı; menüsünde aç komutları ve örnek kartlar -->
+      <div class="menu file-wrap">
+        <button type="button" class="file-chip" id="file-chip" aria-haspopup="menu" aria-expanded="false" aria-controls="file-menu">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
+          <span class="vh">Dosya: </span><span class="project-title" id="project-title">Kart yüklenmedi</span>
+          <span class="dirty-flag" id="dirty-flag" hidden>kaydedilmedi</span>
           <svg class="ico caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
         </button>
-        <div class="menu-pop" id="sample-menu" role="menu" aria-labelledby="sample-btn" hidden></div>
+        <div class="menu-pop" id="file-menu" role="menu" aria-labelledby="file-chip" hidden>
+          <button type="button" role="menuitem" class="menu-item" id="open-step-btn" tabindex="-1" title="STEP dosyası aç (Ctrl+O)">Kart aç…</button>
+          <button type="button" role="menuitem" class="menu-item" id="open-btn" tabindex="-1" title="Proje aç (.ikra.json)">Proje aç…</button>
+          <div class="menu-sep" role="separator"></div>
+          <div class="menu-label" aria-hidden="true">Örnek kartlar</div>
+          <div class="menu-group" id="sample-menu" role="group" aria-label="Örnek kartlar"></div>
+        </div>
       </div>
-      <button type="button" class="btn sm" id="open-btn" title="Proje aç (.ikra.json)">
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a1 1 0 0 1 1-1h5l2 2h8a1 1 0 0 1 1 1v2"/><path d="M3 7v11a1 1 0 0 0 1 1h14.5a1 1 0 0 0 1-.8L21 11H6.5a1 1 0 0 0-1 .8L3 19"/></svg>
-        <span class="label">Proje aç</span>
-      </button>
-      <button type="button" class="btn sm" id="save-btn" title="Projeyi kaydet (Ctrl+S)" disabled>
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></svg>
-        <span class="label">Kaydet</span>
-      </button>
+      <div class="appbar-group" role="group" aria-label="Proje">
+        <button type="button" class="btn sm" id="save-btn" title="Projeyi kaydet (Ctrl+S)" disabled>
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></svg>
+          <span class="label">Kaydet</span>
+        </button>
+        <button type="button" class="icon-btn" id="undo-btn" aria-label="Geri al" title="Geri al (Ctrl+Z)" disabled>
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="redo-btn" aria-label="Yinele" title="Yinele (Ctrl+Y)" disabled>
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg>
+        </button>
+      </div>
     </div>
-    <div class="appbar-group" role="group" aria-label="Düzen">
-      <button type="button" class="icon-btn" id="undo-btn" aria-label="Geri al" title="Geri al (Ctrl+Z)" disabled>
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>
+
+    <!-- Adım çubuğu: Kart → Üretim ve sabitleme → Kutu (kart yüklenmeden 2. ve 3. adım kapalı) -->
+    <nav class="stepper" aria-label="Adımlar">
+      <ol id="stepper">
+        <li><button type="button" class="step" data-step="kart" aria-current="step"><span class="step-ico" aria-hidden="true"><span class="step-num">1</span></span><span class="step-label">Kart</span><span class="vh step-sr"></span></button></li>
+        <li><button type="button" class="step" data-step="uretim" disabled><span class="step-ico" aria-hidden="true"><span class="step-num">2</span></span><span class="step-label">Üretim ve sabitleme</span><span class="vh step-sr"></span></button></li>
+        <li><button type="button" class="step" data-step="kutu" disabled><span class="step-ico" aria-hidden="true"><span class="step-num">3</span></span><span class="step-label">Kutu</span><span class="vh step-sr"></span></button></li>
+      </ol>
+      <p class="step-caption" id="step-caption" aria-hidden="true">Adım 1/3 · Kart</p>
+    </nav>
+
+    <div class="appbar-end">
+      <div class="mode-switch" id="ui-mode" role="radiogroup" aria-label="Görünüm düzeyi">
+        <button type="button" role="radio" data-mode="basic" aria-checked="true">Temel</button>
+        <button type="button" role="radio" data-mode="advanced" aria-checked="false">Gelişmiş</button>
+      </div>
+      <button type="button" class="btn sm review-toggle adv-only" id="review-toggle" aria-controls="review" title="Kontrol paneli: bulgular, inceleme döngüsü, katı model, son inceleme">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6M9 4a1 1 0 0 0-1 1v1h8V5a1 1 0 0 0-1-1M8 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2"/><path d="m9 13 2 2 4-4"/></svg>
+        <span class="label">Kontrol</span>
+        <span class="count-badge hidden" id="review-badge"></span>
       </button>
-      <button type="button" class="icon-btn" id="redo-btn" aria-label="Yinele" title="Yinele (Ctrl+Y)" disabled>
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg>
-      </button>
-      <button type="button" class="btn sm" id="toolbox-btn" title="Toolbox: standart bağlantı elemanları">
+      <button type="button" class="btn sm adv-only" id="toolbox-btn" title="Toolbox: standart bağlantı elemanları">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h18v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M8 9V6a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v3"/><path d="M3 13h18M10 13v2h4v-2"/></svg>
         <span class="label">Toolbox</span>
       </button>
-    </div>
-    <span class="spacer"></span>
-    <button type="button" class="btn sm primary instant-top" id="instant-top" data-instant disabled title="Anında tasarım: kararları seçilen yöntem ve gereksinimlerle kendisi verir (tek adımda geri alınır)">
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z"/></svg>
-      <span class="label">Anında tasarım</span>
-    </button>
-    <button type="button" class="btn sm review-toggle" id="review-toggle" aria-controls="review" aria-expanded="false">
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6M9 4a1 1 0 0 0-1 1v1h8V5a1 1 0 0 0-1-1M8 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2"/><path d="m9 13 2 2 4-4"/></svg>
-      <span class="label">İnceleme</span>
-      <span class="count-badge hidden" id="review-badge"></span>
-    </button>
-    <div class="menu">
-      <button type="button" class="icon-btn" id="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="theme-menu" aria-label="Tema" title="Tema">
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
+      <div class="menu theme-wrap">
+        <button type="button" class="icon-btn" id="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="theme-menu" aria-label="Tema" title="Tema">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
+        </button>
+        <div class="menu-pop right" id="theme-menu" role="menu" aria-labelledby="theme-btn" hidden>
+          <button type="button" role="menuitemradio" class="menu-item" data-theme-set="system" aria-checked="true">Sistem ayarı</button>
+          <button type="button" role="menuitemradio" class="menu-item" data-theme-set="light" aria-checked="false">Açık</button>
+          <button type="button" role="menuitemradio" class="menu-item" data-theme-set="dark" aria-checked="false">Koyu</button>
+        </div>
+      </div>
+      <button type="button" class="icon-btn" id="help-btn" aria-label="Yardım ve kısayollar" title="Yardım ve kısayollar">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.4"/><circle cx="12" cy="16.8" r=".6" fill="currentColor"/></svg>
       </button>
-      <div class="menu-pop right" id="theme-menu" role="menu" aria-labelledby="theme-btn" hidden>
-        <button type="button" role="menuitemradio" class="menu-item" data-theme-set="system" aria-checked="true">Sistem ayarı</button>
-        <button type="button" role="menuitemradio" class="menu-item" data-theme-set="light" aria-checked="false">Açık</button>
-        <button type="button" role="menuitemradio" class="menu-item" data-theme-set="dark" aria-checked="false">Koyu</button>
+      <span class="app-version" id="app-version"></span>
+      <!-- Dar ekran (< 768 px): dosya, kaydet, geri al, yinele, tema ve yardım bu menüde; öğeler gizli asıllarına tıklar -->
+      <div class="menu more-wrap">
+        <button type="button" class="icon-btn" id="app-more" aria-haspopup="menu" aria-expanded="false" aria-controls="app-more-menu" aria-label="Diğer işlemler" title="Diğer işlemler">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/></svg>
+        </button>
+        <div class="menu-pop right" id="app-more-menu" role="menu" aria-labelledby="app-more" hidden>
+          <button type="button" role="menuitem" class="menu-item" data-proxy="#open-step-btn" tabindex="-1">Kart aç…</button>
+          <button type="button" role="menuitem" class="menu-item" data-proxy="#open-btn" tabindex="-1">Proje aç…</button>
+          <button type="button" role="menuitem" class="menu-item" data-proxy="#save-btn" tabindex="-1">Kaydet</button>
+          <div class="menu-sep" role="separator"></div>
+          <button type="button" role="menuitem" class="menu-item" data-proxy="#undo-btn" tabindex="-1">Geri al</button>
+          <button type="button" role="menuitem" class="menu-item" data-proxy="#redo-btn" tabindex="-1">Yinele</button>
+          <div class="menu-sep adv-only" role="separator"></div>
+          <button type="button" role="menuitem" class="menu-item adv-only" data-proxy="#review-toggle" tabindex="-1">Kontrol</button>
+          <button type="button" role="menuitem" class="menu-item adv-only" data-proxy="#toolbox-btn" tabindex="-1">Toolbox</button>
+          <div class="menu-sep" role="separator"></div>
+          <div class="menu-label" aria-hidden="true">Tema</div>
+          <div class="menu-group" role="group" aria-label="Tema">
+            <button type="button" role="menuitemradio" class="menu-item" data-theme-set="system" aria-checked="true" tabindex="-1">Sistem ayarı</button>
+            <button type="button" role="menuitemradio" class="menu-item" data-theme-set="light" aria-checked="false" tabindex="-1">Açık</button>
+            <button type="button" role="menuitemradio" class="menu-item" data-theme-set="dark" aria-checked="false" tabindex="-1">Koyu</button>
+          </div>
+          <div class="menu-sep" role="separator"></div>
+          <button type="button" role="menuitem" class="menu-item" data-proxy="#help-btn" tabindex="-1">Yardım ve kısayollar</button>
+        </div>
       </div>
     </div>
-    <button type="button" class="icon-btn" id="help-btn" aria-label="Yardım ve kısayollar" title="Yardım ve kısayollar">
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.4"/><circle cx="12" cy="16.8" r=".6" fill="currentColor"/></svg>
-    </button>
-    <span class="app-version" id="app-version"></span>
   </header>
 
   <div class="workspace" id="workspace">
-    <!-- Aşama çubuğu: Kart → Gereksinimler → Tasarım → İnceleme döngüsü → Katı model → Son inceleme → Çıktılar -->
-    <nav class="rail" aria-label="Tasarım akışı">
-      <div class="rail-list" id="rail" role="tablist" aria-orientation="vertical" aria-label="Tasarım aşamaları">
-        <button type="button" role="tab" class="stage" id="tab-kart" aria-labelledby="tab-kart-l tab-kart-s" data-stage="kart" aria-controls="panel-kart" aria-selected="true" tabindex="0" disabled>
-          <span class="stage-ico" aria-hidden="true"><span class="stage-num">1</span></span><span class="stage-label" id="tab-kart-l">Kart</span><span class="visually-hidden stage-sr" id="tab-kart-s"></span>
-        </button>
-        <button type="button" role="tab" class="stage" id="tab-req" aria-labelledby="tab-req-l tab-req-s" data-stage="req" aria-controls="panel-req" aria-selected="false" tabindex="-1" disabled>
-          <span class="stage-ico" aria-hidden="true"><span class="stage-num">2</span></span><span class="stage-label" id="tab-req-l">Gereksinimler</span><span class="visually-hidden stage-sr" id="tab-req-s"></span>
-        </button>
-        <button type="button" role="tab" class="stage" id="tab-design" aria-labelledby="tab-design-l tab-design-s" data-stage="design" aria-controls="panel-design" aria-selected="false" tabindex="-1" disabled>
-          <span class="stage-ico" aria-hidden="true"><span class="stage-num">3</span></span><span class="stage-label" id="tab-design-l">Tasarım</span><span class="visually-hidden stage-sr" id="tab-design-s"></span>
-        </button>
-        <button type="button" role="tab" class="stage" id="tab-loop" aria-labelledby="tab-loop-l tab-loop-s" data-stage="loop" aria-controls="panel-loop" aria-selected="false" tabindex="-1" disabled>
-          <span class="stage-ico" aria-hidden="true"><span class="stage-num">4</span></span><span class="stage-label" id="tab-loop-l">İnceleme döngüsü</span><span class="visually-hidden stage-sr" id="tab-loop-s"></span>
-        </button>
-        <button type="button" role="tab" class="stage" id="tab-solid" aria-labelledby="tab-solid-l tab-solid-s" data-stage="solid" aria-controls="panel-solid" aria-selected="false" tabindex="-1" disabled>
-          <span class="stage-ico" aria-hidden="true"><span class="stage-num">5</span></span><span class="stage-label" id="tab-solid-l">Katı model</span><span class="visually-hidden stage-sr" id="tab-solid-s"></span>
-        </button>
-        <button type="button" role="tab" class="stage" id="tab-final" aria-labelledby="tab-final-l tab-final-s" data-stage="final" aria-controls="panel-final" aria-selected="false" tabindex="-1" disabled>
-          <span class="stage-ico" aria-hidden="true"><span class="stage-num">6</span></span><span class="stage-label" id="tab-final-l">Son inceleme</span><span class="visually-hidden stage-sr" id="tab-final-s"></span>
-        </button>
-        <button type="button" role="tab" class="stage" id="tab-output" aria-labelledby="tab-output-l tab-output-s" data-stage="output" aria-controls="panel-output" aria-selected="false" tabindex="-1" disabled>
-          <span class="stage-ico" aria-hidden="true"><span class="stage-num">7</span></span><span class="stage-label" id="tab-output-l">Çıktılar</span><span class="visually-hidden stage-sr" id="tab-output-s"></span>
-        </button>
-      </div>
-      <p class="rail-caption" id="rail-caption" aria-hidden="true"></p>
-    </nav>
-
-    <section class="side" id="side" aria-label="Aşama ayrıntıları" tabindex="-1">
+    <section class="side" id="side" aria-label="Adım paneli" tabindex="-1">
       <!-- Başlangıç: dosya yüklenmeden önce -->
       <div class="start" id="start-panel">
         <h2 class="start-title">PCB'den üretime hazır muhafazaya</h2>
@@ -146,25 +151,25 @@
         </div>
         <h3 class="sub-title">Tasarım akışı</h3>
         <ol class="howto">
-          <li><span class="howto-num" aria-hidden="true">1</span><div><b>Kart</b><span>PCB, bileşen yükseklikleri, montaj delikleri ve konnektörler bulunur.</span></div></li>
-          <li><span class="howto-num" aria-hidden="true">2</span><div><b>Gereksinimler</b><span>Üretim yöntemi, malzeme, IP seviyesi ve kutunun sabitlenmesi seçilir.</span></div></li>
-          <li><span class="howto-num" aria-hidden="true">3</span><div><b>Tasarım (otomatik)</b><span>Ölçüler kural setinden üretilir; yazılan değerler kilitlenir.</span></div></li>
-          <li><span class="howto-num" aria-hidden="true">4</span><div><b>İnceleme döngüsü</b><span>Kaynaklı kural kataloğuyla incelenir; güvenli düzeltmeler uygulanıp yeniden incelenir.</span></div></li>
-          <li><span class="howto-num" aria-hidden="true">5</span><div><b>Katı model</b><span>OpenCascade ile gövde, kapak ve klips; kenar işlemleri ve kalıp açısı dahil.</span></div></li>
-          <li><span class="howto-num" aria-hidden="true">6</span><div><b>Son inceleme</b><span>Katı modelde gerçekten uygulanan işlemler doğrulanır.</span></div></li>
-          <li><span class="howto-num" aria-hidden="true">7</span><div><b>Final tasarım ve çıktılar</b><span>STEP, STL, PDF teknik resim (DFM inceleme raporuyla), BOM.</span></div></li>
+          <li><span class="howto-num" aria-hidden="true">1</span><div><b>Kart</b><span>Kart ölçüsü, bileşen yükseklikleri, montaj delikleri ve kenardaki konnektörler okunur.</span></div></li>
+          <li><span class="howto-num" aria-hidden="true">2</span><div><b>Üretim ve sabitleme</b><span>Üretim yöntemi, malzeme, kutunun sabitlenmesi ve ortam seçilir.</span></div></li>
+          <li><span class="howto-num" aria-hidden="true">3</span><div><b>Kutu</b><span>Kutu kurallardan tasarlanır ve kontrol edilir; STL ve STEP olarak indirilir.</span></div></li>
         </ol>
         <p class="privacy-note">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.4 3.4 8.3 8 9 4.6-.7 8-4.6 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>
           Dosya hiçbir sunucuya gönderilmez; tüm hesap bu tarayıcıda yapılır.
         </p>
+        <footer class="foot muted small">
+          <span id="foot-version"></span> · 3B çekirdek: OpenCascade (WebAssembly) ·
+          <a href="https://github.com/ozguregemen/ikra-enclosure-engine" target="_blank" rel="noopener">GitHub</a>
+        </footer>
       </div>
 
       <!-- Çalışma alanı: dosya yüklendikten sonra -->
       <div class="work hidden" id="work">
         <!-- 1 · KART -->
-        <div class="stage-panel" role="tabpanel" id="panel-kart" aria-labelledby="tab-kart" tabindex="-1">
-          <div class="sp-head"><h2>Kart</h2><span class="sp-sub">STEP analizi</span></div>
+        <div class="stage-panel" role="region" id="panel-kart" aria-labelledby="kart-title">
+          <div class="sp-head"><h2 class="step-title" id="kart-title" tabindex="-1">Kart</h2></div>
           <div class="file-card">
             <svg class="file-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 14l2 2 4-4"/></svg>
             <div class="file-text">
@@ -172,10 +177,24 @@
               <span class="file-project" id="project-name"></span>
               <span class="file-meta" id="file-meta"></span>
             </div>
-            <button type="button" class="btn sm" id="replace-btn">Değiştir</button>
           </div>
-          <div class="panel" id="summary-panel"></div>
-          <div class="panel" id="parts-panel">
+          <section class="panel kart-facts" id="kart-facts" aria-labelledby="kart-facts-title">
+            <h3 class="panel-title" id="kart-facts-title"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>Kart okundu</h3>
+            <dl class="facts" id="kart-facts-list"></dl>
+            <ul class="notes" id="kart-warn" hidden></ul>
+          </section>
+          <div class="kart-drop" id="kart-drop">
+            <svg class="kd-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+            <span class="kd-text"><b>Başka bir kart mı?</b><span>STEP dosyası buraya bırakılabilir.</span></span>
+            <button type="button" class="btn sm" id="replace-btn">Dosya seç…</button>
+          </div>
+          <section class="panel adv-only" id="kart-ports" aria-labelledby="kart-ports-title">
+            <h3 class="panel-title" id="kart-ports-title">Açılacak bağlantılar</h3>
+            <p class="muted small">Kapatılan bağlantının duvarda açıklığı açılmaz. Açıklık tipi ve ölçüsü Kutu adımındaki Port açıklıkları kartındadır.</p>
+            <div class="kp-list" id="kart-ports-list"></div>
+          </section>
+          <div class="panel adv-only" id="summary-panel"></div>
+          <div class="panel adv-only" id="parts-panel">
             <div class="panel-head">
               <h3 class="panel-title">Bileşenler</h3>
               <span class="muted small" id="parts-count"></span>
@@ -191,21 +210,31 @@
               </table>
             </div>
           </div>
-          <button type="button" class="btn block next-btn" data-goto="req">Gereksinimlere geç <span aria-hidden="true">→</span></button>
+          <footer class="step-foot" id="kart-foot">
+            <button type="button" class="btn primary step-next" data-goto="req">Devam et <span aria-hidden="true">→</span></button>
+          </footer>
         </div>
 
-        <!-- 2 · GEREKSİNİMLER -->
-        <div class="stage-panel hidden" role="tabpanel" id="panel-req" aria-labelledby="tab-req" tabindex="-1">
-          <div class="sp-head"><h2>Gereksinimler</h2><span class="sp-sub">tasarım zarfını belirleyen kararlar</span></div>
-          <p class="lead">Süreç, malzeme, sızdırmazlık ve kutunun sabitlenmesi et kalınlığını, boşlukları ve bağlantıyı değiştirir; ayrıntılardan önce seçilmelidir.</p>
-          <div class="cards">
-            <section class="card" data-cat="surec">
-              <h3 class="card-head"><button type="button" class="card-toggle" data-disclosure aria-expanded="true" aria-controls="card-surec-body"><span class="disc-chev" aria-hidden="true"></span><span class="card-title">Üretim ve malzeme</span> <span class="card-dot" aria-hidden="true"></span> <span class="card-sum" id="sum-process"></span></button></h3>
-              <div class="card-body" id="card-surec-body">
-                <div class="field-label" id="process-lbl">Üretim yöntemi</div>
-                <div class="seg-full" id="process-seg" role="radiogroup" aria-labelledby="process-lbl"></div>
-                <div class="field-label" id="material-lbl">Malzeme</div>
-                <div class="chips" id="material-chips" role="radiogroup" aria-labelledby="material-lbl"></div>
+        <!-- 2 · ÜRETİM VE SABİTLEME: dört seçim grubu; Gelişmiş ayrıntılar grubun içinde (.req-adv) -->
+        <div class="stage-panel hidden" role="region" id="panel-req" aria-labelledby="uretim-title">
+          <div class="sp-head"><h2 class="step-title" id="uretim-title" tabindex="-1">Üretim ve sabitleme</h2></div>
+          <p class="lead">Seçimler et kalınlığını ve toleransları belirler.</p>
+          <div class="req-groups">
+            <section class="req-group" data-cat="surec" aria-labelledby="process-lbl">
+              <h3 class="req-title"><span id="process-lbl">Üretim yöntemi</span> <span class="card-dot" aria-hidden="true"></span></h3>
+              <div class="pick-grid three" id="process-seg" role="radiogroup" aria-labelledby="process-lbl"></div>
+            </section>
+
+            <section class="req-group" aria-labelledby="material-lbl">
+              <h3 class="req-title"><span id="material-lbl">Malzeme</span></h3>
+              <div class="chips basic-only" id="mat-common" role="radiogroup" aria-labelledby="material-lbl"></div>
+              <div class="mat-more basic-only" id="mat-more">
+                <button type="button" class="disc-btn mat-more-btn" data-disclosure aria-expanded="false" aria-controls="mat-more-body"><span class="disc-chev" aria-hidden="true"></span><span id="mat-more-label">Diğer malzemeler</span></button>
+                <div class="chips" id="mat-more-body" role="radiogroup" aria-labelledby="mat-more-label" hidden></div>
+              </div>
+              <div class="chips adv-only" id="material-chips" role="radiogroup" aria-labelledby="material-lbl"></div>
+              <p class="mat-summary" id="mat-summary"></p>
+              <div class="req-adv adv-only">
                 <p class="mat-props" id="mat-props"></p>
                 <div class="req-temp">
                   <label class="field-label" for="req-temp">En yüksek çalışma sıcaklığı <span class="muted">(isteğe bağlı)</span></label>
@@ -223,18 +252,10 @@
               </div>
             </section>
 
-            <section class="card" data-cat="ip">
-              <h3 class="card-head"><button type="button" class="card-toggle" data-disclosure aria-expanded="false" aria-controls="card-ip-body"><span class="disc-chev" aria-hidden="true"></span><span class="card-title">Sızdırmazlık (IP)</span> <span class="card-dot" aria-hidden="true"></span> <span class="card-sum" id="sum-ip"></span></button></h3>
-              <div class="card-body" id="card-ip-body" hidden>
-                <div class="seg-full four" id="ip-level" role="radiogroup" aria-label="IP koruma seviyesi"></div>
-                <p class="muted small" id="ip-desc"></p>
-              </div>
-            </section>
-
-            <section class="card" data-cat="montaj">
-              <h3 class="card-head"><button type="button" class="card-toggle" data-disclosure aria-expanded="false" aria-controls="card-montaj-body"><span class="disc-chev" aria-hidden="true"></span><span class="card-title">Kutunun sabitlenmesi</span> <span class="card-dot" aria-hidden="true"></span> <span class="card-sum" id="sum-mount"></span></button></h3>
-              <div class="card-body" id="card-montaj-body" hidden>
-                <div class="seg-full two" id="mount-type" role="radiogroup" aria-label="Kutunun sabitlenmesi"></div>
+            <section class="req-group" data-cat="montaj" aria-labelledby="mount-lbl">
+              <h3 class="req-title"><span id="mount-lbl">Sabitleme</span> <span class="card-dot" aria-hidden="true"></span></h3>
+              <div class="pick-grid two" id="mount-type" role="radiogroup" aria-labelledby="mount-lbl"></div>
+              <div class="req-adv adv-only">
                 <p class="muted small" id="mount-desc"></p>
                 <div class="mount-opts" id="mount-opts">
                   <div id="mount-screw-opts">
@@ -252,19 +273,41 @@
                     </div>
                   </div>
                   <div class="tol-result" id="mount-info"></div>
+                  <p class="muted small">Anında tasarım bu değerleri yalnızca bir uyarıyı gidermek için değiştirir.</p>
                 </div>
               </div>
             </section>
+
+            <section class="req-group" data-cat="ip" aria-labelledby="env-lbl">
+              <h3 class="req-title"><span id="env-lbl">Ortam</span> <span class="card-dot" aria-hidden="true"></span></h3>
+              <div class="pick-list" id="env-cards" role="radiogroup" aria-labelledby="env-lbl"></div>
+              <div class="req-adv adv-only">
+                <div class="seg-full four" id="ip-level" role="radiogroup" aria-label="IP koruma seviyesi"></div>
+                <p class="muted small" id="ip-desc"></p>
+              </div>
+            </section>
           </div>
-          <p class="muted small instant-hint">Kararları kendisi vermesi için üst çubuktaki <b>Anında tasarım</b> düğmesi kullanılabilir: montaj delikleri, kapak bağlantısı, vida ve gövde tarafı, freze çapı, port açıklığı. Tek adımda geri alınır.</p>
-          <button type="button" class="btn block next-btn" data-goto="design">Tasarıma geç <span aria-hidden="true">→</span></button>
+          <footer class="step-foot" id="uretim-foot">
+            <button type="button" class="btn primary step-next" data-instant data-label="Kutuyu tasarla" disabled><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z"/></svg><span class="btn-label">Kutuyu tasarla</span></button>
+            <p class="step-note basic-only">Ayrıntılar otomatik seçilir; sonra değiştirebilirsin.</p>
+            <p class="step-note adv-only">Kararlar yeniden seçilir; kilitli ölçüler ve gereksinimler korunur. Tek adımda geri alınır.</p>
+          </footer>
         </div>
 
-        <!-- 3 · TASARIM (otomatik) -->
-        <div class="stage-panel hidden" role="tabpanel" id="panel-design" aria-labelledby="tab-design" tabindex="-1">
-          <div class="sp-head"><h2>Tasarım</h2><span class="sp-sub">kural setinden otomatik</span><button type="button" class="btn sm sp-act" data-instant disabled title="Kararları yeniden ara ve uygula"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z"/></svg><span>Anında tasarım</span></button></div>
-          <p class="lead">Ölçüler kurallardan üretilir. <b>Otomatik</b> alanları inceleme döngüsü ayarlar; yazılan değer <b>Kilitli</b> olur ve döngü onu değiştirmez.</p>
-          <section class="instant-report" id="instant-report" hidden aria-labelledby="instant-title">
+        <!-- 3 · KUTU: durum başlığı ve özet çipleri; Temel'de kontrol listesi, Gelişmiş'te ayrıntı kartları; alt çubukta dosyalar -->
+        <div class="stage-panel hidden" role="region" id="panel-design" aria-labelledby="kutu-title">
+          <div class="kutu-head" id="kutu-head" data-tone="run">
+            <h2 class="step-title kutu-title" id="kutu-title" tabindex="-1"><span class="kh-ico" id="kutu-ico" aria-hidden="true"></span><span id="kutu-title-text">Kutu hazırlanıyor…</span></h2>
+            <p class="kutu-sub" id="kutu-sub"><span id="kutu-sub-text"></span><button type="button" class="link-btn" id="kutu-retry" hidden>Yeniden dene</button></p>
+            <ul class="kutu-chips" id="kutu-chips" aria-label="Kararların özeti"></ul>
+          </div>
+          <div class="kutu-banner" id="kutu-banner" hidden>
+            <p>Bu kutu varsayılan kararlarla. Ikra'nın kararları vermesi için:</p>
+            <button type="button" class="btn sm" data-instant data-label="Kutuyu tasarla" disabled><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z"/></svg><span class="btn-label">Kutuyu tasarla</span></button>
+          </div>
+          <ul class="checklist basic-only" id="checklist" aria-label="Kontrol listesi"></ul>
+          <p class="lead adv-only">Ölçüler kurallardan üretilir. <b>Otomatik</b> alanları inceleme döngüsü ayarlar; yazılan değer <b>Kilitli</b> olur ve döngü onu değiştirmez.</p>
+          <section class="instant-report adv-only" id="instant-report" hidden aria-labelledby="instant-title">
             <div class="ir-head">
               <h3 id="instant-title">Anında tasarım</h3>
               <span class="ir-sum" id="instant-sum"></span>
@@ -273,7 +316,18 @@
             <ul class="notes" id="instant-list"></ul>
             <p class="muted small ir-foot" id="instant-foot"></p>
           </section>
-          <div class="cards" id="design-panel">
+          <div class="cards adv-only" id="design-panel">
+            <section class="card" data-cat="genel">
+              <h3 class="card-head"><button type="button" class="card-toggle" data-disclosure aria-expanded="false" aria-controls="card-genel-body"><span class="disc-chev" aria-hidden="true"></span><span class="card-title">Ölçüler ve et kalınlığı</span> <span class="card-dot" aria-hidden="true"></span> <span class="card-sum" id="sum-params"></span></button></h3>
+              <div class="card-body" id="card-genel-body" hidden>
+                <div class="params" id="params"></div>
+                <div class="row">
+                  <button type="button" class="btn sm" id="params-reset">Tüm kilitleri kaldır</button>
+                  <span class="muted small" id="params-lock-sum"></span>
+                </div>
+              </div>
+            </section>
+
             <section class="card" data-cat="baglanti">
               <h3 class="card-head"><button type="button" class="card-toggle" data-disclosure aria-expanded="true" aria-controls="card-baglanti-body"><span class="disc-chev" aria-hidden="true"></span><span class="card-title">Kartın tutulması</span> <span class="card-dot" aria-hidden="true"></span> <span class="card-sum" id="holes-summary"></span></button></h3>
               <div class="card-body" id="card-baglanti-body">
@@ -346,18 +400,6 @@
               </div>
             </section>
 
-            <div class="group-title">Ayrıntılar</div>
-            <section class="card" data-cat="genel">
-              <h3 class="card-head"><button type="button" class="card-toggle" data-disclosure aria-expanded="false" aria-controls="card-genel-body"><span class="disc-chev" aria-hidden="true"></span><span class="card-title">Parametreler</span> <span class="card-dot" aria-hidden="true"></span> <span class="card-sum" id="sum-params"></span></button></h3>
-              <div class="card-body" id="card-genel-body" hidden>
-                <div class="params" id="params"></div>
-                <div class="row">
-                  <button type="button" class="btn sm" id="params-reset">Tüm kilitleri kaldır</button>
-                  <span class="muted small" id="params-lock-sum"></span>
-                </div>
-              </div>
-            </section>
-
             <section class="card">
               <h3 class="card-head"><button type="button" class="card-toggle" data-disclosure aria-expanded="false" aria-controls="card-tol-body"><span class="disc-chev" aria-hidden="true"></span><span class="card-title">Toleranslar ve geçmeler</span> <span class="card-dot" aria-hidden="true"></span> <span class="card-sum" id="sum-tol"></span></button></h3>
               <div class="card-body" id="card-tol-body" hidden>
@@ -373,88 +415,85 @@
                 <button type="button" class="btn sm" id="tol-reset">Malzeme değerlerine dön</button>
               </div>
             </section>
-          </div>
-        </div>
 
-        <!-- 4 · İNCELEME DÖNGÜSÜ -->
-        <div class="stage-panel hidden" role="tabpanel" id="panel-loop" aria-labelledby="tab-loop" tabindex="-1">
-          <div class="sp-head"><h2>İnceleme döngüsü</h2><span class="sp-sub">üret → incele → düzelt → yeniden incele</span></div>
-          <div id="loop-timeline"></div>
-        </div>
-
-        <!-- 5 · KATI MODEL -->
-        <div class="stage-panel hidden" role="tabpanel" id="panel-solid" aria-labelledby="tab-solid" tabindex="-1">
-          <div class="sp-head"><h2>Katı model</h2><span class="sp-sub">OpenCascade (WebAssembly)</span></div>
-          <div id="solid-state"></div>
-          <div class="row">
-            <button type="button" class="btn primary" id="generate-btn">Katı modeli oluştur</button>
-            <button type="button" class="btn hidden" id="force-build-btn">Hatalara rağmen oluştur</button>
+            <section class="card" id="card-files">
+              <h3 class="card-head"><button type="button" class="card-toggle" data-disclosure aria-expanded="false" aria-controls="card-files-body"><span class="disc-chev" aria-hidden="true"></span><span class="card-title">Dosyalar ve rapor</span></button></h3>
+              <div class="card-body" id="card-files-body" hidden>
+                <div id="export-gate"></div>
+                <div class="spec" id="design-stats"></div>
+                <h4 class="sub-title" id="dl-title">Dosyalar</h4>
+                <div class="downloads" id="downloads" role="group" aria-labelledby="dl-title">
+                  <button type="button" class="btn dl" id="dl-step" data-gate="1"><span class="dl-kind">STEP</span><span class="dl-name">Gövde + kapak (CAD)</span></button>
+                  <button type="button" class="btn dl" id="dl-step-asm" data-gate="1"><span class="dl-kind">STEP</span><span class="dl-name">Montaj (bağlantı elemanlarıyla)</span></button>
+                  <button type="button" class="btn dl" id="dl-stl-base" data-gate="1"><span class="dl-kind">STL</span><span class="dl-name">Gövde</span></button>
+                  <button type="button" class="btn dl" id="dl-stl-lid" data-gate="1"><span class="dl-kind">STL</span><span class="dl-name">Kapak</span></button>
+                  <button type="button" class="btn dl hidden" id="dl-stl-clip" data-gate="1"><span class="dl-kind">STL</span><span class="dl-name">DIN ray klipsi</span></button>
+                  <button type="button" class="btn dl" id="drawing-btn" data-gate="1"><span class="dl-kind">PDF</span><span class="dl-name">Teknik resim ve DFM raporu</span></button>
+                </div>
+                <p class="muted small" id="dl-note">Montaj STEP'i gövde, kapak, vidalar, pullar, burçlar, somunlar ve panel elemanlarını (basitleştirilmiş katı) içerir. DIN klipsi ayrı parçadır: üst yüzü tablaya, kancalar yukarı, desteksiz basılır.</p>
+                <details class="sub-card" id="treat-box">
+                  <summary>Kenar işlemleri <span class="muted" id="treat-sum"></span></summary>
+                  <div id="treat-table"></div>
+                </details>
+                <div class="bom-head hidden" id="bom-title">
+                  <h4 class="sub-title">Bağlantı elemanları</h4>
+                  <button type="button" class="btn sm" id="dl-bom">BOM indir (CSV)</button>
+                </div>
+                <ul class="bom" id="bom-list"></ul>
+                <div class="pref-match hidden" id="pref-match"></div>
+                <details class="sub-card" id="pref-box">
+                  <summary>Tercihli parça listesi <span class="muted" id="pref-sum">yüklü değil</span></summary>
+                  <p class="muted small">Şirket stok kodlarını eşleştirmek için CSV yüklenir; başlık satırı: <b>Standart; Boyut; Boy; Malzeme; Stok kodu; Açıklama</b>
+                    (boş alan "hepsi" demektir). Toolbox'ta tercihli tip, boyut ve boylar ★ ile işaretlenir; BOM CSV'ye stok kodu yazılır.
+                    Liste yalnızca bu tarayıcıda saklanır, hiçbir yere gönderilmez.</p>
+                  <div class="pref-actions">
+                    <button type="button" class="btn sm" id="pref-upload">CSV yükle</button>
+                    <input type="file" id="pref-file" accept=".csv,.txt,text/csv" class="visually-hidden" tabindex="-1" aria-hidden="true">
+                    <button type="button" class="btn sm" id="pref-template">Şablon indir</button>
+                    <button type="button" class="btn sm" id="pref-clear">Listeyi kaldır</button>
+                  </div>
+                </details>
+                <div class="row">
+                  <button type="button" class="btn sm" id="report-btn">Analiz ve inceleme raporu (JSON)</button>
+                </div>
+              </div>
+            </section>
           </div>
-          <p class="muted small" id="generate-hint">Katı model, tasarım değiştikten yarım saniye sonra kendiliğinden yeniden oluşturulur. İlk oluşturmada CAD çekirdeği indirilir (tek seferlik).</p>
-        </div>
-
-        <!-- 6 · SON İNCELEME -->
-        <div class="stage-panel hidden" role="tabpanel" id="panel-final" aria-labelledby="tab-final" tabindex="-1">
-          <div class="sp-head"><h2>Son inceleme</h2><span class="sp-sub">katı model doğrulaması</span></div>
-          <div id="final-review"></div>
-          <div id="treat-final"></div>
-        </div>
-
-        <!-- 7 · FİNAL TASARIM VE ÇIKTILAR -->
-        <div class="stage-panel hidden" role="tabpanel" id="panel-output" aria-labelledby="tab-output" tabindex="-1">
-          <div class="sp-head"><h2>Final tasarım ve çıktılar</h2></div>
-          <div id="export-gate"></div>
-          <div class="spec" id="design-stats"></div>
-          <h3 class="sub-title" id="dl-title">Dosyalar</h3>
-          <div class="downloads" id="downloads" role="group" aria-labelledby="dl-title">
-            <button type="button" class="btn dl" id="dl-step" data-gate="1"><span class="dl-kind">STEP</span><span class="dl-name">Gövde + kapak (CAD)</span></button>
-            <button type="button" class="btn dl" id="dl-step-asm" data-gate="1"><span class="dl-kind">STEP</span><span class="dl-name">Montaj (bağlantı elemanlarıyla)</span></button>
-            <button type="button" class="btn dl" id="dl-stl-base" data-gate="1"><span class="dl-kind">STL</span><span class="dl-name">Gövde</span></button>
-            <button type="button" class="btn dl" id="dl-stl-lid" data-gate="1"><span class="dl-kind">STL</span><span class="dl-name">Kapak</span></button>
-            <button type="button" class="btn dl hidden" id="dl-stl-clip" data-gate="1"><span class="dl-kind">STL</span><span class="dl-name">DIN ray klipsi</span></button>
-            <button type="button" class="btn dl" id="drawing-btn" data-gate="1"><span class="dl-kind">PDF</span><span class="dl-name">Teknik resim ve DFM raporu</span></button>
-          </div>
-          <p class="muted small" id="dl-note">Montaj STEP'i gövde, kapak, vidalar, pullar, burçlar, somunlar ve panel elemanlarını (basitleştirilmiş katı) içerir. DIN klipsi ayrı parçadır: üst yüzü tablaya, kancalar yukarı, desteksiz basılır.</p>
-          <details class="sub-card" id="treat-box">
-            <summary>Kenar işlemleri <span class="muted" id="treat-sum"></span></summary>
-            <div id="treat-table"></div>
-          </details>
-          <div class="bom-head hidden" id="bom-title">
-            <h3 class="sub-title">Bağlantı elemanları</h3>
-            <button type="button" class="btn sm" id="dl-bom">BOM indir (CSV)</button>
-          </div>
-          <ul class="bom" id="bom-list"></ul>
-          <div class="pref-match hidden" id="pref-match"></div>
-          <details class="sub-card" id="pref-box">
-            <summary>Tercihli parça listesi <span class="muted" id="pref-sum">yüklü değil</span></summary>
-            <p class="muted small">Şirket stok kodlarını eşleştirmek için CSV yüklenir; başlık satırı: <b>Standart; Boyut; Boy; Malzeme; Stok kodu; Açıklama</b>
-              (boş alan "hepsi" demektir). Toolbox'ta tercihli tip, boyut ve boylar ★ ile işaretlenir; BOM CSV'ye stok kodu yazılır.
-              Liste yalnızca bu tarayıcıda saklanır, hiçbir yere gönderilmez.</p>
-            <div class="pref-actions">
-              <button type="button" class="btn sm" id="pref-upload">CSV yükle</button>
-              <input type="file" id="pref-file" accept=".csv,.txt,text/csv" class="visually-hidden" tabindex="-1" aria-hidden="true">
-              <button type="button" class="btn sm" id="pref-template">Şablon indir</button>
-              <button type="button" class="btn sm" id="pref-clear">Listeyi kaldır</button>
+          <!-- Alt çubuk: adımın tek birincil düğmesi indirmedir (3B baskıda STL ZIP'i, CNC ve enjeksiyonda STEP) -->
+          <footer class="step-foot kutu-foot" id="kutu-foot">
+            <button type="button" class="btn primary step-next" id="dl-main" disabled><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4"/><path d="M5 19h14"/></svg><span class="btn-label">STL indir</span></button>
+            <p class="step-note kf-msg" id="kutu-foot-msg" hidden></p>
+            <div class="kf-row">
+              <button type="button" class="btn" id="drawing-main" disabled><span class="btn-label">Teknik resim</span></button>
+              <div class="menu">
+                <button type="button" class="btn" id="more-files" aria-haspopup="menu" aria-expanded="false" aria-controls="more-files-menu">Diğer dosyalar<svg class="ico chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 14 5-5 5 5"/></svg></button>
+                <div class="menu-pop up" id="more-files-menu" role="menu" aria-labelledby="more-files" hidden>
+                  <button type="button" role="menuitem" class="menu-item" data-proxy="#dl-step" tabindex="-1">STEP gövde + kapak</button>
+                  <button type="button" role="menuitem" class="menu-item" data-proxy="#dl-step-asm" tabindex="-1">STEP montaj</button>
+                  <button type="button" role="menuitem" class="menu-item" data-proxy="#dl-stl-base" tabindex="-1">STL gövde</button>
+                  <button type="button" role="menuitem" class="menu-item" data-proxy="#dl-stl-lid" tabindex="-1">STL kapak</button>
+                  <button type="button" role="menuitem" class="menu-item" data-proxy="#dl-stl-clip" tabindex="-1" hidden>STL klips</button>
+                  <button type="button" role="menuitem" class="menu-item" data-proxy="#dl-bom" tabindex="-1">BOM (CSV)</button>
+                  <button type="button" role="menuitem" class="menu-item" data-proxy="#report-btn" tabindex="-1">Analiz raporu (JSON)</button>
+                </div>
+              </div>
+              <button type="button" class="link-btn kf-change" id="change-decisions">Kararları değiştir</button>
             </div>
-          </details>
-          <div class="row">
-            <button type="button" class="btn sm" id="report-btn">Analiz ve inceleme raporu (JSON)</button>
-          </div>
+          </footer>
         </div>
       </div>
-
-      <footer class="foot muted small">
-        <span id="foot-version"></span> · 3B çekirdek: OpenCascade (WebAssembly) ·
-        <a href="https://github.com/ozguregemen/ikra-enclosure-engine" target="_blank" rel="noopener">GitHub</a>
-      </footer>
     </section>
 
     <main class="viewer-wrap" id="viewer-wrap" aria-label="3B görünüm">
       <div id="viewer" tabindex="0" role="region" aria-label="3B model görünümü" aria-describedby="viewer-help"></div>
-      <p class="visually-hidden" id="viewer-help">Fareyle döndürülür, kaydırılır ve yakınlaştırılır. Görünüm odaktayken kısayollar: F sığdır, H ana görünüm, 1–6 ön, arka, sol, sağ, üst, alt, G kılavuzlar, T Toolbox.</p>
+      <p class="visually-hidden" id="viewer-help">Fareyle döndürülür, kaydırılır ve yakınlaştırılır. Görünüm odaktayken kısayollar: F sığdır, H ana görünüm, 1–6 ön, arka, sol, sağ, üst, alt, I içini göster, M montaj yerleri, E patlat, G kılavuzlar, T Toolbox.</p>
 
       <div class="viewer-progress hidden" id="viewer-progress" aria-hidden="true"><span></span></div>
-      <div class="stale-overlay hidden" id="stale-overlay"><span id="stale-text"></span></div>
+      <!-- Üst şerit: solda "son geçerli model" etiketi, sağda (yön küpünün solunda) kutunun durum etiketi -->
+      <div class="viewer-top">
+        <div class="stale-overlay hidden" id="stale-overlay"><span id="stale-text"></span></div>
+        <button type="button" class="box-status box-only" id="box-status" data-tone="run" hidden><span class="bs-ico" id="box-status-ico" aria-hidden="true"></span><span class="vh">Kutu durumu: </span><span id="box-status-text">Kutu hazırlanıyor…</span></button>
+      </div>
 
       <!-- Yön küpü + görünüm düğmeleri -->
       <div class="viewcube" id="viewcube">
@@ -470,15 +509,16 @@
 
       <!-- Alt görünüm çubuğu -->
       <div class="view-dock" role="group" aria-label="Görünüm seçenekleri">
-        <button type="button" class="dock-btn on" id="guides-btn" aria-pressed="true" title="PCB ve zarf kutuları, montaj deliği işaretleri (G)">Kılavuzlar</button>
+        <button type="button" class="dock-btn on adv-only" id="guides-btn" aria-pressed="true" title="PCB ve zarf kutuları, montaj deliği işaretleri (G)">Kılavuzlar</button>
         <div class="dock-group hidden" id="enc-toggles" role="group" aria-label="Muhafaza görünümü">
-          <span class="dock-sep" aria-hidden="true"></span>
-          <button type="button" class="dock-btn toggle-item on" data-enc="base" aria-pressed="true">Gövde</button>
-          <button type="button" class="dock-btn toggle-item on" data-enc="lid" aria-pressed="true">Kapak</button>
-          <button type="button" class="dock-btn toggle-item on" data-enc="pcb" aria-pressed="true">PCB</button>
-          <span class="dock-sep" aria-hidden="true"></span>
-          <button type="button" class="dock-btn toggle-item on" data-enc="transparent" aria-pressed="true">Şeffaf</button>
-          <button type="button" class="dock-btn toggle-item" data-enc="exploded" aria-pressed="false">Patlat</button>
+          <span class="dock-sep adv-only" aria-hidden="true"></span>
+          <button type="button" class="dock-btn toggle-item on adv-only box-only" data-enc="base" aria-pressed="true">Gövde</button>
+          <button type="button" class="dock-btn toggle-item on adv-only box-only" data-enc="lid" aria-pressed="true">Kapak</button>
+          <button type="button" class="dock-btn toggle-item on adv-only" data-enc="pcb" aria-pressed="true">PCB</button>
+          <span class="dock-sep adv-only box-only" aria-hidden="true"></span>
+          <button type="button" class="dock-btn toggle-item box-only" data-enc="transparent" aria-pressed="false" title="Kutunun içini göster (I)">İçini göster</button>
+          <button type="button" class="dock-btn toggle-item box-only" id="mount-btn" aria-pressed="false" title="Sabitleme seçilmedi" disabled>Montaj yerleri</button>
+          <button type="button" class="dock-btn toggle-item box-only" data-enc="exploded" aria-pressed="false" title="Parçaları ayır (E)">Patlat</button>
         </div>
       </div>
 
@@ -502,22 +542,51 @@
       </div>
     </main>
 
-    <aside class="review" id="review" aria-labelledby="review-title" tabindex="-1">
+    <!-- Kontrol (Gelişmiş): bulgular ve karar; altında eski aşama panellerinden taşınan üç açılır bölüm -->
+    <aside class="review adv-only" id="review" aria-labelledby="review-title" tabindex="-1">
       <div class="review-head">
-        <h2 id="review-title" tabindex="-1">Tasarım incelemesi</h2>
+        <h2 id="review-title" tabindex="-1">Kontrol</h2>
         <span class="review-phase" id="review-phase"></span>
-        <button type="button" class="icon-btn review-close" id="review-close" aria-label="İnceleme panelini kapat">
+        <button type="button" class="icon-btn review-close" id="review-close" aria-label="Kontrol panelini kapat">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
         </button>
       </div>
-      <div class="review-body" id="review-body">
-        <p class="review-empty muted">Kart yüklendiğinde tasarım kendiliğinden üretilir ve kaynaklı DFM kurallarıyla incelenir. Bulgular, otomatik düzeltmeler ve kullanıcı kararı bekleyen konular burada listelenir.</p>
+      <div class="review-scroll" id="review-scroll">
+        <div class="review-body" id="review-body">
+          <p class="review-empty muted">Kart yüklendiğinde tasarım kendiliğinden üretilir ve kaynaklı DFM kurallarıyla incelenir. Bulgular, otomatik düzeltmeler ve kullanıcı kararı bekleyen konular burada listelenir.</p>
+        </div>
+        <div class="ctl-list">
+          <section class="rv-section ctl" id="ctl-loop">
+            <h3 class="rv-head"><button type="button" class="disc-btn" id="ctl-loop-btn" data-disclosure aria-expanded="false" aria-controls="ctl-loop-body"><span class="disc-chev" aria-hidden="true"></span><span class="rv-title">İnceleme döngüsü</span><span class="ctl-sub" aria-hidden="true">üret → incele → düzelt → yeniden incele</span></button></h3>
+            <div class="rv-body ctl-body" id="ctl-loop-body" hidden>
+              <div id="loop-timeline"></div>
+            </div>
+          </section>
+          <section class="rv-section ctl" id="ctl-solid">
+            <h3 class="rv-head"><button type="button" class="disc-btn" id="ctl-solid-btn" data-disclosure aria-expanded="false" aria-controls="ctl-solid-body"><span class="disc-chev" aria-hidden="true"></span><span class="rv-title">Katı model</span><span class="ctl-sub" aria-hidden="true">OpenCascade (WebAssembly)</span></button></h3>
+            <div class="rv-body ctl-body" id="ctl-solid-body" hidden>
+              <div id="solid-state"></div>
+              <div class="row">
+                <button type="button" class="btn primary" id="generate-btn">Katı modeli oluştur</button>
+                <button type="button" class="btn hidden" id="force-build-btn">Hatalara rağmen oluştur</button>
+              </div>
+              <p class="muted small" id="generate-hint">Katı model, tasarım değiştikten yarım saniye sonra kendiliğinden yeniden oluşturulur. İlk oluşturmada CAD çekirdeği indirilir (tek seferlik).</p>
+            </div>
+          </section>
+          <section class="rv-section ctl" id="ctl-final">
+            <h3 class="rv-head"><button type="button" class="disc-btn" id="ctl-final-btn" data-disclosure aria-expanded="false" aria-controls="ctl-final-body"><span class="disc-chev" aria-hidden="true"></span><span class="rv-title">Son inceleme</span><span class="ctl-sub" aria-hidden="true">katı model doğrulaması</span></button></h3>
+            <div class="rv-body ctl-body" id="ctl-final-body" hidden>
+              <div id="final-review"></div>
+              <div id="treat-final"></div>
+            </div>
+          </section>
+        </div>
       </div>
     </aside>
   </div>
 
   <footer class="statusbar" id="statusbar">
-    <div class="pipeline" id="pipeline" aria-label="İşlem durumu"><span class="muted">Kart bekleniyor</span></div>
+    <div class="pipeline adv-only" id="pipeline" aria-label="İşlem durumu"><span class="muted">Kart bekleniyor</span></div>
     <div class="sb-msg" id="sb-msg" role="status" aria-live="polite"></div>
   </footer>
 
@@ -615,10 +684,21 @@
     <div class="help-body">
       <section>
         <h3 class="sub-title">Tasarım akışı</h3>
-        <p>Sol çubuktaki yedi aşama sırayla işler. <b>Kart</b> aşamasında STEP analiz edilir; <b>Gereksinimler</b> aşamasında süreç, malzeme, IP seviyesi ve kutunun sabitlenmesi seçilir. En yüksek çalışma sıcaklığı girilirse seçili malzemenin sürekli kullanım sıcaklığıyla karşılaştırılır; yetmiyorsa incelemede hata olarak listelenir ve bu süreçte uygun malzeme önerilir.
-          <b>Tasarım</b> ölçüleri kural setinden üretir. Her değişiklikten sonra <b>İnceleme döngüsü</b> çalışır; son değişiklikten yarım saniye sonra (döngüde açık hata yoksa) <b>Katı model</b> yeniden oluşturulmaya başlar (oluşturma birkaç saniye sürer) ve
-          <b>Son inceleme</b> katı modelde gerçekten uygulanan kenar işlemlerini ve kalıp açısını doğrular. <b>Çıktılar</b> ancak model güncel olduğunda indirilebilir.</p>
-        <p>Her aşamanın simgesi durumunu gösterir: <span class="lvl-inline ok">✓ tamam</span>, <span class="lvl-inline warn">! uyarı var</span>, <span class="lvl-inline error">× hata var</span>; numara henüz çalışmamış aşamayı gösterir. Dar ekranda aşama adları çubuğun altında, seçili aşama için yazılır.</p>
+        <p>Üst çubuktaki üç adım sırayla izlenir; adımlar arasında serbestçe gidilir. <b>Kart</b> adımında STEP dosyası okunur: kart ölçüsü, bileşen yükseklikleri, montaj delikleri ve kenardaki konnektörler. <b>Üretim ve sabitleme</b> adımında üretim yöntemi, malzeme, kutunun sabitlenmesi (yeni kartta dört kulak, M4) ve ortam seçilir.
+          Gelişmiş görünümde en yüksek çalışma sıcaklığı da girilebilir: seçili malzemenin sürekli kullanım sıcaklığıyla karşılaştırılır; yetmiyorsa hata olarak listelenir ve bu süreçte uygun malzeme önerilir.
+          <b>Kutuyu tasarla</b> kalan kararları kurallardan verir (kapak bağlantısı, vidalar, kullanılacak montaj delikleri, port biçimleri, kulak duvarı ve sayısı) ve <b>Kutu</b> adımını açar; sonuç tek “Geri al” ile döner.</p>
+        <p><b>Kutu</b> adımının başlığı kutunun durumunu, çipler kararların özetini yazar. Kontrol listesi kartın sığdığını, toleransları ve montaj yerlerini cevaplar; sorunlu satırda düzeltme düğmesi ya da <b>Gelişmiş'te düzenle</b> bulunur, <b>Göster</b> ilgili yeri 3B görünümde gösterir.
+          Her değişiklikten sonra tasarım yeniden incelenir; açık hata yoksa yarım saniye sonra katı model yeniden oluşturulur (birkaç saniye sürer). Alt çubuktaki <b>STL indir</b> (3B baskıda gövde, kapak ve varsa DIN klipsi tek ZIP'te) ya da <b>STEP indir</b> (CNC ve enjeksiyonda), <b>Teknik resim</b> ve <b>Diğer dosyalar</b> menüsündeki model dosyaları ancak model güncelken indirilir; kapalıyken nedeni düğmenin altında yazar. Malzeme listesi (BOM) ve analiz raporu modeli beklemez.</p>
+        <p>Adım çubuğundaki simge adımın durumunu gösterir: <span class="lvl-inline ok">✓ tamam</span>, <span class="lvl-inline warn">! uyarı var</span>, <span class="lvl-inline error">× hata var</span>; numara henüz tamamlanmamış ya da çalışan adımı gösterir. Dar ekranda seçili adımın adı çubuğun altında yazılır.</p>
+      </section>
+      <section>
+        <h3 class="sub-title">Temel ve Gelişmiş</h3>
+        <p>Üst çubuktaki <b>Temel | Gelişmiş</b> seçimi yalnızca neyin gösterildiğini değiştirir; tasarım, geri alma geçmişi ve seçili adım aynı kalır. Seçim bu tarayıcıda hatırlanır; ilk açılışta Temel gelir.</p>
+        <ul class="plain">
+          <li><b>Temel</b>: her adımda temel kararlar; 3. adımda durum başlığı, kontrol listesi ve indirme. Görünüm çubuğunda İçini göster, Montaj yerleri ve Patlat bulunur.</li>
+          <li><b>Gelişmiş</b>: ek olarak kartın ayrıntılı özeti ve bileşen tablosu; malzeme özellikleri, tam malzeme listesi, sıcaklık gereksinimi, kapak malzemesi, tüm IP sınıfları ve sabitleme ayrıntıları; 3. adımda Anında tasarım raporu ve ayrıntı kartları (ölçüler, kartın tutulması, kapak bağlantısı, port açıklıkları, panel elemanları, toleranslar, dosyalar ve rapor); sağda bulguları, inceleme döngüsünü, katı modeli ve son incelemeyi gösteren <b>Kontrol</b> paneli; Toolbox; görünüm çubuğunda kılavuz, gövde, kapak ve PCB düğmeleri.</li>
+        </ul>
+        <p>Temel'de düzeltmesi olmayan bir bulgunun satırındaki <b>Gelişmiş'te düzenle</b>, Gelişmiş'e geçip ilgili kartı açar ve odaklar. 3B görünümün sağ üstündeki durum etiketi Temel'de kontrol listesine, Gelişmiş'te Kontrol paneline götürür.</p>
       </section>
       <section>
         <h3 class="sub-title">İnceleme döngüsü ne yapar?</h3>
@@ -640,7 +720,7 @@
       </section>
       <section>
         <h3 class="sub-title">Port açıklıkları</h3>
-        <p><b>Tasarım → Port açıklıkları</b> kartı duvardan geçen ya da duvara dayalı bileşenleri listeler; her satırda açıklık açılır ya da kapatılır, tipi (pencere, çentik, içeri al) seçilir. <b>Ayarla</b> düzeltme alanlarını açar:
+        <p>Gelişmiş görünümde <b>Kutu → Port açıklıkları</b> kartı duvardan geçen ya da duvara dayalı bileşenleri listeler; her satırda açıklık açılır ya da kapatılır, tipi (pencere, çentik, içeri al) seçilir. <b>Ayarla</b> düzeltme alanlarını açar:
           <b>Ek pay</b> açıklığı kural boşluğunun üstüne her yanda büyütür (0–10 mm); <b>Fiş eni</b> ve <b>Fiş yüksekliği</b> karşı fişin gövdesidir (kılıf; boş bırakılırsa konnektör kesiti); <b>Fiş kaydır</b> fişin merkezini konnektör merkezinden kaydırır (±30 mm).
           Açıklık her zaman konnektör kesitiyle fiş gövdesinin birleşimini kapsar, konnektörden küçük olmaz. Konnektörün ön yüzü duvarın içinde kalıyorsa (PORT-RECESS) bulgudaki <b>Fiş ölçüsü gir</b> bu alanları açar; fiş ölçüsü girilince bulgu bilgiye döner.</p>
         <p>Otomatik bulunmayan bir bileşen için listenin altındaki <b>Açıklık ekle</b> kullanılır: bileşen (duvara uzaklığıyla) ve duvar (varsayılan en yakın) seçilir; açıklık bileşenin o duvara izdüşümüne göre açılır. Elle eklenen açıklık <b>Kaldır</b> ile silinir. Düzeltmeler geri al / yinele, proje dosyasına ve rapora girer.</p>
@@ -698,13 +778,15 @@
           <tr><td><kbd>F</kbd></td><td>Modeli ekrana sığdır</td></tr>
           <tr><td><kbd>1</kbd>…<kbd>6</kbd></td><td>Ön, arka, sol, sağ, üst, alt</td></tr>
           <tr><td><kbd>G</kbd></td><td>Kılavuzları aç/kapat</td></tr>
+          <tr><td><kbd>I</kbd></td><td>İçini göster: kutuyu saydam yap (kutu varken)</td></tr>
+          <tr><td><kbd>M</kbd></td><td>Montaj yerlerini vurgula (sabitleme seçiliyken)</td></tr>
           <tr><td><kbd>E</kbd></td><td>Patlatılmış görünüş (katı model varken)</td></tr>
           <tr><td><kbd>T</kbd></td><td>Toolbox</td></tr>
           <tr><td><kbd>Ctrl</kbd> + <kbd>Z</kbd></td><td>Geri al (yazı alanı dışında)</td></tr>
           <tr><td><kbd>Ctrl</kbd> + <kbd>Y</kbd> · <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd></td><td>Yinele</td></tr>
           <tr><td><kbd>Ctrl</kbd> + <kbd>S</kbd></td><td>Projeyi kaydet (.ikra.json)</td></tr>
           <tr><td><kbd>Ctrl</kbd> + <kbd>O</kbd></td><td>STEP ya da proje aç</td></tr>
-          <tr><td><kbd>↑</kbd> <kbd>↓</kbd> · <kbd>←</kbd> <kbd>→</kbd></td><td>Aşama çubuğunda ve seçim gruplarında seçenekler arasında gezinme</td></tr>
+          <tr><td><kbd>↑</kbd> <kbd>↓</kbd> · <kbd>←</kbd> <kbd>→</kbd></td><td>Seçim gruplarında (Temel | Gelişmiş, üretim yöntemi, malzeme, sabitleme, ortam) seçenekler arasında gezinme ve seçme; açık menüde öğeler arasında gezinme. Adım çubuğunda adımlar arasında <kbd>Tab</kbd> ile geçilir.</td></tr>
           <tr><td><kbd>Esc</kbd></td><td>Pencereyi ya da açılır menüyü kapat</td></tr>
         </table>
       </section>

@@ -76,14 +76,22 @@ export function planMount(ctx) {
     const layout = (axis) => {
       const along = 1 - axis;
       const straight = (along === 0 ? outer.L : outer.W) / 2 - rOut; // düz duvar yarı boyu
-      const notes = [];
+      const notes = []; // [düzey, metin, düzeltme]
       let offs = [0];
       if (m.count !== 2) {
         const a = straight - w / 2 - 0.5;
-        if (a < w / 2 + 2) notes.push(['warn', `Duvar dört kulak için kısa (düz kısım ${f(2 * straight)} mm); her duvara bir kulak kondu.`]);
-        else offs = [-a, a];
+        if (a < w / 2 + 2) {
+          notes.push(['warn', `Duvar dört kulak için kısa (düz kısım ${f(2 * straight)} mm); her duvara bir kulak kondu.`,
+            { key: 'mountCount', value: 2, label: '2 kulak (duvar ortasında)' }]);
+        } else offs = [-a, a];
       }
-      if (w / 2 > straight + 1e-6) notes.push(['warn', `Kulak genişliği (${f(w)} mm) duvarın düz kısmından (${f(2 * straight)} mm) büyük; köşe radyüsüne biner.`]);
+      if (w / 2 > straight + 1e-6) {
+        // Bir küçük vida kulağı daraltır (baş ve pul çapı); en küçük boyda (M3) düzeltme yok
+        const si = MOUNT_SIZES.indexOf(m.size);
+        const smaller = si > 0 ? MOUNT_SIZES[si - 1] : null;
+        notes.push(['warn', `Kulak genişliği (${f(w)} mm) duvarın düz kısmından (${f(2 * straight)} mm) büyük; köşe radyüsüne biner.`,
+          smaller ? { key: 'mountSize', value: smaller, label: `${smaller} montaj vidası` } : null]);
+      }
       const ears = [];
       for (const dir of [-1, 1]) {
         const wallOut = center[axis] + dir * (axis === 0 ? outer.L : outer.W) / 2;
@@ -120,7 +128,7 @@ export function planMount(ctx) {
       L = kx[0] !== ky[0] ? (kx[0] < ky[0] ? lx : ly) : kx[1] !== ky[1] ? (kx[1] < ky[1] ? lx : ly) : (outer.W <= outer.L ? lx : ly);
     }
     const axis = L.axis;
-    for (const [lv, tx] of L.notes) add(lv, tx, null, 'MNT-EARS');
+    for (const [lv, tx, fx] of L.notes) add(lv, tx, fx || null, 'MNT-EARS');
     out.ears = L.ears;
     for (const ear of L.ears) out.holes.push({ x: ear.hx, y: ear.hy, d, slot, slotAxis: ear.along, kind: 'ear' });
     const P = e + w / 2;

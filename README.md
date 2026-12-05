@@ -11,23 +11,41 @@ inceleme modülü tarafından değerlendirilir, güvenli düzeltmeler küçük b
 katı model olarak sunulur. Algoritmanın ayrıntısı [docs/TASARIM-ALGORITMASI.md](docs/TASARIM-ALGORITMASI.md),
 kuralların dayandığı kaynaklar [docs/KAYNAKLAR.md](docs/KAYNAKLAR.md) belgesindedir.
 
-Sol aşama çubuğu akışı yedi adımda gösterir; her aşamanın simgesi durumunu verir (✓ tamam, ! uyarı, × hata, numara: henüz çalışmadı):
+Üst çubuktaki adım çubuğu akışı üç adımda gösterir. Her adımın simgesi durumunu verir: ✓ tamam, ! uyarı, × hata; numara, adımın henüz tamamlanmadığını gösterir. Adımlar arasında serbestçe gidilir.
 
-| Aşama | Ne olur |
+| Adım | Ne olur |
 |---|---|
-| 1 Kart | STEP analiz edilir: PCB, bileşen yükseklikleri, montaj delikleri, kenardaki konnektörler |
-| 2 Gereksinimler | Üretim yöntemi ve malzeme (FDM'de varsayılan PETG), isteğe bağlı en yüksek çalışma sıcaklığı (malzemenin sürekli kullanım sıcaklığı yetmezse inceleme hatası, uygun malzeme önerisiyle), kapak malzemesi, IP seviyesi, kutunun sabitlenmesi; kalan kesikli kararları üst çubuktaki **Anında tasarım** düğmesi verir (V2.5) |
-| 3 Tasarım (otomatik) | Ölçüler kural setinden üretilir: kartın tutulması, kapak bağlantısı, port açıklıkları, panel elemanları; ayrıntılarda parametreler ve toleranslar |
-| 4 İnceleme döngüsü | Kaynaklı kural kataloğuyla inceleme; yalnızca değeri artıran güvenli sayısal düzeltmeler uygulanıp yeniden incelenir; turlar, düzeltmeler, reddedilen denemeler ve durma nedeni zaman çizelgesinde |
-| 5 Katı model | OpenCascade ile gövde, kapak ve (varsa) DIN klipsi; kenar işlemleri ve kalıp çıkma açısı dahil; düzenlemeden yarım saniye sonra kendiliğinden yeniden oluşturulur |
-| 6 Son inceleme | Katı modelde gerçekten uygulanan radyüs, pah, çıkma açısı ve Boole işlemleri incelemeyle karşılaştırılır; "Kenar işlemleri" tablosu |
-| 7 Final tasarım ve çıktılar | Özet ölçüler, STEP / STL / montaj STEP'i, PDF teknik resim (DFM inceleme raporu paftasıyla), BOM, analiz ve inceleme raporu (JSON) |
+| 1 Kart | STEP analiz edilir: PCB, bileşen yükseklikleri, montaj delikleri, kenardaki konnektörler. |
+| 2 Üretim ve sabitleme | Seçilenler: üretim yöntemi ve malzeme, kutunun sabitlenmesi, ortam (IP).<br>• Varsayılan malzeme: 3B baskıda PETG, CNC'de POM-C, enjeksiyonda ABS.<br>• Yeni kartta sabitleme 4 kulak, M4 gelir.<br>• Gelişmiş'te ayrıca en yüksek çalışma sıcaklığı ve kapak malzemesi girilir. Sıcaklık malzemenin sürekli kullanım sıcaklığını aşarsa inceleme hatası verilir ve uygun malzeme önerilir.<br>• **Kutuyu tasarla**, kalan kesikli kararları verir (Anında tasarım) ve 3. adımı açar. |
+| 3 Kutu | Ölçüler kural setinden üretilir, tasarım incelenir ve katı model oluşturulur.<br>• Başlık kutunun durumunu, çipler kararların özetini gösterir.<br>• Kontrol listesi kartın sığdığını, toleransları ve montaj yerlerini gösterir.<br>• Alt çubuk: **STL indir** (3B baskıda gövde, kapak ve varsa DIN klipsi tek ZIP'te) ya da **STEP indir**; ayrıca **Teknik resim** ve **Diğer dosyalar**. |
 
-**Anında tasarım (V2.5):** üretim yöntemi, malzeme ve gereksinimler seçildikten sonra tek düğmeyle kalan kesikli kararları (montaj delikleri, kapak bağlantısı, geçme kancası, vida tipi / boyutu / boyu / malzemesi, gövde tarafı, kapak geçmesi, kart kenarı tutucu, CNC freze çapı, port biçimi) kendisi verir. Her aday inceleme döngüsünden geçer; hata ve uyarı bırakmayan tasarım, yoksa en az hata, sonra en az uyarı bırakan seçilir; eşitlikte varsayılandan en az sapan kazanır. Kartın tutulması için delik sayısı tabanın altına inmez (4 delikte 3); kilitli ölçüler, elle yazılmış freze çapı, gereksinimler, port girdileri ve muafiyetler değişmez. Sonuç tek adımda uygulanır ve tek "Geri al" ile döner; Tasarım aşamasındaki kutu her kararı nedeniyle, kalan bulguları gerekçeleriyle listeler. Ayrıntılı seçimler yerinde kalır. Algoritma: [docs/TASARIM-ALGORITMASI.md](docs/TASARIM-ALGORITMASI.md) §6.10.
+3. adımın arkasında işlem hattı çalışır; ayrıntıları Gelişmiş görünümün Kontrol panelindedir:
 
-**3B önizleme (V2.6):** "Patlat" (ya da 3B görünüm odaktayken E) parçaları montaj sırasıyla katman katman ayırır: taban yerinde kalır; burç ve aralayıcılar, kart, kart pulu ve vidası, kapak, kapak pulu ve vidası yukarı; alttan vida ve somun ile DIN klipsi aşağı; kare somun yuvasının açıldığı yöne, panel elemanları dışa ayrılır. Geçiş yumuşaktır, patlatılmış hâl ekrana sığmazsa görünüm sığdırılır, bağlantı ve panel elemanlarının montaj yolu kesik çizgiyle gösterilir. Gövde ve kapak seçilen malzemenin varsayılan görünümüyle çizilir: renk, parlaklık, metal ve saydamlık tek tablodan (`web/rules/appearance.json`; doğal renkler kaynaklı olanlarda Ensinger ve Protolabs sayfalarından), üstüne üretim yönteminin yüzeyi: FDM'de kural setinin katman yüksekliğinde katman izi, alüminyumda fırça izi, enjeksiyonda ince kalıp dokusu. Desen yakından görünür, uzaklaştıkça titremeden söner. Ayrı kapak malzemesi seçildiyse kapak kendi görünümünü alır; "Şeffaf" açıkken iki parça da saydamlaşır. Görünüm ve patlatma yalnızca görseldir; katı modele, teknik resme ve hesaplara girmez. **Anında tasarım** düğmesi üst çubuktadır ve kart yüklenince kullanılabilir.
+- **İnceleme döngüsü:** kaynaklı kural kataloğuyla inceleme. Yalnızca değeri artıran güvenli sayısal düzeltmeler uygulanır ve tasarım yeniden incelenir. Turlar, düzeltmeler, reddedilen denemeler ve durma nedeni zaman çizelgesindedir.
+- **Katı model:** OpenCascade ile gövde, kapak ve (varsa) DIN klipsi; kenar işlemleri ve kalıp çıkma açısı dahil. Düzenlemeden yarım saniye sonra kendiliğinden yeniden oluşturulur.
+- **Son inceleme:** katı modelde gerçekten uygulanan radyüs, pah, çıkma açısı ve Boole işlemleri incelemeyle karşılaştırılır; "Kenar işlemleri" tablosu.
+- **Çıktılar:** Gelişmiş'te "Dosyalar ve rapor" kartındadır:
+  - özet ölçüler;
+  - STEP, STL ve montaj STEP'i;
+  - PDF teknik resim (DFM inceleme raporu paftasıyla);
+  - BOM;
+  - analiz ve inceleme raporu (JSON).
 
-**Tasarım incelemesi paneli** (sağda; 1200 px altında çekmece):
+**Arayüz (V2.7):** Yedi aşama üç adıma indi.
+
+- **Üç tıkla dosya.** Örnek kart yüklendikten sonra Temel görünümde kulaklı kutunun dosyası alınır: "Devam et" → "Kutuyu tasarla" → "STL indir".
+- **Temel | Gelişmiş.** Üst çubuktaki seçim yalnızca neyin gösterildiğini değiştirir ve tarayıcıda hatırlanır. Tasarım, geri alma geçmişi ve seçili adım değişmez.
+- **Temel'de 3. adım** durum başlığını, karar çiplerini ve üç cevaplı kontrol listesini gösterir: kart sığıyor mu, toleranslar, montaj yerleri. Sorunlu satırda düzeltme, "Göster" ya da "Gelişmiş'te düzenle" bulunur.
+- **Gelişmiş'te** tüm ayrıntı kartları ve sağda Kontrol paneli vardır.
+- **Kulaklar.** Yeni kartta sabitleme 4 kulak, M4 gelir. Anında tasarım, bir kural uyarısı gerektirirse kulak sayısını ve montaj vidasını da değiştirir: duvar kısaysa 2 kulak, kulak köşe radyüsüne biniyorsa bir küçük vida.
+- **3B görünüm.** "İçini göster" (I) ve "Montaj yerleri" (M) düğmeleri eklendi; sağ üstte kutunun durum etiketi var.
+- **ZIP.** 3B baskıda birincil indirme gövde, kapak ve varsa DIN klipsi STL'lerini tek, sıkıştırmasız ZIP'te verir.
+
+**Anında tasarım (V2.5):** üretim yöntemi, malzeme ve gereksinimler seçildikten sonra tek düğmeyle kalan kesikli kararları (montaj delikleri, kapak bağlantısı, geçme kancası, vida tipi / boyutu / boyu / malzemesi, gövde tarafı, kapak geçmesi, kart kenarı tutucu, CNC freze çapı, port biçimi) kendisi verir. Her aday inceleme döngüsünden geçer; hata ve uyarı bırakmayan tasarım, yoksa en az hata, sonra en az uyarı bırakan seçilir; eşitlikte varsayılandan en az sapan kazanır. Kartın tutulması için delik sayısı tabanın altına inmez (4 delikte 3); kilitli ölçüler, elle yazılmış freze çapı, gereksinimler, port girdileri ve muafiyetler değişmez. Sonuç tek adımda uygulanır ve tek "Geri al" ile döner; Gelişmiş görünümde 3. adımdaki rapor her kararı nedeniyle, kalan bulguları gerekçeleriyle listeler. Ayrıntılı seçimler yerinde kalır. Algoritma: [docs/TASARIM-ALGORITMASI.md](docs/TASARIM-ALGORITMASI.md) §6.10.
+
+**3B önizleme (V2.6):** "Patlat" (ya da 3B görünüm odaktayken E) parçaları montaj sırasıyla katman katman ayırır: taban yerinde kalır; burç ve aralayıcılar, kart, kart pulu ve vidası, kapak, kapak pulu ve vidası yukarı; alttan vida ve somun ile DIN klipsi aşağı; kare somun yuvasının açıldığı yöne, panel elemanları dışa ayrılır. Geçiş yumuşaktır, patlatılmış hâl ekrana sığmazsa görünüm sığdırılır, bağlantı ve panel elemanlarının montaj yolu kesik çizgiyle gösterilir. Gövde ve kapak seçilen malzemenin varsayılan görünümüyle çizilir: renk, parlaklık, metal ve saydamlık tek tablodan (`web/rules/appearance.json`; doğal renkler kaynaklı olanlarda Ensinger ve Protolabs sayfalarından), üstüne üretim yönteminin yüzeyi: FDM'de kural setinin katman yüksekliğinde katman izi, alüminyumda fırça izi, enjeksiyonda ince kalıp dokusu. Desen yakından görünür, uzaklaştıkça titremeden söner. Ayrı kapak malzemesi seçildiyse kapak kendi görünümünü alır; "Şeffaf" açıkken iki parça da saydamlaşır. Görünüm ve patlatma yalnızca görseldir; katı modele, teknik resme ve hesaplara girmez. V2.7'de Anında tasarım 2. adımın **Kutuyu tasarla** düğmesine taşındı.
+
+**Kontrol paneli** (Gelişmiş görünüm; sağda, 1200 px altında çekmece):
 - Karar bandı: **Hazır** (hata ve uyarı yok), **Uyarılarla hazır**, **Üretime uygun değil** (en az bir açık hata; teknik resimdeki DFM paftasında "ÜRETİME UYGUN DEĞİL"); katı modelden önce "ön inceleme",
   sonra "son inceleme" (birleşik karar)
 - Döngü günlüğü: tur sayısı, otomatik düzeltme sayısı ve durma nedeni (yakınsadı, kullanıcı kararı gerekiyor, tur sınırı, salınım, ilerleme yok)
@@ -65,9 +83,9 @@ indirmeden önce açık hatalar listelenip onay istenir. Alttaki durum çubuğu 
 
 **Kullanım kolaylıkları:** 50 adımlı geri al / yinele (`Ctrl+Z`, `Ctrl+Y`, `Ctrl+Shift+Z`; yazı alanında değil),
 "Geri al" düğmeli bildirimler, kaydedilmemiş tasarımda dosya değiştirmeden önce onay, açık / koyu / sistem teması,
-WCAG 2.2 AA renk ve odak belirteçleri, zorlanmış renk modu, klavyeyle tam kullanım (aşama çubuğu ve seçim gruplarında ok tuşları).
+WCAG 2.2 AA renk ve odak belirteçleri, zorlanmış renk modu, klavyeyle tam kullanım (seçim gruplarında ve menülerde ok tuşları; WAI-ARIA APG radyo grubu ve menü düğmesi desenleri).
 
-## Şu anki durum: V2.6 (kaynaklı DFM incelemesi ve düzeltme döngüsü + anında tasarım: uyarısız kararları kendisi seçer + katmanlı patlatma ve malzemeye göre 3B görünüm + geçmeli kapak: kanca kolu, duvar penceresi, takma ve sökme kuvveti + port düzeltme: ek pay, fiş gövdesi, elle açıklık + Toolbox: 18 vida tipi, Phillips / Pozidriv, eski DIN karşılıkları + malzeme kütüphanesi + proje dosyası + kutunun sabitlenmesi + kapak malzemesi + kart kenarı tutucu + DIN ray klipsi)
+## Şu anki durum: V2.7 (üç adımlı arayüz, Temel ve Gelişmiş görünüm, kontrol listesi ve tek tıkla STL ZIP'i + kaynaklı DFM incelemesi ve düzeltme döngüsü + anında tasarım: uyarısız kararları kendisi seçer, kulak sayısı ve montaj vidası dahil + katmanlı patlatma ve malzemeye göre 3B görünüm + geçmeli kapak: kanca kolu, duvar penceresi, takma ve sökme kuvveti + port düzeltme: ek pay, fiş gövdesi, elle açıklık + Toolbox: 18 vida tipi, Phillips / Pozidriv, eski DIN karşılıkları + malzeme kütüphanesi + proje dosyası + kutunun sabitlenmesi + kapak malzemesi + kart kenarı tutucu + DIN ray klipsi)
 
 **Analiz**
 - STEP (.step / .stp) yükleme: dosya seçme ya da sürükle-bırak
@@ -383,6 +401,7 @@ Dişli burçlar `web/rules/toolbox/inserts.json`: insert varyantları (boy, dı�
 | V2.4 | Geçme kancası takma ve sökme kuvveti: kol eğme kuvveti ve W = P·(μ + tan α)/(1 − μ·tan α) (Bayer), sürtünme katsayısı malzeme çiftine göre (Bayer Tablo 3), kalıcı kancada kendiliğinden kilitlenme; 24 plastik kural dosyasına kaynaklı çekme modülü; kuvvet kanca seçeneklerinde, inceleme bulgusunda ve teknik resim notunda; 1 yeni kural (136) |
 | **V2.5** | Anında tasarım: üretim yöntemi ve gereksinimlerden sonra kesikli kararlar (montaj delikleri, kapak bağlantısı, vida, gövde tarafı, freze çapı, port biçimi) belirlenimci en iyi önce aramasıyla verilir; hatasız ve uyarısız tasarım, yoksa en az hatalı ve uyarılı olan tek geri alınabilir adımda uygulanır; kararlar nedenleriyle, kalan bulgular gerekçeleriyle raporlanır; kilitler, elle yazılmış freze çapı, gereksinimler, port girdileri ve muafiyetler korunur. Yeni düzeltme seçenekleri: FAS-HEAD-CLEAR (başı sığan vida boyutu, deliği kullanmamak), CNC-POCKET-DEPTH uyarısı (oranı 4 × Ø'ye indiren standart freze), RF-KEEPOUT-METAL (plastik vida ve deliği kullanmamak birlikte); kural sayısı aynı (136) |
 | **V2.6** | 3B önizleme: katmanlı patlatılmış görünüş (montaj sırasıyla burç ve aralayıcı, kart, pul ve vidalar, kapak; alttan elemanlar ve DIN klipsi aşağı; kare somun ve panel elemanları yana; yumuşak geçiş, sığdırma, kesik montaj yolu, E kısayolu); malzemeye göre görünüm (renk, parlaklık, metal, saydamlık; FDM katman izi, fırçalanmış alüminyum, kalıp dokusu; ayrı kapak malzemesi kendi görünümüyle); Anında tasarım üst çubukta birincil düğme; muhafaza "Göster" vurgusu Escape ile hemen kalkar; kural sayısı aynı (136) |
+| **V2.7** | Arayüz yenileme: yedi aşama üç adıma (Kart, Üretim ve sabitleme, Kutu); Temel ve Gelişmiş görünüm (tarayıcıda hatırlanır); 3. adımda durum başlığı, karar çipleri, kontrol listesi (kart sığıyor, toleranslar, montaj yerleri) ve tek birincil indirme (3B baskıda STL'ler tek ZIP'te, diğerlerinde STEP); Gelişmiş'te sağda Kontrol paneli; yeni kartta 4 kulak, M4; Anında tasarım kulak sayısını ve montaj vidasını da seçer; 3B'de İçini göster (I), Montaj yerleri (M) ve durum etiketi; kapalı menü öğeleri odaklanabilir (WAI-ARIA APG); kural sayısı aynı (136) |
 
 ## Yerelde çalıştırma
 
@@ -410,13 +429,17 @@ web/                  Yayınlanan statik site
   index.html
   css/style.css
   js/main.js          Arayüz akışı
+  js/ui-mode.js       Görünüm düzeyi (Temel / Gelişmiş): okuma ve yazma (saf fonksiyonlar)
+  js/steps.js         Üç adım: adım modeli ve durumu, eski aşamaların karşılığı, 2. adımın seçim kartları, karar çipleri (saf fonksiyonlar)
+  js/checklist.js     3. adımın durum başlığı ve kontrol listesi (saf fonksiyonlar)
+  js/zip.js           Sıkıştırmasız ZIP yazıcı (STL'ler tek dosyada), CRC-32 ve dosya adı temizleme
   js/step-worker.js   STEP okuma (Web Worker, occt-import-js)
   js/step-names.js    Düzleştirilmiş montajlarda gövde adlarını kurtarma
   js/analysis.js      PCB / bileşen analizi (saf fonksiyonlar)
   js/holes.js         Montaj deliği tespiti (B-rep yüzlerine çember uydurma)
   js/ports.js         Port açıklığı tespiti (ağların duvar düzlemindeki kesiti)
   js/design.js        Muhafaza ölçüleri ve DFM kontrolleri (saf fonksiyonlar)
-  js/design-ui.js     Gereksinim ve tasarım panelleri, inceleme paneli, durum makinesi, katı model, çıktı kapısı, geri al
+  js/design-ui.js     2. ve 3. adımın panelleri, kontrol listesi, Kontrol paneli, durum makinesi, katı model, çıktı kapısı, geri al
   js/dfm/             Kural kataloğu (catalog.js), inceleme (review.js), tasarım döngüsü (loop.js), anında tasarım (instant.js)
   js/treat.js         Kenar işlemi ve kalıp çıkma açısı politikası (saf fonksiyon)
   js/cad-worker.js    Katı model üretimi, STEP/STL çıktısı, teknik resim izdüşümleri (Web Worker, replicad)

@@ -39,9 +39,13 @@ import { defaultParams, libraryTypes, usesTapOverrun, hexCornerFit, computeDesig
 import { treatmentFor, nutMaxTool, nutDogboneR, cncToolDiameter, concaveMinR, lidTubeDraft, stdCutterAtMost, bossRoot, cncDepthMachinable, stdCutterForDepth, cncCornerLimits } from '../js/treat.js';
 import * as fitsMod from '../js/fits.js';
 import { SNAP_STRAIN, SNAP_FALLBACK, snapAllow, armStrain, armLength, SNAP_FRICTION, SNAP_FRICTION_ROW, snapFriction, armForce, snapForce } from '../js/snap.js';
-import { runInstant, minHolesKept, applyMove, instantBase, instantCost, instantPorts, instantOptions, INSTANT_KEYS } from '../js/dfm/instant.js';
+import { runInstant, minHolesKept, applyMove, instantBase, instantCost, instantPorts, instantOptions, INSTANT_KEYS, specKey } from '../js/dfm/instant.js';
 import { explodeLayout, explodeGap } from '../js/explode.js';
 import { appearanceFor, checkAppearanceTable } from '../js/appearance.js';
+import { UI_MODE_KEY, UI_MODES, readUiMode, writeUiMode } from '../js/ui-mode.js';
+import { STEPS, STEP_LABELS, stepOfStage, stepStatus, PROCESS_CARDS, envCards, defaultMaterialId, materialChoices, materialSummary, summaryChips, boardFacts } from '../js/steps.js';
+import { FIT_RULES, fixList, canShowFinding, plainText, boxStatus, buildChecklist } from '../js/checklist.js';
+import { crc32, zipStore, safeStem } from '../js/zip.js';
 
 const results = [];
 const check = (name, pass, detail = '') => results.push({ name, pass: !!pass, detail: String(detail).slice(0, 600) });
@@ -134,6 +138,21 @@ const opts = (extra = {}) => ({
   insertSpec: { type: 'auto', variant: 'auto', nut: 'iso4032', standoff: 'hex-ff', standoffMat: 'auto' },
   panelParts: [], fits: { lid: 'normal', screw: 'normal' }, mount: { type: 'none' }, edgeHold: 'auto', encloseOverrides: new Map(), ...extra,
 });
+// V2.7: yeni kartta ilk tasarımın sabitlemesi (design-ui state.mount başlangıcı)
+const EARS = { type: 'ears', size: 'M4', count: 4, axis: 'auto', hole: 'round' };
+// V2.7: yalnız karttan oluşan analiz: L × W × 1,6 mm, köşelerden 3,5 mm'de Ø3,2 montaj delikleri, bileşen yok
+const boardOf = (L, W) => {
+  const box = { min: [0, 0, 0], max: [L, W, 1.6] };
+  return {
+    ...analysis,
+    parts: [{ id: 0, name: 'TEST_PCB', meshIdx: [0], box, isBoard: true, edges: [] }],
+    meshBoxes: [box],
+    board: { ...analysis.board, box, length: L, width: W },
+    maxAbove: { value: 0, partId: null, name: '' },
+    maxBelow: { value: 0, partId: null, name: '' },
+    holes: [[3.5, 3.5], [L - 3.5, 3.5], [3.5, W - 3.5], [L - 3.5, W - 3.5]].map(([x, y]) => ({ x, y, d: 3.2, mount: true })),
+  };
+};
 const rulesFor = async (id) => getJson(`../rules/${id}.json`);
 const STOPS = ['converged', 'max-iter', 'oscillation', 'stalled', 'needs-user'];
 const ip67 = sealing.levels.find((l) => l.id === 'IP67');
@@ -1600,6 +1619,43 @@ for (const [rid, extra] of cases) {
   const rT = await runInstant(ctxOf(anTwo, petg));
   check('v25: iki delikte baş engelli: en az 3 delik korunur, biri bırakılır, diğerinin uyarısı kalır',
     rT.spec.holes.length === 3 && !rT.solved && rT.after.warns === 1 && rT.remaining[0]?.rule === 'FAS-HEAD-CLEAR' && notWorse(rT), desc(rT));
+
+  // ---------- V2.7 Kulak sayısı ve montaj vidası (mount.js düzeltmeleri, Anında tasarım kararları) ----------
+  const earWarns = (an, mount) => runDesignLoop(an, petg, { userParams: {} }, opts({ mount })).findings
+    .filter((fd) => fd.rule === 'MNT-EARS' && fd.level === 'warn');
+  const shortW = earWarns(boardOf(80, 20), EARS);
+  check('v27: kısa duvar uyarısı 2 kulak düzeltmesi taşır', shortW.some((fd) => fd.text.startsWith('Duvar dört kulak için kısa') &&
+    fd.fix?.key === 'mountCount' && fd.fix.value === 2 && fd.fix.label === '2 kulak (duvar ortasında)'), shortW.map((fd) => fd.text).join(' | '));
+  // Kart genişliği taraması: W4 = M4'te "Kulak genişliği" uyarısı çıkan, M3'te çıkmayan; W3 = M3'te de çıkan (ön koşullar aynı denetimde)
+  const wide = (W, size) => earWarns(boardOf(80, W), { ...EARS, size }).find((fd) => fd.text.startsWith('Kulak genişliği'));
+  const Ws = Array.from({ length: 41 }, (_, i) => 8 + i * 0.5);
+  const W4 = Ws.find((W) => wide(W, 'M4') && !wide(W, 'M3'));
+  const W3 = Ws.find((W) => wide(W, 'M3'));
+  const w4 = W4 && wide(W4, 'M4');
+  const w5 = W4 && wide(W4, 'M5');
+  check('v27: köşeye binen kulak bir küçük vida düzeltmesi taşır; M3\'te düzeltme yok',
+    !!W4 && !!W3 && w4.fix?.key === 'mountSize' && w4.fix.value === 'M3' && w4.fix.label === 'M3 montaj vidası' &&
+    (!w5 || (w5.fix?.key === 'mountSize' && w5.fix.value === 'M4' && w5.fix.label === 'M4 montaj vidası')) && !wide(W3, 'M3').fix,
+    `W4 ${W4}, W3 ${W3}: ${w4?.text || '-'}`);
+  const cE = (an) => ctxOf(an, petg, { ctx: { options: opts({ mount: EARS }) } });
+  const cK = cE(analysis);
+  const bE = instantBase(cK);
+  check('v27: kulak sayısı ve vida: anahtarlar, hamle, bedel, specKey, seçenekler',
+    INSTANT_KEYS.includes('mountCount') && INSTANT_KEYS.includes('mountSize') && bE.mountCount === null && bE.mountSize === null &&
+    applyMove(cK, bE, { key: 'mountCount', value: 2 })?.mountCount === 2 && applyMove(cK, bE, { key: 'mountCount', value: '4' })?.mountCount === 4 &&
+    applyMove(cK, bE, { key: 'mountCount', value: 3 }) === null &&
+    applyMove(cK, bE, { key: 'mountSize', value: 'M3' })?.mountSize === 'M3' && applyMove(cK, bE, { key: 'mountSize', value: 'M7' }) === null &&
+    instantCost({ ...bE, mountCount: 2 }, bE) === 1 && instantCost({ ...bE, mountSize: 'M3' }, bE) === 1 &&
+    specKey({ ...bE, mountCount: 2 }) !== specKey(bE) && specKey({ ...bE, mountSize: 'M3' }) !== specKey(bE) &&
+    JSON.stringify(instantOptions(cK, { ...bE, mountCount: 2, mountSize: 'M3' }).mount) === JSON.stringify({ ...EARS, size: 'M3', count: 2 }) &&
+    instantOptions(cK, bE).mount === cK.options.mount,
+    JSON.stringify(instantOptions(cK, { ...bE, mountCount: 2, mountSize: 'M3' }).mount));
+  const rS = await runInstant(cE(boardOf(80, 20)));
+  check('v27: kısa duvarda Anında tasarım 2 kulak seçer ve MNT-EARS uyarısı kalmaz', rS.spec.mountCount === 2 &&
+    !rS.remaining.some((fd) => fd.rule === 'MNT-EARS' && fd.level === 'warn') && mv(rS).some((x) => x.key === 'mountCount' && x.value === 2), desc(rS));
+  const rN = await runInstant(cK);
+  check('v27: çakışmasız kutuda 4 × M4 korunur', rN.spec.mountCount === null && rN.spec.mountSize === null &&
+    runDesignLoop(analysis, petg, { userParams: {} }, instantOptions(cK, rN.spec)).design.mount.info.count === 4, desc(rN));
 }
 
 // ---------- V2.6 Patlatma (explode.js): katman yığını, montaj sırası, çakışmasız ayrılma ----------
@@ -1696,6 +1752,256 @@ for (const [rid, extra] of cases) {
   const missing = { ...apTable, materials: Object.fromEntries(Object.entries(apTable?.materials || {}).filter(([k]) => k !== 'cnc/peek')) };
   const mp = checkAppearanceTable(missing, rIndex);
   check('v26: eksik malzeme kaydı bildirilir', mp.length === 1 && mp[0].includes('cnc/peek'), mp.join('; '));
+}
+
+// ---------- V2.7 Görünüm ve adımlar (ui-mode.js, steps.js) ----------
+{
+  const m = new Map();
+  const st = { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); } };
+  const bozuk = { getItem() { throw new Error('depolama yok'); }, setItem() { throw new Error('depolama yok'); } };
+  check('v27: ui-mode: okuma ve yazma; geçersiz değer, depolama yokluğu ve hatası Temel',
+    UI_MODE_KEY === 'ikra.uiMode' && UI_MODES.join() === 'basic,advanced' &&
+    readUiMode(null) === 'basic' && readUiMode(bozuk) === 'basic' && readUiMode(st) === 'basic' &&
+    writeUiMode(st, 'advanced') === true && m.get('ikra.uiMode') === 'advanced' && readUiMode(st) === 'advanced' &&
+    writeUiMode(st, 'uzman') === false && m.get('ikra.uiMode') === 'advanced' && writeUiMode(bozuk, 'basic') === false &&
+    (m.set('ikra.uiMode', 'x'), readUiMode(st) === 'basic'), [...m.entries()].join(';'));
+
+  const stages = ['kart', 'req', 'design', 'loop', 'solid', 'final', 'output', 'x'].map(stepOfStage);
+  check('v27: eski aşama → adım; adımlar ve adları', stages.join() === 'kart,uretim,kutu,kutu,kutu,kutu,kutu,' &&
+    STEPS.join() === 'kart,uretim,kutu' && STEPS.map((s) => STEP_LABELS[s]).join(' · ') === 'Kart · Üretim ve sabitleme · Kutu', stages.join());
+
+  const ss = (id, o) => stepStatus(id, o);
+  const kutuW = [{ cat: 'kapak', level: 'warn' }];
+  check('v27: adım durumu: kart analizden, üretim REQ kategorilerinden, kutu kalanlardan ve katı model durumundan',
+    ss('kart', {}) === 'pending' && ss('kart', { analysis }) === 'done' &&
+    ss('kart', { analysis: { ...analysis, warnings: [{ level: 'warn', text: 'x' }] } }) === 'warn' &&
+    ss('kart', { analysis: { ...analysis, board: null } }) === 'error' &&
+    ss('uretim', { phase: 'idle' }) === 'pending' &&
+    ss('uretim', { phase: 'built', findings: [{ cat: 'montaj', level: 'warn' }] }) === 'warn' &&
+    ss('uretim', { phase: 'built', findings: [{ cat: 'montaj', level: 'warn', waived: { reason: 'abc' } }] }) === 'done' &&
+    ss('uretim', { phase: 'built', findings: [{ cat: 'genel', level: 'error' }] }) === 'done' &&
+    ss('uretim', { phase: 'built', findings: [{ cat: 'ip', level: 'error' }] }) === 'error' &&
+    ss('uretim', { phase: 'built', findings: [{ rule: 'CNC-NUT-POCKET-TOOL', cat: 'surec', level: 'error' }] }) === 'done' &&
+    ss('kutu', { phase: 'build-error' }) === 'error' && ss('kutu', { phase: 'invalid' }) === 'error' &&
+    ss('kutu', { phase: 'building', findings: kutuW }) === 'run' && ss('kutu', { phase: 'designing' }) === 'run' &&
+    ss('kutu', { phase: 'built', findings: kutuW }) === 'warn' &&
+    ss('kutu', { phase: 'building', findings: [{ rule: 'CNC-NUT-POCKET-TOOL', cat: 'surec', level: 'error' }] }) === 'error' &&
+    ss('kutu', { phase: 'built' }) === 'done' && ss('kutu', { phase: 'idle' }) === 'pending');
+
+  const idx = await getJson('../rules/index.json');
+  const P = (id) => idx.processes.find((p) => p.id === id);
+  const idList = (list) => list.map((x) => x.id).join();
+  const commonOk = idx.processes.map((p) => {
+    const n = p.materials.filter((x) => x.common).length;
+    return n >= 1 && n <= 4 && !!p.materials.find((x) => x.id === defaultMaterialId(p))?.common && p.materials.every((x) => x.title.includes(' — '));
+  });
+  check('v27: index.json: süreç başına 1–4 yaygın malzeme, varsayılan malzeme yaygın, her title " — " içerir', commonOk.every(Boolean),
+    idx.processes.map((p) => `${p.id}: ${p.materials.filter((x) => x.common).map((x) => x.id).join('/')} (varsayılan ${defaultMaterialId(p)})`).join('; '));
+  const mc = (pid, sel) => materialChoices(P(pid), sel);
+  check('v27: malzeme seçimleri: yaygınlar (önce varsayılan), seçili yaygın değilse çipi eklenir, kalanlar "Diğer"',
+    idList(mc('fdm', 'petg').common) === 'petg,pla,abs,asa' && mc('fdm', 'petg').more.length === 4 &&
+    idList(mc('fdm', 'pacf').common) === 'petg,pla,abs,asa,pacf' && mc('fdm', 'pacf').more.length === 3 && !mc('fdm', 'pacf').more.some((x) => x.id === 'pacf') &&
+    idList(mc('cnc', 'pom').common) === 'pom,pc,abs,al6061' && mc('cnc', 'pom').more.length === 11 &&
+    idList(mc('injection', 'abs').common) === 'abs,pcabs' && mc('injection', 'abs').more.length === 0,
+    `${idList(mc('fdm', 'petg').common)} | ${idList(mc('fdm', 'pacf').common)} | ${idList(mc('cnc', 'pom').common)} | ${idList(mc('injection', 'abs').common)}`);
+
+  const chipsA = summaryChips({ process: 'fdm', materialLabel: 'PETG', mount: { type: 'ears', size: 'M4' }, mountCount: 4, sealing: 'none' });
+  const chipsB = summaryChips({ process: 'cnc', materialLabel: 'ABS', mount: { type: 'floor', size: 'M3' }, mountCount: 4, sealing: 'IP65' });
+  const chipsC = summaryChips({ process: 'injection', materialLabel: 'ABS', mount: { type: 'din', size: 'M3' }, mountCount: 2, sealing: 'IP67' });
+  const chipsD = summaryChips({ process: 'fdm', materialLabel: 'PLA', mount: { type: 'none' }, mountCount: 0, sealing: 'IP66' });
+  const facts = boardFacts(analysis);
+  check('v27: süreç kartları, malzeme özeti, ortam kartları, özet çipleri ve kart özeti',
+    PROCESS_CARDS.map((c) => `${c.id}:${c.name}`).join() === 'fdm:3B baskı,cnc:CNC işleme,injection:Enjeksiyon' &&
+    materialSummary('PETG — darbe ve nem dayanımlı, genel amaçlı') === 'darbe ve nem dayanımlı, genel amaçlı' && materialSummary('PETG') === '' &&
+    envCards('IP66').find((c) => c.checked)?.name === 'Dış mekân · IP66' && envCards('IP66').filter((c) => c.checked).length === 1 &&
+    envCards('none').find((c) => c.checked)?.id === 'ic' && envCards('').find((c) => c.checked)?.id === 'ic' &&
+    envCards('IP65').find((c) => c.checked)?.name === 'Dış mekân · IP65' && envCards('IP67').find((c) => c.checked)?.id === 'su' &&
+    envCards('none').map((c) => c.ip).join() === 'none,IP65,IP67' &&
+    chipsA.join(' · ') === '3B baskı · PETG · 4 kulak, M4 · İç mekân' &&
+    chipsB.join(' | ') === 'CNC işleme | ABS | tabandan 4 × M3 | Dış mekân · IP65' &&
+    chipsC.join(' | ') === 'Enjeksiyon | ABS | DIN ray | Su geçirmez · IP67' &&
+    chipsD.join(' | ') === '3B baskı | PLA | Serbest | Dış mekân · IP66' &&
+    JSON.stringify(facts) === JSON.stringify([['Kart', '80 × 50 mm, 1,6 mm'], ['Montaj delikleri', '4 × Ø3,2'],
+      ['En yüksek parça', 'üstte 10 mm, altta 2 mm'], ['Kenar bağlantıları', 'Module_PCB_Antenna']]),
+    `${chipsA.join(' · ')} | ${chipsB.join(' · ')} | ${JSON.stringify(facts)}`);
+}
+
+// ---------- V2.7 Kontrol listesi (checklist.js) ----------
+{
+  const rv = (fs, phase = 'pre') => ({ findings: fs, ...summarize(fs), phase });
+  const open = (fs) => fs.filter((fd) => !fd.waived && (fd.level === 'error' || fd.level === 'warn'));
+  const probs = (c) => c.items.filter((i) => i.kind === 'problem');
+  const ans = (c, id) => c.items.find((i) => i.kind === 'answer' && i.id === id);
+  const sorted = (a) => [...a].sort().join();
+  const loop = (rules, mount) => runDesignLoop(analysis, rules, { userParams: {} }, opts({ mount }));
+  const cl = (L, rules, fs, extra = {}) => buildChecklist({ review: rv(fs), phase: 'built', design: L.design, mount: EARS,
+    materialLabel: rules.label, hasResult: false, ...extra });
+  check('v27: FIT_RULES dondurulmuş, on kural, hepsi katalogda', Object.isFrozen(FIT_RULES) && FIT_RULES.length === 10 && FIT_RULES.every((id) => RULES[id]),
+    FIT_RULES.filter((id) => !RULES[id]).join() || FIT_RULES.join());
+  check('v27: fixList ve canShowFinding',
+    fixList({ fixes: [{ key: 'a' }, { value: 1 }], fix: { key: 'a' } }).length === 1 && fixList({ fix: { key: 'b' } })[0].key === 'b' &&
+    fixList({ fix: { value: 1 } }).length === 0 && fixList(null).length === 0 &&
+    canShowFinding({ focus: { partId: 3 } }, false) === true && canShowFinding({ part: 'lid' }, false) === false &&
+    canShowFinding({ part: 'lid' }, true) === true && canShowFinding({ part: 'clip' }, true) === true &&
+    canShowFinding({ part: 'all' }, true) === false && canShowFinding({}, true) === false);
+  check('v27: plainText katalog kimliklerini atar (parantezli olanı önündeki boşlukla)',
+    plainText('y (GEN-STANDOFF-GAP).') === 'y.' && plainText('a (RF-LOSSY-MATERIAL); b') === 'a; b' &&
+    plainText('takım kuralı (CNC-CORNER-TOOL, tek bulgu) geçerli') === 'takım kuralı (tek bulgu) geçerli' &&
+    plainText('GEN-STANDOFF-GAP kuralı') === 'kuralı' && plainText('CNC-03 ve M3') === 'CNC-03 ve M3' && plainText(null) === '',
+    plainText('takım kuralı (CNC-CORNER-TOOL, tek bulgu) geçerli'));
+
+  const petg = await rulesFor('fdm/petg');
+  const pom = await rulesFor('cnc/pom');
+  const injAbs = await rulesFor('injection/abs');
+  const Lp = loop(petg, EARS);
+  const Lpom = loop(pom, EARS);
+  for (const [rid, r, L] of [['fdm/petg', petg, Lp], ['cnc/pom', pom, Lpom], ['injection/abs', injAbs, loop(injAbs, EARS)]]) {
+    const fs = L.findings;
+    const waivedId = open(fs)[0]?.id;
+    const fs2 = fs.map((fd) => (fd.id === waivedId ? { ...fd, waived: { reason: 'test', date: null } } : fd));
+    const c = cl(L, r, fs);
+    check(`v27: kontrol listesi değişmezleri (${rid}): her açık bulgu tam bir satırda, muaf görünmez, kimlik yok, sayımlar`,
+      sorted(probs(c).flatMap((p) => p.fids)) === sorted(open(fs).map((fd) => fd.id)) &&
+      (!waivedId || !probs(cl(L, r, fs2)).some((p) => p.fids.includes(waivedId))) &&
+      c.items.every((i) => !Object.keys(RULES).some((id) => `${i.title} ${i.text}`.includes(id))) &&
+      c.head.errors === rv(fs).counts.error && c.head.warns === rv(fs).counts.warn &&
+      c.items.filter((i) => i.kind === 'answer').map((i) => i.id).join() === 'kart,tol,montaj',
+      `${probs(c).length} sorun satırı, ${open(fs).length} açık bulgu, muaf denenen ${waivedId || 'yok'}; ${c.head.title}`);
+  }
+
+  const fk = (id, rule, level, text = 'x', extra = {}) => ({ id, rule, level, cat: RULES[rule]?.cat || 'genel', title: 't', text, ...extra });
+  const syn = cl(Lp, petg, [fk('a', 'EDGE-PRESSER', 'warn', 'x', { fix: { key: 'pcbClearance', value: 1 } }), fk('b', 'EDGE-PRESSER', 'warn'),
+    fk('c', 'GEN-STANDOFF-GAP', 'warn', 'y (GEN-STANDOFF-GAP).'), fk('d', 'MNT-EARS', 'info')]);
+  check('v27: aynı kural ve düzey tek satır, kimlik metinden atılır, bilgi gösterilmez',
+    probs(syn).length === 2 && probs(syn)[0].fids.join() === 'a,b' && probs(syn)[0].more === 1 && probs(syn)[0].hasFix === true &&
+    probs(syn)[1].text === 'y.' && probs(syn)[1].more === 0 && probs(syn)[1].hasFix === false && probs(syn)[0].cat === RULES['EDGE-PRESSER'].cat,
+    JSON.stringify(probs(syn).map((p) => [p.fids, p.text, p.more, p.hasFix])));
+  const synE = cl(Lp, petg, [fk('a', 'EDGE-PRESSER', 'warn'), fk('e', 'FAS-COLLIDE', 'error'), fk('f', 'FAS-COLLIDE', 'warn')]);
+  check('v27: hatalar uyarılardan önce; aynı kuralın hata ve uyarısı ayrı satır',
+    probs(synE).map((p) => `${p.level}:${p.fids.join('+')}`).join() === 'error:e,warn:a,warn:f',
+    probs(synE).map((p) => `${p.level}:${p.fids.join('+')}`).join());
+
+  const FIT = new Set(FIT_RULES);
+  const fsNoFit = Lp.findings.filter((fd) => !FIT.has(fd.rule));
+  const sahte = (rule, level) => ({ id: 'sahte-' + rule, rule, level, cat: RULES[rule].cat, title: 't', text: 'x' });
+  const kartA = ans(cl(Lp, petg, fsNoFit), 'kart');
+  check('v27: kart cevabı FIT kurallarından; metin boşluk ve kapak arası',
+    kartA.title === 'Kart sığıyor' && kartA.level === 'ok' && kartA.action === 'show-board' &&
+    /^Her yanda [\d,]+ mm boşluk; en yüksek parça ile kapak arası [\d,]+ mm\.$/.test(kartA.text) &&
+    ans(cl(Lp, petg, [...fsNoFit, sahte('EDGE-PRESSER', 'warn')]), 'kart').title === 'Kart sığıyor, uyarıya bak' &&
+    ans(cl(Lp, petg, [...fsNoFit, sahte('FAS-COLLIDE', 'error')]), 'kart').title === 'Kart sığmıyor' &&
+    ans(cl(Lp, petg, [...fsNoFit, { ...sahte('FAS-COLLIDE', 'error'), waived: { reason: 'test' } }]), 'kart').title === 'Kart sığıyor', kartA.text);
+
+  const clPetg = cl(Lp, petg, Lp.findings);
+  const clPom = cl(Lpom, pom, Lpom.findings);
+  const LpO = { ...Lp, design: { ...Lp.design, tolerance: { ...Lp.design.tolerance, overridden: true } } };
+  check('v27: tolerans cevabı: malzeme adı, kapak boşluğu, FDM delik telafisi, elle değişiklik',
+    ans(clPetg, 'tol').title === 'Toleranslar PETG için ayarlandı' && ans(clPetg, 'tol').level === 'ok' && ans(clPetg, 'tol').action === null &&
+    /^Kapak boşluğu [\d,]+ mm, delik telafisi \+[\d,]+ mm\.$/.test(ans(clPetg, 'tol').text) &&
+    /^Kapak boşluğu [\d,]+ mm\.$/.test(ans(clPom, 'tol').text) &&
+    ans(cl(LpO, petg, Lp.findings), 'tol').text.endsWith('. (elle değiştirildi)'),
+    `${ans(clPetg, 'tol').text} | ${ans(clPom, 'tol').text}`);
+
+  const FLOOR = { type: 'floor', size: 'M4', count: 4 };
+  const DIN = { type: 'din' };
+  const NONE = { type: 'none' };
+  const Lf = loop(petg, FLOOR);
+  const Ld = loop(petg, DIN);
+  const Ln = loop(petg, NONE);
+  const mEars = ans(clPetg, 'montaj');
+  const mFloor = ans(cl(Lf, petg, Lf.findings, { mount: FLOOR }), 'montaj');
+  const mDin = ans(cl(Ld, petg, Ld.findings, { mount: DIN }), 'montaj');
+  const mNone = ans(cl(Ln, petg, Ln.findings, { mount: NONE }), 'montaj');
+  check('v27: montaj cevabı: kulak, taban, DIN, yok',
+    mEars.title === 'Montaj yerleri: 4 kulak, M4' && /^Kulaklarla taban izi [\d,]+ × [\d,]+ mm\.$/.test(mEars.text) && mEars.action === 'show-mount' &&
+    mFloor.title === 'Montaj yerleri: tabandan 4 × M4' && mFloor.text === '' && mFloor.action === 'show-mount' &&
+    mDin.title === 'Montaj yeri: DIN ray klipsi' &&
+    mNone.title === 'Sabitleme yok' && mNone.level === 'info' && mNone.action === 'goto-uretim' &&
+    mNone.text === 'Kutu masada serbest durur; istersen 2. adımda montaj seç.',
+    [mEars, mFloor, mDin, mNone].map((x) => `${x.title} [${x.level}] ${x.text}`).join(' | '));
+  check('v27: tasarım yoksa ya da hatalıysa cevap satırı yok',
+    !buildChecklist({ review: rv([]), phase: 'designing', design: null, mount: EARS, materialLabel: 'PETG', hasResult: false }).items.length &&
+    !buildChecklist({ review: rv([]), phase: 'invalid', design: { error: 'x' }, mount: EARS, materialLabel: 'PETG', hasResult: false }).items
+      .some((i) => i.kind === 'answer'));
+
+  const R = (e, w, ph = 'post') => ({ findings: [], counts: { error: e, warn: w, info: 0, ok: 0, waived: 0 }, phase: ph });
+  const okD = { params: {} };
+  const bs = [
+    boxStatus({ design: { error: 'x' }, phase: 'build-error', review: R(0, 0) }),
+    boxStatus({ design: okD, phase: 'building', review: R(2, 0) }),
+    boxStatus({ design: okD, phase: 'build-error', review: R(0, 0) }),
+    boxStatus({ design: okD, phase: 'invalid', review: R(2, 1, 'pre') }),
+    boxStatus({ design: okD, phase: 'built', review: R(0, 0) }),
+    boxStatus({ design: okD, phase: 'built', review: R(0, 3) }),
+    boxStatus({ design: okD, phase: 'built', review: R(0, 0, 'pre') }),
+    boxStatus({ design: null, phase: 'idle', review: null }),
+  ];
+  check('v27: kutu durumu öncelik sırası',
+    bs.map((s) => s.key).join() === 'design-error,building,build-error,errors,ready,advisories,building,building' &&
+    bs[0].title === 'Kutu tasarlanamadı' && bs[0].sub === 'x' && bs[0].chip === 'Kutu tasarlanamadı' && bs[0].tone === 'error' && !bs[0].retry &&
+    bs[1].title === 'Kutu hazırlanıyor…' && bs[1].sub === 'Son kontrol model bitince yapılır.' && bs[1].chip === 'Kutu hazırlanıyor…' && bs[1].tone === 'run' &&
+    bs[2].title === 'Kutu oluşturulamadı' && bs[2].sub === '' && bs[2].retry === true && bs[2].tone === 'error' &&
+    bs[3].title === 'Kutu üretime hazır değil' && bs[3].sub === 'Kontrol: 2 hata' && bs[3].chip === 'Kontrol: 2 hata' && bs[3].tone === 'error' &&
+    bs[4].title === 'Kutun hazır' && bs[4].sub === 'Kontrol: sorun yok' && bs[4].chip === 'Kontrol: sorun yok' && bs[4].tone === 'ok' &&
+    bs[5].title === 'Kutun hazır' && bs[5].sub === 'Kontrol: 3 uyarı' && bs[5].chip === 'Kontrol: 3 uyarı' && bs[5].tone === 'warn',
+    bs.map((s) => `${s.key}:${s.title}/${s.sub}`).join(' | '));
+}
+
+// ---------- V2.7 ZIP (zip.js) ----------
+{
+  const enc = (s) => new TextEncoder().encode(s);
+  check('v27: crc32 (IEEE 802.3 denetim değeri)', crc32(enc('123456789')) === 0xCBF43926 && crc32(new Uint8Array(0)) === 0,
+    crc32(enc('123456789')).toString(16));
+  const inputs = [{ name: 'a.stl', data: enc('hello') }, { name: 'gövde.stl', data: new Uint8Array([1, 2, 3]).buffer }];
+  const z = zipStore(inputs, new Date(2026, 11, 5, 10, 30, 0));
+  const dv = new DataView(z.buffer, z.byteOffset, z.byteLength);
+  const dec = new TextDecoder();
+  const DATE = ((2026 - 1980) << 9) | (12 << 5) | 5;
+  const TIME = (10 << 11) | (30 << 5);
+  const eocd = z.length - 22;
+  const cdSize = dv.getUint32(eocd + 12, true);
+  const cdOff = dv.getUint32(eocd + 16, true);
+  let ok = z instanceof Uint8Array && dv.getUint32(eocd, true) === 0x06054b50 && dv.getUint16(eocd + 8, true) === 2 &&
+    dv.getUint16(eocd + 10, true) === 2 && dv.getUint16(eocd + 20, true) === 0 && cdOff + cdSize === eocd;
+  const seen = [];
+  let p = cdOff;
+  for (let i = 0; i < 2 && ok; i++) {
+    const src = new Uint8Array(inputs[i].data);
+    const nlen = dv.getUint16(p + 28, true);
+    const name = dec.decode(z.subarray(p + 46, p + 46 + nlen));
+    const lho = dv.getUint32(p + 42, true);
+    const lnlen = dv.getUint16(lho + 26, true);
+    const lxlen = dv.getUint16(lho + 28, true);
+    const at = lho + 30 + lnlen + lxlen;
+    const data = z.subarray(at, at + dv.getUint32(lho + 18, true));
+    seen.push(`${name}:${dv.getUint32(p + 24, true)}`);
+    ok = dv.getUint32(p, true) === 0x02014b50 && dv.getUint32(lho, true) === 0x04034b50 &&
+      dv.getUint16(p + 10, true) === 0 && dv.getUint16(lho + 8, true) === 0 &&
+      (dv.getUint16(p + 8, true) & 0x0800) !== 0 && (dv.getUint16(lho + 6, true) & 0x0800) !== 0 &&
+      dv.getUint16(p + 12, true) === TIME && dv.getUint16(p + 14, true) === DATE &&
+      dv.getUint16(lho + 10, true) === TIME && dv.getUint16(lho + 12, true) === DATE &&
+      dv.getUint32(p + 16, true) === crc32(src) && dv.getUint32(lho + 14, true) === crc32(src) &&
+      dv.getUint32(p + 20, true) === src.length && dv.getUint32(p + 24, true) === src.length &&
+      dv.getUint32(lho + 18, true) === src.length && dv.getUint32(lho + 22, true) === src.length &&
+      name === inputs[i].name && dec.decode(z.subarray(lho + 30, lho + 30 + lnlen)) === name &&
+      dv.getUint16(p + 30, true) === 0 && dv.getUint16(p + 32, true) === 0 && lxlen === 0 &&
+      data.length === src.length && data.every((b, k) => b === src[k]);
+    p += 46 + nlen;
+  }
+  check('v27: zipStore geri okunur: imzalar, UTF-8 adlar, boylar, CRC, yöntem 0, DOS tarih ve saat, veri', ok && p === eocd, seen.join(', '));
+  // APPNOTE 4.4.3: gereken sürüm en düşük özellik sürümüdür (store = 1.0); 4.4.2: yapan = MS-DOS (üst bayt 0), belge sürümü 6.3 (UTF-8 ad bayrağı)
+  const vers = [dv.getUint16(4, true), dv.getUint16(cdOff + 4, true), dv.getUint16(cdOff + 6, true)];
+  check('v27: zipStore sürüm alanları: gereken 1.0 (yerel ve merkez), yapan 6.3 MS-DOS', vers[0] === 10 && vers[2] === 10 && vers[1] === 63, vers.join(', '));
+  const z0 = zipStore([{ name: 'x', data: new Uint8Array(0) }], new Date(1975, 0, 1, 12, 0, 0));
+  const dv0 = new DataView(z0.buffer, z0.byteOffset, z0.byteLength);
+  check('v27: zipStore: 1980 öncesi 1980-01-01 00:00, boş dosya',
+    dv0.getUint16(10, true) === 0 && dv0.getUint16(12, true) === ((1 << 5) | 1) && dv0.getUint32(14, true) === 0 && z0.length === 30 + 1 + 46 + 1 + 22);
+  let thrown = '';
+  try { zipStore(Array.from({ length: 65536 }, (_, i) => ({ name: 'f' + i, data: new Uint8Array(0) })), new Date()); } catch (e) { thrown = e.message; }
+  check('v27: zipStore 65 535 dosyadan fazlasında hata atar (ZIP64 yok)', !!thrown, thrown);
+  check('v27: safeStem', safeStem('Proje: v2/son?') === 'Proje_ v2_son_' && safeStem(' Kutu. ') === 'Kutu' &&
+    safeStem('a\\b"c<d>e|f*') === 'a_b_c_d_e_f_' && safeStem('  ') === 'ikra' && safeStem('a\u0001b\tc') === 'a_b_c' && safeStem(null) === 'ikra',
+    safeStem('Proje: v2/son?'));
 }
 
 // ---------- Sonuç ----------

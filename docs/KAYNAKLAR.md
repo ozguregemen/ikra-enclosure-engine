@@ -416,6 +416,30 @@ Bu kaynaklar katı model denetiminde (geometri incelemesi) kullanıldı; doğrul
 - **[G3]** Open CASCADE hata izleyicisi — kayıt 33877. <https://tracker.dev.opencascade.org/view.php?id=33877>
   Kullanım: radyüs işleminin yarıçapa duyarlılığı.
 
+## Arayüz, erişilebilirlik ve dosya biçimi (V2.7)
+
+Bu kaynaklar V2.7 arayüz yenilemesinde denetim davranışı, kontrast ve indirilen ZIP dosyasının biçimi için okundu. DFM kurallarına ve hesaplara girmez. Okumada uygulamayla çelişen noktalar yayından önce düzeltildi; "Durum" alanı hangisinin düzeltildiğini yazar.
+
+- **[U1]** W3C WAI — *ARIA Authoring Practices Guide (APG): Radio Group Pattern*. <https://www.w3.org/WAI/ARIA/apg/patterns/radio/>
+  Kullanım: Temel / Gelişmiş seçimi ve 2. adımdaki seçim grupları. Gruplar radiogroup rolünde ve adlıdır, düğmelerde aria-checked vardır, sekme sırası dolaşandır: Tab gruba seçili düğmeden girer, oklar odağı taşır ve seçer, sondan başa döner. Durum: okundu (V2.7). Uygulama desene uyar; Home ve End desende yoktur, ek olarak ilk ve son düğmeyi seçer.
+- **[U2]** W3C WAI — *APG: Menu Button Pattern* ve *Menu and Menubar Pattern*. <https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/> , <https://www.w3.org/WAI/ARIA/apg/patterns/menubar/>
+  Kullanım: "Diğer dosyalar", dosya, tema ve dar ekran menüleri. Düğmede aria-haspopup, aria-expanded ve aria-controls bulunur. Enter, Boşluk ve Aşağı ok menüyü açıp ilk öğeye, Yukarı ok son öğeye gider. Escape menüyü kapatıp odağı düğmeye döndürür, Tab menüyü kapatır. Durum: okundu (V2.7), düzeltildi. Desendeki "kapalı menü öğeleri odaklanabilir ama etkinleştirilemez" notu uygulamayla çelişiyordu; menü öğeleri artık disabled yerine aria-disabled taşır.
+- **[U3]** W3C — *Web Content Accessibility Guidelines (WCAG) 2.2*, başarı ölçütü 1.4.3 Kontrast (En Az), AA. <https://www.w3.org/TR/WCAG22/#contrast-minimum>
+  Kullanım: metin kontrastı en az 4,5:1; büyük metinde en az 3:1, etkin olmayan bileşenler muaf. Durum etiketi tonları, kontrol listesi satırları, çipler ve alt çubuk iki temada ölçüldü. Durum: okundu (V2.7).
+- **[U4]** W3C — *WCAG 2.2*, başarı ölçütü 2.4.11 Odak Gizlenmez (En Az), AA; *Understanding SC 2.4.11* (C43 tekniği, F110 hatası). <https://www.w3.org/TR/WCAG22/#focus-not-obscured-minimum> , <https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html>
+  Kullanım: adım panelinin yapışık alt çubuğu, odaklanan öğeyi tümüyle örtmemeli. Panelde alt çubuğun ölçülen yüksekliği kadar `scroll-padding-bottom` kullanılır (C43). Durum: okundu (V2.7). Uygulama C43'ü zaten kullanıyordu.
+- **[U5]** PKWARE — *APPNOTE.TXT .ZIP File Format Specification*, sürüm 6.3.10 (1 Kasım 2022). <https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT>
+  Kullanım: `zip.js` sıkıştırmasız ZIP yazıcısı. Okunan bölümler:
+  - yerel dosya başlığı (4.3.7), merkez dizin (4.3.12), merkez dizin sonu (4.3.16);
+  - CRC-32 (4.4.7): 0xFFFFFFFF ile başlar, sonda tümleyeni alınır;
+  - MS-DOS tarih ve saat (4.4.6);
+  - UTF-8 ad bayrağı (4.4.4 bit 11, Ek D);
+  - ad kuralları (4.4.17.1).
+
+  Durum: okundu (V2.7), düzeltildi. İki çelişki giderildi:
+  - "Gereken sürüm" store için 1.0 olmalı (4.4.3.1); önce 2.0 yazılıyordu. "Yapan sürüm" 6.3 (MS-DOS) oldu.
+  - ZIP içi adlarda ters bölü olmamalı (4.4.17.1); önce kart dosyasının adından gelebiliyordu.
+
 ## Standartlar ve iç mühendislik notları
 
 Katalogda bağlantısız anılan standartlar ve iç notlar. Standart metinleri bu çalışmada okunmadı; değerler kodda iç mühendislik modeli olarak kullanılır (tablolar `web/rules/` ve `fits.js` içindedir). Durum: hepsi kontrol edilmedi.
@@ -478,6 +502,8 @@ V2.1 inceleme düzeltmeleri: DIN 7985 M2 uç no. PH1 (boltport [T11]: no. 1, m H
 | Malzeme veri sayfaları (V2.4) | D1, D8–D21 `snapModulus` (LID-SNAP-FORCE) |
 
 ## Sürüm geçmişi
+
+- **V2.7 (Aralık 2026):** arayüz, erişilebilirlik ve dosya biçimi bölümü ([U1]–[U5]). Kaynaklar şunlar için okundu: WAI-ARIA APG radyo grubu ve menü düğmesi desenleri, WCAG 2.2 1.4.3 ve 2.4.11, PKWARE APPNOTE 6.3.10. Okumada üç düzeltme yapıldı: kapalı menü öğeleri odaklanabilir oldu, ZIP'te gereken sürüm 1.0 yazılıyor, ZIP içi adlar temizleniyor. Katalog ve kural sayısı değişmedi (136).
 
 - **V2.6 (Aralık 2026):** malzeme görünümü bölümü ([V1]–[V6]): 3B önizlemedeki doğal renkler için Ensinger ürün sayfaları ve Protolabs malzeme tablosu. Yalnızca görsel; katalog ve kural sayısı değişmedi (136).
 

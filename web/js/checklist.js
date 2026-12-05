@@ -1,0 +1,139 @@
+// 3. adımın (Kutu) Temel görünümü: kutu durum başlığı ve kontrol listesi. Liste iki tür satırdan oluşur:
+// sorun satırları (açık hata ve uyarılar; aynı kural ve düzeydekiler tek satır) ve ilk dakikaların üç sorusunun
+// cevap satırları (kart sığıyor mu, toleranslar, montaj yerleri). Saf modül: DOM'a dokunmaz; design-ui.js kullanır,
+// web/test/catalog.html sınar.
+import { RULES } from './dfm/catalog.js';
+import { ctrlCat, worstOf } from './steps.js';
+
+/** "Kart sığıyor mu" cevabını belirleyen kurallar (açık bulgularının en kötü düzeyi cevabın düzeyidir) */
+export const FIT_RULES = Object.freeze([
+  'GEN-CORNER-CLEARANCE', // kart köşesi kavitenin iç radyüsüne binmemeli
+  'GEN-STANDOFF-BELOW', // kart altından taşan pin ve bileşenler tabana çarpmamalı
+  'GEN-STANDOFF-GAP', // kart altında, eğilmeye karşı hava boşluğu kalmalı
+  'FAS-COLLIDE', // dikme ya da bağlantı elemanı kart altındaki bileşene çarpmamalı
+  'FAS-HEAD-CLEAR', // vida başı ve pul kart üstündeki bileşene değmemeli
+  'EDGE-SUPPORT', // deliksiz tutulan kart kenarından taşınmalı
+  'EDGE-PRESSER', // kapak kartı üstten yerinde tutmalı
+  'EDGE-LATERAL', // kart yanlara kaymamalı
+  'FAS-SCREW-FIT', // vida kart deliğinden geçmezse kart vidalanamaz
+  'PORT-ENCLOSED', // kutunun içine alınan taşan parça kartla birlikte sığmalıdır
+]);
+
+/** Bulgunun düzeltme seçenekleri: motor fixes[] verdiyse hepsi (fixes[0] === fix, ör. Helicoil ya da daha küçük freze), yoksa yalnız fix */
+export const fixList = (fd) => (Array.isArray(fd?.fixes) && fd.fixes.length ? fd.fixes : fd?.fix ? [fd.fix] : []).filter((x) => x && x.key);
+
+/** "Göster" düğmesi anlamlı mı: bulgu bir kart parçasına bağlıysa ya da gövde/kapak/klips katı modeli varsa */
+export const canShowFinding = (fd, hasResult) =>
+  !!((fd?.focus && Number.isFinite(fd.focus.partId)) || (['base', 'lid', 'clip'].includes(fd?.part) && hasResult));
+
+// Katalog kimlikleri (uzundan kısaya: önek olan kimlik uzun olanı bölmesin); kimlikten sonra harf, rakam ya da tire gelmez
+const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const ID = `(?:${Object.keys(RULES).sort((a, b) => b.length - a.length).map(reEsc).join('|')})(?![\\w-])`;
+const RE_PAREN_ONLY = new RegExp(`\\s*\\(${ID}\\)`, 'g'); // "metin (KİMLİK)." → "metin."
+const RE_PAREN_HEAD = new RegExp(`\\(${ID},\\s*`, 'g'); // "(KİMLİK, açıklama)" → "(açıklama)"
+const RE_PAREN_TAIL = new RegExp(`,\\s*${ID}(?=\\s*\\))`, 'g'); // "(açıklama, KİMLİK)" → "(açıklama)"
+const RE_BARE = new RegExp(`(^|[^\\w-])${ID}`, 'g'); // kalan çıplak kimlikler
+
+/** Metinden katalog kimliklerini atar (Temel görünüm kural kimliği göstermez) */
+export function plainText(s) {
+  return String(s ?? '')
+    .replace(RE_PAREN_ONLY, '')
+    .replace(RE_PAREN_HEAD, '(')
+    .replace(RE_PAREN_TAIL, '')
+    .replace(RE_BARE, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ +([.,;:])/g, '$1')
+    .trim();
+}
+
+const BUILDING = { key: 'building', tone: 'run', title: 'Kutu hazırlanıyor…', sub: 'Son kontrol model bitince yapılır.', chip: 'Kutu hazırlanıyor…', retry: false };
+
+/**
+ * Kutunun durum başlığı. Satırlar öncelik sırasıyla denenir, ilk uyan geçerlidir:
+ * tasarım hatası, hazırlanıyor, katı model hatası, açık hata, hazır (sorunsuz), hazır (uyarılı); hiçbiri uymazsa hazırlanıyor.
+ */
+export function boxStatus({ design = null, phase = 'idle', review = null } = {}) {
+  if (design?.error) return { key: 'design-error', tone: 'error', title: 'Kutu tasarlanamadı', sub: String(design.error), chip: 'Kutu tasarlanamadı', retry: false };
+  if (phase === 'building' || phase === 'designing' || phase === 'idle') return { ...BUILDING };
+  if (phase === 'build-error') return { key: 'build-error', tone: 'error', title: 'Kutu oluşturulamadı', sub: '', chip: 'Kutu oluşturulamadı', retry: true };
+  const c = review?.counts || {};
+  if (c.error > 0) {
+    const t = `Kontrol: ${c.error} hata`;
+    return { key: 'errors', tone: 'error', title: 'Kutu üretime hazır değil', sub: t, chip: t, retry: false };
+  }
+  if (review?.phase === 'post') {
+    if (!(c.warn > 0)) return { key: 'ready', tone: 'ok', title: 'Kutun hazır', sub: 'Kontrol: sorun yok', chip: 'Kontrol: sorun yok', retry: false };
+    const t = `Kontrol: ${c.warn} uyarı`;
+    return { key: 'advisories', tone: 'warn', title: 'Kutun hazır', sub: t, chip: t, retry: false };
+  }
+  return { ...BUILDING };
+}
+
+const nf = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 2 });
+const f = (v) => nf.format(v);
+const levelOf = (w) => (w === 'error' || w === 'warn' ? w : 'ok');
+
+/** İlk üç sorunun cevap satırları: kart, tol, montaj */
+function answerRows(findings, design, mount, materialLabel) {
+  const open = findings.filter((fd) => !fd.waived);
+  const fit = new Set(FIT_RULES);
+  const kartLevel = levelOf(worstOf(open.filter((fd) => fit.has(fd.rule))));
+  const p = design.params || {};
+  const kart = {
+    kind: 'answer', id: 'kart', level: kartLevel,
+    title: kartLevel === 'error' ? 'Kart sığmıyor' : kartLevel === 'warn' ? 'Kart sığıyor, uyarıya bak' : 'Kart sığıyor',
+    text: `Her yanda ${f(p.pcbClearanceEff)} mm boşluk; en yüksek parça ile kapak arası ${f(p.topClearance)} mm.`,
+    action: 'show-board',
+  };
+  const t = design.tolerance || {};
+  const tol = {
+    kind: 'answer', id: 'tol', level: 'ok', title: `Toleranslar ${materialLabel} için ayarlandı`,
+    text: `Kapak boşluğu ${f(t.lidGap)} mm${t.hole_comp > 0 ? `, delik telafisi +${f(t.hole_comp)} mm` : ''}.${t.overridden ? ' (elle değiştirildi)' : ''}`,
+    action: null,
+  };
+  const dm = design.mount || { type: 'none' };
+  let montaj;
+  if (!dm.type || dm.type === 'none') {
+    montaj = { kind: 'answer', id: 'montaj', level: 'info', title: 'Sabitleme yok', text: 'Kutu masada serbest durur; istersen 2. adımda montaj seç.', action: 'goto-uretim' };
+  } else {
+    const n = (dm.holes || []).length;
+    const size = mount?.size;
+    montaj = {
+      kind: 'answer', id: 'montaj', level: levelOf(worstOf(open.filter((fd) => ctrlCat(fd) === 'montaj'))),
+      title: dm.type === 'ears' ? `Montaj yerleri: ${n} kulak, ${size}` : dm.type === 'floor' ? `Montaj yerleri: tabandan ${n} × ${size}` : 'Montaj yeri: DIN ray klipsi',
+      text: dm.type === 'ears' && dm.footprint ? `Kulaklarla taban izi ${f(dm.footprint.L)} × ${f(dm.footprint.W)} mm.` : '',
+      action: 'show-mount',
+    };
+  }
+  return [kart, tol, montaj];
+}
+
+/**
+ * Temel görünümün kontrol listesi: { head, items }. head = kutu durumu + açık hata/uyarı sayıları.
+ * items: önce sorun satırları (hatalar, sonra uyarılar; aynı kural ve düzey tek satır, sıra ilk bulgunun incelemedeki sırası),
+ * sonra cevap satırları (tasarım yoksa ya da hatalıysa yok).
+ */
+export function buildChecklist({ review = null, phase = 'idle', design = null, mount = null, materialLabel = '', hasResult = false } = {}) {
+  const findings = review?.findings || [];
+  const counts = review?.counts || {};
+  const head = { ...boxStatus({ design, phase, review }), errors: counts.error || 0, warns: counts.warn || 0 };
+  const items = [];
+  for (const level of ['error', 'warn']) {
+    const groups = new Map();
+    for (const fd of findings) {
+      if (fd.waived || fd.level !== level) continue;
+      const key = fd.rule || `#${fd.id}`; // kuralsız bulgu kendi satırında
+      const g = groups.get(key);
+      if (g) g.fids.push(fd.id);
+      else groups.set(key, { first: fd, fids: [fd.id] });
+    }
+    for (const { first, fids } of groups.values()) {
+      items.push({
+        kind: 'problem', level, rule: first.rule || null, title: plainText(first.title), text: plainText(first.text), fids, more: fids.length - 1,
+        hasFix: fixList(first).length > 0, show: canShowFinding(first, hasResult), cat: ctrlCat(first),
+      });
+    }
+  }
+  if (design && !design.error) items.push(...answerRows(findings, design, mount, materialLabel));
+  return { head, items };
+}
