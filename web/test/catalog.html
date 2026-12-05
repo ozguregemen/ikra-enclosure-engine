@@ -107,9 +107,10 @@ check('Kaynak koddaki tüm kural kimlikleri katalogda', !unknown.length, unknown
 
 // ---------- 3) Sentetik kart üzerinde döngü ----------
 const getJson = async (u) => (await fetch(u)).json();
-const [screwsLib, insertsLib, fmat, fasteners, panelLib, sealing] = await Promise.all([
+const [screwsLib, insertsLib, fmat, fasteners, panelLib, sealing, orings] = await Promise.all([
   getJson('../rules/toolbox/iso-screws.json'), getJson('../rules/toolbox/inserts.json'), getJson('../rules/toolbox/fastener-materials.json'),
   getJson('../rules/fasteners.json'), getJson('../rules/toolbox/panel-parts.json'), getJson('../rules/sealing.json'),
+  getJson('../rules/orings.json').catch(() => null),
 ]);
 const toolbox = {
   types: libraryTypes(screwsLib, 'screws'), inserts: libraryTypes(insertsLib, 'inserts'), washers: libraryTypes(screwsLib, 'washers'),
@@ -133,7 +134,7 @@ const analysis = {
 };
 const selectedHoles = new Set([0, 1, 2, 3]);
 const opts = (extra = {}) => ({
-  fasteners, toolbox, lidMode: 'screw', cornerAxis: 'auto', selectedHoles, portOverrides: new Map(), sealing: null,
+  fasteners, toolbox, lidMode: 'screw', cornerAxis: 'auto', selectedHoles, portOverrides: new Map(), sealing: null, orings, tempMax: null,
   screwSpec: { type: 'iso7045', size: 'auto', length: 'auto', material: 'auto', washer: 'none', washerMaterial: 'match' },
   insertSpec: { type: 'auto', variant: 'auto', nut: 'iso4032', standoff: 'hex-ff', standoffMat: 'auto' },
   panelParts: [], fits: { lid: 'normal', screw: 'normal' }, mount: { type: 'none' }, edgeHold: 'auto', encloseOverrides: new Map(), ...extra,
@@ -2121,6 +2122,216 @@ for (const [rid, extra] of cases) {
   check('v27: safeStem', safeStem('Proje: v2/son?') === 'Proje_ v2_son_' && safeStem(' Kutu. ') === 'Kutu' &&
     safeStem('a\\b"c<d>e|f*') === 'a_b_c_d_e_f_' && safeStem('  ') === 'ikra' && safeStem('a\u0001b\tc') === 'a_b_c' && safeStem(null) === 'ikra',
     safeStem('Proje: v2/son?'));
+}
+
+// ---------- V2.8 O-ring (oring.js + rules/orings.json): standart ölçü, gerilme, tolerans, malzeme ----------
+const oringMod = await import('../js/oring.js').catch(() => ({}));
+const oringTable = await getJson('../rules/orings.json').catch(() => null);
+{
+  const { ORING_TOL, oringIdTol, expandIds, grooveInnerPerimeter, selectOring, selectOringMaterial, oringRing } = oringMod;
+  const T = (fn) => { try { return fn(); } catch (e) { return `hata: ${e?.message || e}`; } };
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const tols = T(() => [80, 40, 160].map((d) => r2(oringIdTol(d))));
+  check('v28: ISO 3601-1 B sınıfı iç çap toleransı ±(0,009·ID^0,95 + 0,11): ID 80 → 0,69, 40 → 0,41, 160 → 1,23 (kaynak tablosu)',
+    Array.isArray(tols) && tols.join() === '0.69,0.41,1.23' && ORING_TOL?.exp === 0.95 && Object.isFrozen(ORING_TOL), String(tols));
+  const ids = T(() => expandIds([{ from: 3, to: 5, step: 0.5 }, 7, 4]));
+  check('v28: ölçü listesi: aralık + tek ölçü, artan ve tekil', Array.isArray(ids) && ids.join() === '3,3.5,4,4.5,5,7', String(ids));
+  const pA = T(() => grooveInnerPerimeter({ L: 100, W: 60, r: 5, width: 2 }));
+  const pB = T(() => grooveInnerPerimeter({ L: 100, W: 60, r: 0.5, width: 2 }));
+  check('v28: kanal iç duvar çevresi: orta çizgi çevresi − π·w; iç köşe keskinse (r < w/2) 2(L + W) − 4w',
+    Math.abs(pA - (320 - 40 + 10 * Math.PI - 2 * Math.PI)) < 1e-9 && Math.abs(pB - (320 - 8)) < 1e-9, `${pA} ${pB}`);
+  const sel = T(() => selectOring({ cs: 1.5, innerPerimeter: 238.98, table: oringTable }));
+  check('v28: örnek kart IP65: kanal iç çevresi 238,98 mm (Ø76,07) → 75 × 1,5, iç duvara %1,4 gerili, toleransta da gerili kalır',
+    sel?.id === 75 && sel.cs === 1.5 && Math.abs(sel.stretch - 0.0143) < 0.0002 && sel.stretchMin > 0 && sel.stretchMax < 0.05 && Math.abs(sel.grooveD - 76.07) < 0.01,
+    JSON.stringify(sel));
+  const only = (list) => ({ ...oringTable, sizes: { '1.5': list } });
+  const s76 = T(() => selectOring({ cs: 1.5, innerPerimeter: 238.98, table: only([76]) }));
+  const s72 = T(() => selectOring({ cs: 1.5, innerPerimeter: 238.98, table: only([72]) }));
+  check('v28: 76 × 1,5 elenir (toleransın büyük ucunda gevşek), 72 × 1,5 elenir (%5,65 > %5)', s76 === null && s72 === null, `${JSON.stringify(s76)} ${JSON.stringify(s72)}`);
+  const nulls = T(() => [selectOring({ cs: 1.5, innerPerimeter: 238.98, table: null }), selectOring({ cs: 1.8, innerPerimeter: 238.98, table: oringTable }),
+    selectOring({ cs: 1.5, innerPerimeter: 5, table: oringTable }), selectOring({ cs: 1.5, innerPerimeter: 5000, table: oringTable })]);
+  check('v28: tablo yok, kesit tabloda yok, çevre aralık dışı → null (kordon yedek yolu)', Array.isArray(nulls) && nulls.every((v) => v === null), JSON.stringify(nulls));
+  const mats = oringTable?.materials;
+  const m = (outdoor, tempMax) => T(() => { const r = selectOringMaterial({ outdoor, tempMax, materials: mats }); return r ? `${r.id}${r.fits ? '' : '!'}` : 'null'; });
+  const mm = [m(true, null), m(true, 160), m(true, 250), m(false, 60), m(false, 120)];
+  check('v28: malzeme: dış ortam → EPDM; 160 °C → VMQ; 250 °C → VMQ (uymuyor); iç ortam 60 °C → NBR, 120 °C → EPDM',
+    mm.join() === 'epdm,vmq,vmq!,nbr,epdm', mm.join());
+  const nbrOnly = (mats || []).filter((x) => x.id === 'nbr');
+  const envMiss = T(() => selectOringMaterial({ outdoor: true, tempMax: null, materials: nbrOnly }));
+  const tempMiss = T(() => selectOringMaterial({ outdoor: true, tempMax: 250, materials: mats }));
+  const fit = T(() => selectOringMaterial({ outdoor: true, tempMax: null, materials: mats }));
+  check('v28: malzeme uymazsa nedeni: tabloda dış ortama dayanıklı malzeme yoksa "env", sıcaklık aşılırsa "temp"; uyunca neden yok',
+    envMiss?.id === 'nbr' && envMiss.fits === false && envMiss.reason === 'env' && tempMiss?.id === 'vmq' && tempMiss.reason === 'temp' && fit?.fits === true && fit.reason === undefined,
+    `${JSON.stringify(envMiss)} | ${JSON.stringify(tempMiss)}`);
+  const s1 = T(() => selectOring({ cs: 1.5, innerPerimeter: 238.98, table: { ...oringTable, max_stretch: 0.01 } }));
+  check('v28: en büyük gerilme tablodan gelir ve sonuçta taşınır: %1 sınırında 75 × 1,5 (%1,4) elenir; varsayılan tabloda sınır %5',
+    s1 === null && sel?.maxStretch === 0.05, `${JSON.stringify(s1)} ${sel?.maxStretch}`);
+  const ring = T(() => oringRing({ center: [10, 20], groove: { L: 100, W: 60, r: 5, width: 2, depth: 1.2 }, cavTop: 30, cs: 1.5 }));
+  check('v28: 3B halka orta çizgisi iç duvar + cs/2: 99,5 × 59,5, R4,75; tüp merkezi kanal tabanı + cs/2',
+    ring?.cx === 10 && ring.cy === 20 && Math.abs(ring.L - 99.5) < 1e-9 && Math.abs(ring.W - 59.5) < 1e-9 && Math.abs(ring.r - 4.75) < 1e-9 && Math.abs(ring.z - 29.55) < 1e-9 && ring.cs === 1.5,
+    JSON.stringify(ring));
+  const sz = (cs) => T(() => expandIds(oringTable?.sizes?.[cs] || []));
+  check('v28: ölçü tablosu: 1,5 ve 2 kesitlerinde 75 var; malzeme sırası NBR, EPDM, VMQ; en büyük gerilme %5',
+    sz('1.5').includes?.(75) && sz('2').includes?.(75) && (mats || []).map((x) => x.id).join() === 'nbr,epdm,vmq' && oringTable?.max_stretch === 0.05,
+    `${(mats || []).map((x) => x.id).join()} ${oringTable?.max_stretch}`);
+}
+// V2.8 O-ring tasarımda: malzeme listesi, parça kaydı, Kontrol, rapor, yedek yol, sıcaklık ve döngü önbelleği
+{
+  const ip65 = sealing.levels.find((l) => l.id === 'IP65');
+  const petg = await rulesFor('fdm/petg');
+  const run = (extra) => runDesignLoop(analysis, petg, { userParams: {} }, opts({ sealing: ip65, ...extra }));
+  const fnd = (L, id) => L.findings.find((fd) => fd.rule === id);
+  const A = run({});
+  const oA = A.design.sealing?.oring;
+  const bomA = A.design.bom.find((l) => l.includes('O-ring')) || '';
+  const partA = (A.design.parts || []).find((p) => p.kind === 'seal');
+  check('v28: IP65 tasarımında O-ring seçilir: kesit 1,5, EPDM 70 (contalı kutu dış ortam), malzeme listesi satırı ve parça kaydı',
+    Number.isFinite(oA?.id) && oA.cs === 1.5 && oA.material === 'EPDM 70' && /^1 × O-ring [\d,]+ × 1,5 EPDM 70 — /.test(bomA) &&
+    partA?.name === 'O-ring' && partA.size === `${String(oA.id).replace('.', ',')} × 1,5` && partA.material === 'EPDM 70' && !A.design.bom.some((l) => /kordon/.test(l)),
+    `${bomA} | ${JSON.stringify(partA)}`);
+  const kA = fnd(A, 'IP-ORING');
+  const mA = fnd(A, 'IP-ORING-MAT');
+  check('v28: Kontrol: IP-ORING ve IP-ORING-MAT "geçti" (uyarı sayısı artmaz)', kA?.level === 'ok' && mA?.level === 'ok', `${kA?.level} ${kA?.text} | ${mA?.level} ${mA?.text}`);
+  const B = run({ orings: null });
+  check('v28: ölçü tablosu yoksa kordon yedek yolu: rapor oring null, malzeme listesinde kordon, IP-ORING uyarı',
+    B.design.sealing?.oring === null && B.design.bom.some((l) => /kordon/.test(l)) && fnd(B, 'IP-ORING')?.level === 'warn', fnd(B, 'IP-ORING')?.text);
+  const C = run({ tempMax: 160 });
+  const D = run({ tempMax: 250 });
+  check('v28: en yüksek çalışma sıcaklığı: 160 °C → VMQ 70; 250 °C → IP-ORING-MAT uyarı (döngü önbelleği sıcaklığı ayırır)',
+    C.design.sealing?.oring?.material === 'VMQ 70' && fnd(C, 'IP-ORING-MAT')?.level === 'ok' && fnd(D, 'IP-ORING-MAT')?.level === 'warn' && A.design.sealing?.oring?.material === 'EPDM 70',
+    `${C.design.sealing?.oring?.material} | ${fnd(D, 'IP-ORING-MAT')?.text}`);
+  const H = run({ orings: { ...oringTable, materials: (oringTable?.materials || []).filter((x) => x.id === 'nbr') } });
+  const hM = fnd(H, 'IP-ORING-MAT');
+  check('v28: tabloda dış ortama dayanıklı malzeme yoksa IP-ORING-MAT uyarısı nedeni doğru yazar (sıcaklık girilmemişken "null" yok)',
+    H.design.sealing?.oring?.material === 'NBR 70' && hM?.level === 'warn' && /dış ortam/.test(hM.text) && !/null|undefined/.test(hM.text), hM?.text);
+  const F = run({ orings: { ...oringTable, max_stretch: 0.03 } });
+  const kF = fnd(F, 'IP-ORING');
+  const G = run({ orings: { ...oringTable, max_stretch: 0.03, sizes: { '1.5': [3] } } });
+  const kG = fnd(G, 'IP-ORING');
+  check('v28: Kontrol metni ve sınırı tablodaki en büyük gerilmeyi yazar (%3): geçti satırı ve uygun ölçü yok uyarısı',
+    kF?.level === 'ok' && kF.limit === 3 && /en çok %3\b/.test(kF.text) && !/%5/.test(kF.text) && kG?.level === 'warn' && /en çok %3 /.test(kG.text) && !/%5/.test(kG.text),
+    `${kF?.limit} ${kF?.text} | ${kG?.text}`);
+  check('v28: katalogda IP-ORING ve IP-ORING-MAT, kaynaklı', ['IP-ORING', 'IP-ORING-MAT'].every((id) => RULES[id] && RULES[id].source?.length >= 1),
+    ['IP-ORING', 'IP-ORING-MAT'].map((id) => `${id}:${RULES[id]?.source?.length ?? 'yok'}`).join(' '));
+  const ip67 = sealing.levels.find((l) => l.id === 'IP67');
+  const E = runDesignLoop(analysis, petg, { userParams: {} }, opts({ sealing: ip67 }));
+  const oE = E.design.sealing?.oring;
+  check('v28: IP67: kesit 2, gerilme toleransla 0…%5 arasında, rapor kanal iç çevresini taşır',
+    oE?.cs === 2 && oE.stretchMin >= 0 && oE.stretch <= 0.05 && Math.abs(E.design.sealing.innerPerimeter / Math.PI - oE.grooveD) < 1e-9, JSON.stringify(oE));
+  // Enjeksiyonda kanal orta çizgisi çekme açılı duvarla dışa kayar (cad-worker grooveTool shift); halka o kanala oturur
+  const gip = (g) => { try { return oringMod.grooveInnerPerimeter(g); } catch { return NaN; } };
+  const I = runDesignLoop(analysis, await rulesFor('injection/abs'), { userParams: {} }, opts({ sealing: ip65, lidMode: 'corner' }));
+  const sI = I.design.sealing;
+  const gI = I.design.geometry.groove;
+  const shiftI = sI?.seat ? (sI.seat.L - gI.L) / 2 : NaN;
+  check('v28: enjeksiyon: O-ring, çekme açısıyla dışa kaymış kanalın iç duvarına göre seçilir (kayma = cep ve dış yüz büyümesinin ortalaması)',
+    shiftI > 0 && Math.abs(sI.seat.W - gI.W - 2 * shiftI) < 1e-9 && Math.abs(sI.seat.r - gI.r - shiftI) < 1e-9 && Math.abs(sI.innerPerimeter - gip(sI.seat)) < 1e-9 &&
+    sI.innerPerimeter > gip(gI) && Number.isFinite(sI.oring?.id),
+    `kayma ${shiftI} · ${sI?.innerPerimeter} > ${gip(gI)} · ${sI?.oring?.id}`);
+  const sA = A.design.sealing;
+  check('v28: FDM\'de kanal kaymaz: halkanın kanalı tasarım kanalıyla aynı', sA?.seat && ['L', 'W', 'r', 'width', 'depth'].every((k) => sA.seat[k] === A.design.geometry.groove[k]), JSON.stringify(sA?.seat));
+}
+// V2.8 teknik resim: gövde paftasının conta notu (drawing.js sealNote)
+{
+  const { sealNote } = await import('../js/drawing.js').catch(() => ({}));
+  const T = (fn) => { try { return fn(); } catch (e) { return `hata: ${e?.message || e}`; } };
+  const sb = { id: 'IP65', label: 'IP65', cord_d: 1.5, squeeze: 0.2, groove: { width: 1.75, depth: 1.2 } };
+  const withO = T(() => sealNote({ sealing: { ...sb, oring: { id: 75, cs: 1.5, stretch: 0.01427, material: 'EPDM 70' } } }));
+  const cord = T(() => sealNote({ sealing: { ...sb, oring: null } }));
+  const none = T(() => sealNote({ sealing: null }));
+  check('v28: gövde paftası notu O-ring\'i ölçü, malzeme, sıkışma ve gerilmeyle yazar; yedek yolda kordon; contasız kutuda not yok',
+    typeof withO === 'string' && withO.includes('O-ring 75 × 1,5 EPDM 70') && withO.includes('%20 sıkışma') && withO.includes('%1,4 gerilme') && withO.includes('1,75 × 1,2 mm') &&
+    typeof cord === 'string' && cord.includes('Ø1,5 kordon') && !cord.includes('O-ring') && none === null,
+    `${withO} | ${cord} | ${none}`);
+}
+// V2.8 3B: O-ring patlatma katmanı (kart vidalarından sonra, kapaktan önce) ve halka ağı (fastener-meshes.js buildOring)
+{
+  const B = (min, max) => ({ min, max });
+  const core = [
+    { id: 'base', layer: 'base', box: B([0, 0, 0], [100, 60, 30]) },
+    { id: 'lid', layer: 'lid', box: B([0, 0, 27], [100, 60, 32]) },
+    { id: 'pcb', layer: 'pcb', box: B([10, 10, 6], [90, 50, 22]), core: B([10, 10, 8], [90, 50, 9.6]) },
+    { id: 'scr', layer: 'pcbScrew', box: B([18.5, 18.5, 3.6], [21.5, 21.5, 12]) },
+  ];
+  const ring = { id: 'seal', layer: 'seal', box: B([2, 2, 28.8], [98, 58, 30.3]) };
+  let res = null;
+  let res0 = null;
+  let err = '';
+  try { res = explodeLayout([...core, ring]); res0 = explodeLayout(core); } catch (e) { err = String(e?.message || e); }
+  const dz = (id, r = res) => r?.offsets?.get(id)?.[2] ?? NaN;
+  const g = res?.gap;
+  const sealBot = 28.8 + dz('seal');
+  const sealTop = 30.3 + dz('seal');
+  const below = Math.max(22 + dz('pcb'), 12 + dz('scr'));
+  const lidBot = 27 + dz('lid');
+  check('v28: patlatmada O-ring kart ve vidalarının, kapak O-ring\'in en az bir boşluk üstünde; kartın yeri değişmez',
+    sealBot >= below + g - 1e-9 && lidBot >= sealTop + g - 1e-9 && dz('pcb') === dz('pcb', res0) && dz('scr') === dz('scr', res0),
+    `${err}halka ${sealBot.toFixed(2)}–${sealTop.toFixed(2)} · altı ${below.toFixed(2)} · kapak ${lidBot.toFixed(2)} · g ${g}`);
+  let info = '';
+  let ok = false;
+  try {
+    const THREE = await import('three');
+    const { buildOring, createFastenerMaterials } = await import('../js/fastener-meshes.js');
+    const mats = createFastenerMaterials();
+    const m = buildOring({ cx: 10, cy: 20, z: 29.55, L: 99.5, W: 59.5, r: 4.75, cs: 1.5, materialId: 'epdm' }, mats);
+    const v = buildOring({ cx: 0, cy: 0, z: 0, L: 40, W: 30, r: 3, cs: 2, materialId: 'vmq' }, mats);
+    const bx = new THREE.Box3().setFromObject(m);
+    const sz = bx.getSize(new THREE.Vector3());
+    const c = bx.getCenter(new THREE.Vector3());
+    info = `${sz.x.toFixed(3)} × ${sz.y.toFixed(3)} × ${sz.z.toFixed(3)} @ ${c.x.toFixed(3)}, ${c.y.toFixed(3)}, ${c.z.toFixed(3)} · ${m.material === mats.rubber} ${v.material === mats.silicone}`;
+    ok = Math.abs(sz.x - 101) < 1e-6 && Math.abs(sz.y - 61) < 1e-6 && Math.abs(sz.z - 1.5) < 1e-6 && Math.abs(c.x - 10) < 1e-6 && Math.abs(c.y - 20) < 1e-6 &&
+      Math.abs(c.z - 29.55) < 1e-6 && m.material === mats.rubber && !!mats.silicone && v.material === mats.silicone;
+  } catch (e) {
+    info = `hata: ${e?.message || e}`;
+  }
+  check('v28: 3B O-ring: dış ölçü (L + kesit) × (W + kesit) × kesit, merkezi halka merkezinde; NBR/EPDM siyah kauçuk, VMQ silikon rengi', ok, info);
+}
+// V2.8 montaj: O-ring montaj STEP'inde ve montaj paftasında (oring.js sealRingOf, assembly.js, drawing.js)
+{
+  const T = (fn) => { try { return fn(); } catch (e) { return `hata: ${e?.message || e}`; } };
+  const ip65 = sealing.levels.find((l) => l.id === 'IP65');
+  const petg = await rulesFor('fdm/petg');
+  const des = (extra) => runDesignLoop(analysis, petg, { userParams: {} }, opts(extra)).design;
+  const A = des({ sealing: ip65 });
+  const B = des({ sealing: ip65, orings: null });
+  const C = des({ sealing: ip65, tempMax: 160 });
+  const N = des({});
+  const asm = await import('../js/assembly.js').catch(() => ({}));
+  const dw = await import('../js/drawing.js').catch(() => ({}));
+  const { sealRingOf, oringRing } = oringMod;
+  const top = analysis.board.top;
+  const exp = T(() => ({ ...oringRing({ center: A.geometry.center, groove: A.sealing.seat, cavTop: A.z.cavTop, cs: A.sealing.oring.cs }), materialId: 'epdm' }));
+  const ringA = T(() => sealRingOf(A));
+  check('v28: tasarımın O-ring halkası (3B ve montaj ortak): oturduğu kanaldan; kordon yedek yolunda ve contasız kutuda yok',
+    typeof ringA === 'object' && JSON.stringify(ringA) === JSON.stringify(exp) && T(() => sealRingOf(B)) === null && T(() => sealRingOf(N)) === null,
+    `${JSON.stringify(ringA)} | ${JSON.stringify(exp)}`);
+  const sealItems = (d) => { const r = T(() => asm.assemblyItems(d, top)); return Array.isArray(r) ? r.filter((it) => it.part === 'seal') : null; };
+  const sA = sealItems(A) || [];
+  const pr = sA[0]?.prims?.[0];
+  const sC = sealItems(C) || [];
+  check('v28: montajda O-ring: tek eleman, adı ölçü ve malzemeyle, kanaldaki halka ilkeli (oring); EPDM kauçuk, VMQ silikon rengi; kordon yedek yolunda ve contasız kutuda yok',
+    sA.length === 1 && /^O-ring [\d,]+x1,5 EPDM 70$/.test(sA[0].name) && sA[0].color === '#1d1e21' && sA[0].prims.length === 1 && pr?.k === 'oring' &&
+    JSON.stringify([pr.c, pr.L, pr.W, pr.r, pr.cs]) === JSON.stringify([[ringA?.cx, ringA?.cy, ringA?.z], ringA?.L, ringA?.W, ringA?.r, ringA?.cs]) &&
+    sC.length === 1 && /VMQ 70$/.test(sC[0].name) && sC[0].color === '#b4472f' && sealItems(B)?.length === 0 && sealItems(N)?.length === 0,
+    `${sA.map((s) => s.name).join()} ${JSON.stringify(pr)} · ${sC.map((s) => `${s.name} ${s.color}`).join()}`);
+  const lifts = T(() => ['lid', 'clip', 'clip', 'seal', 'base', undefined].map((p, i) => asm.assemblyLift(p, i === 2 ? 10 : 20)));
+  check('v28: patlatılmış montaj kaydırmaları tek yerde: kapak e, klips −max(15; 0,9e), O-ring e/2 (gövdeyle kapak arasında), gövde 0',
+    Array.isArray(lifts) && lifts.join() === '20,-18,-15,10,0,0', String(lifts));
+  const pA = (A.parts || []).find((p) => p.kind === 'seal');
+  const pB = (B.parts || []).find((p) => p.kind === 'seal');
+  check('v28: O-ring parça kaydı montajda kendi katmanında (seal), balon noktası halkada (+X kenarı, tüp merkezi); kordon yedek yolu değişmez',
+    pA?.part === 'seal' && typeof ringA === 'object' && JSON.stringify(pA.at) === JSON.stringify([ringA.cx + ringA.L / 2, ringA.cy, ringA.z]) && pB?.part === 'base',
+    `${JSON.stringify(pA)} | ${pB?.part}`);
+  const rows = T(() => dw.assemblyRows(A, { material: 'PETG', lidMaterial: null }, 20));
+  const row = (name) => (Array.isArray(rows) ? rows.find((r) => r.name === name) : null);
+  check('v28: montaj paftası: O-ring satırının balonu kaldırılmış halkada (e/2), kapak e, gövde 0',
+    row('O-ring')?.lift === 10 && row('Kapak')?.lift === 20 && row('Gövde')?.lift === 0 && JSON.stringify(row('O-ring').at) === JSON.stringify(pA?.at),
+    Array.isArray(rows) ? JSON.stringify(row('O-ring')) : String(rows));
+  const nA = T(() => dw.explodeNote(A, 20));
+  const nB = T(() => dw.explodeNote(B, 20));
+  check('v28: montaj paftası notu O-ring\'in kaydırmasını da yazar; O-ring yoksa yalnız kapak',
+    nA === 'Patlatılmış görünüş: kapak ve kapak elemanları 20 mm, O-ring 10 mm yukarı kaydırılmıştır.' && nB === 'Patlatılmış görünüş: kapak ve kapak elemanları 20 mm yukarı kaydırılmıştır.',
+    `${nA} | ${nB}`);
 }
 
 // ---------- Sonuç ----------

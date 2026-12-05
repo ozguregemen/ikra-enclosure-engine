@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { ViewCube } from './viewcube.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { buildScrew, buildInsert, buildWasher, buildNut, buildStandoff, buildPanelPart, createFastenerMaterials } from './fastener-meshes.js';
+import { buildScrew, buildInsert, buildWasher, buildNut, buildStandoff, buildPanelPart, buildOring, createFastenerMaterials } from './fastener-meshes.js';
 import { explodeLayout } from './explode.js';
 import { createSurfaceMaterial } from './surface.js';
 import { guideScope, GUIDE_DEFAULTS, surfaceOpacity } from './view-rules.js';
@@ -340,7 +340,7 @@ export class Viewer {
    * meshes: { base: {position, normal, index}, lid: {...}, clip?: {...} } — cad-worker çıktısı (clip: DIN ray klipsi)
    * screws: [{x, y, z (baş alt yüzü), d, headD, headH, length, lid}] — yalnızca görsel
    */
-  setEnclosure(meshes, { screws = [], inserts = [], panel = [] } = {}) {
+  setEnclosure(meshes, { screws = [], inserts = [], panel = [], seal = null } = {}) {
     this.clearEnclosure();
     // Patlat açıkken gelen yeni model doğrudan patlatılmış durur (geçiş yalnızca düğmeyle)
     this.explodeT = this.encOpts.exploded ? 1 : 0;
@@ -363,14 +363,15 @@ export class Viewer {
       this.enclosureGroup.add(holder);
       this.enclosure[key] = holder;
     }
-    this.setFasteners({ screws, inserts, panel });
+    this.setFasteners({ screws, inserts, panel, seal });
   }
 
   /**
    * Muhafazadaki bağlantı ve panel elemanlarını (yalnızca görsel) yeniden kurar; muhafaza ağları ve görünüm korunur.
    * Katı model güncelken geometriyi değiştirmeyen seçimler (vida tipi, yıldız izi, malzeme, takılı pul) böyle yansır.
+   * seal: kanaldaki O-ring (oring.js oringRing + materialId) ya da null.
    */
-  setFasteners({ screws = [], inserts = [], panel = [] } = {}) {
+  setFasteners({ screws = [], inserts = [], panel = [], seal = null } = {}) {
     if (!this.enclosure) return;
     for (const o of this._fastenerObjs || []) {
       o.parent?.remove(o);
@@ -379,7 +380,7 @@ export class Viewer {
     this._fastenerObjs = [];
     const holders = [this.enclosure.base, this.enclosure.lid].filter(Boolean);
     const before = new Map(holders.map((h) => [h, h.children.length]));
-    this.addFasteners({ screws, inserts, panel });
+    this.addFasteners({ screws, inserts, panel, seal });
     for (const h of holders) this._fastenerObjs.push(...h.children.slice(before.get(h)));
     this.layoutExplode();
     this.applyEnclosureOptions();
@@ -391,7 +392,7 @@ export class Viewer {
    * Bağlantı ve panel elemanları (yalnızca görsel). Her nesne patlatma katmanıyla etiketlenir (userData.ex, explode.js) ve
    * toplu hâldeki konumu saklanır (userData.rest; tutucuya göre).
    */
-  addFasteners({ screws, inserts, panel }) {
+  addFasteners({ screws, inserts, panel, seal = null }) {
     // Vidalar ve dişli burçlar: diş helisi, oyulmuş tahrik izi, tırtıllı insert, tel Helicoil (yalnızca görsel)
     const mats = this.fastenerMaterials();
     const tag = (o, layer, extra = {}) => {
@@ -462,6 +463,8 @@ export class Viewer {
       g.position.set(...v.anchor);
       (v.part === 'lid' ? this.enclosure.lid : this.enclosure.base).add(tag(g, v.part === 'lid' ? 'lidPanel' : 'panel', { dir: [...v.dir] }));
     }
+    // O-ring gövdedeki kanalda durur; patlatmada kart vidalarından sonra, kapaktan önce ayrılır (explode.js)
+    if (seal && this.enclosure.base) this.enclosure.base.add(tag(buildOring(seal, mats), 'seal'));
   }
 
   /**
@@ -516,6 +519,8 @@ export class Viewer {
     const axial = new Map();
     for (const it of items) {
       if (typeof it.id !== 'number') continue;
+      // O-ring'in patlatma çizgisi yok: halka merkezinden çıkan çizgi kartın içinden geçerdi
+      if (it.layer === 'seal') continue;
       const o = objs[it.id];
       const part = o.parent === this.enclosure.lid ? 'lid' : 'base';
       const d = res.offsets.get(it.id) || ZERO3;

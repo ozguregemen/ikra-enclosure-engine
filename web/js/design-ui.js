@@ -32,6 +32,7 @@ import { appearanceFor } from './appearance.js';
 import { ctrlCat, worstOf, DEFAULT_MATERIAL, stepStatus, PROCESS_CARDS, envCards, materialChoices, materialSummary, defaultMaterialId, summaryChips, instantButton } from './steps.js';
 import { fixList, canShowFinding, buildChecklist } from './checklist.js';
 import { zipStore, safeStem } from './zip.js';
+import { sealRingOf } from './oring.js';
 
 const $ = (sel) => document.querySelector(sel);
 const nf2 = new Intl.NumberFormat('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -253,6 +254,8 @@ export function createDesignUI({ viewer, ui }) {
   async function loadIndex() {
     if (!state.index) state.index = await getJson('rules/index.json', 'Kural listesi yüklenemedi.');
     if (!state.sealingIndex) state.sealingIndex = await getJson('rules/sealing.json', 'Sızdırmazlık kuralları yüklenemedi.');
+    // O-ring ölçü tablosu yüklenemezse tasarım kordon contaya döner ve Kontrol bunu bildirir (IP-ORING)
+    if (state.oringIndex === undefined) state.oringIndex = await getJson('rules/orings.json', '').catch(() => null);
     await loadToolbox();
     // Görünüm yalnızca görseldir: tablo yüklenemezse sessizce tema rengine dönülür
     if (state.appearance === undefined) state.appearance = await getJson('rules/appearance.json', '').catch(() => null);
@@ -757,6 +760,8 @@ export function createDesignUI({ viewer, ui }) {
     selectedHoles: state.selectedHoles,
     portOverrides: state.portOverrides,
     sealing: sealingLevel(),
+    orings: state.oringIndex || null,
+    tempMax: state.req?.tempMax ?? null,
     toolbox: { types: toolboxTypes(), inserts: insertTypes(), washers: washerTypes(), nuts: nutTypes(), standoffs: standoffTypes(), panel: panelTypes(), materials: state.fmaterials?.materials || [], model: state.fmaterials?.model || null },
     screwSpec: state.screwSpec,
     insertSpec: state.insertSpec,
@@ -3355,7 +3360,9 @@ export function createDesignUI({ viewer, ui }) {
       z: s.zSeat ?? (s.lid ? d.geometry.zTop : state.analysis.board.top),
     }));
     const inserts = [...d.standoffs, ...(d.cornerBosses || [])].filter((s) => s.insert).map((s) => ({ x: s.x, y: s.y, z: s.z1, ...s.insert }));
-    return { screws, inserts, panel: d.panel?.visuals || [] };
+    // O-ring: halkanın oturduğu kanalın iç duvarını sarar (enjeksiyonda çekme açısıyla kaymış kanal); kordon yedek yolunda yok.
+    // Montaj STEP'i ve montaj paftası aynı halkayı kullanır (oring.js sealRingOf).
+    return { screws, inserts, panel: d.panel?.visuals || [], seal: sealRingOf(d) };
   }
 
   /**

@@ -21,6 +21,7 @@ import {
   cast,
 } from 'https://cdn.jsdelivr.net/npm/replicad@1.2.1/+esm';
 import { bossRoot, bottomEdge, EAR_EMBED, nutDogboneR, nutMaxTool, NUT_RELIEF_MIN } from './treat.js';
+import { assemblyLift } from './assembly.js';
 
 // Teknik resim görünüşleri. replicad'de kamera yönü nesneden İZLEYİCİYE doğrudur;
 // xAxis kağıtta sağ, yön × xAxis kağıtta yukarı olacak şekilde seçildi (aynalanma yok).
@@ -1839,6 +1840,12 @@ function boreCut(shape, p, a, start, h, rIn) {
 
 function primShape(pr) {
   if (pr.k === 'box') return makeBox(pr.min, pr.max);
+  if (pr.k === 'oring') {
+    // Yüz contası halkası: cs çaplı daire, yuvarlatılmış dikdörtgen orta çizgi boyunca süpürülür (kapalı tek katı; hacmi
+    // Pappus'a göre π·(cs/2)²·orta çizgi çevresi). Radyüs kesit yarıçapının altına inmez (tüp köşede kendini kesmez).
+    return drawRoundedRectangle(pr.L, pr.W, Math.max(pr.r, pr.cs / 2)).sketchOnPlane('XY', pr.c)
+      .sweepSketch((plane, origin) => drawCircle(pr.cs / 2).sketchOnPlane(plane, origin));
+  }
   if (pr.k === 'cone') {
     return drawCircle(pr.r0).sketchOnPlane('XY', pr.p).extrude(pr.h, { extrusionProfile: { profile: 'linear', endFactor: pr.r1 / pr.r0 } });
   }
@@ -1878,14 +1885,19 @@ function buildItems(items) {
   return shapes;
 }
 
-/** Patlatılmış montaj (kapak ve kapak elemanları yukarı) — izdüşüm için tek bileşik */
+/**
+ * Patlatılmış montaj — izdüşüm için tek bileşik. Kaydırmalar assembly.js assemblyLift'ten (montaj paftasının balonlarıyla
+ * aynı): kapak ve kapak elemanları yukarı, DIN klipsi aşağı, O-ring gövdeyle kapağın arasında.
+ */
 function explodedAssembly(items, explode) {
   const { base, lid, clip } = lastShapes;
-  const up = [0, 0, explode];
-  const list = [base.clone(), lid.clone().translate(up)];
-  const down = [0, 0, -Math.max(15, explode * 0.9)];
-  if (clip) list.push(clip.clone().translate(down));
-  for (const it of buildItems(items)) list.push(it.part === 'lid' ? it.shape.clone().translate(up) : it.part === 'clip' ? it.shape.clone().translate(down) : it.shape.clone());
+  const moved = (shape, part) => {
+    const dz = assemblyLift(part, explode);
+    return dz ? shape.clone().translate([0, 0, dz]) : shape.clone();
+  };
+  const list = [base.clone(), moved(lid, 'lid')];
+  if (clip) list.push(moved(clip, 'clip'));
+  for (const it of buildItems(items)) list.push(moved(it.shape, it.part));
   return makeCompound(list);
 }
 

@@ -41,6 +41,8 @@ export function createFastenerMaterials(envMap = null) {
     plasticDark: new THREE.MeshStandardMaterial({ color: 0x3b3e44, metalness: 0.0, roughness: 0.55, side: THREE.DoubleSide }),
     plasticGray: new THREE.MeshStandardMaterial({ color: 0x9aa0a6, metalness: 0.0, roughness: 0.5, side: THREE.DoubleSide }),
     rubber: new THREE.MeshStandardMaterial({ color: 0x1d1e21, metalness: 0.0, roughness: 0.92 }),
+    // Silikon (VMQ) O-ring: yaygın kiremit kırmızısı
+    silicone: new THREE.MeshStandardMaterial({ color: 0xb4472f, metalness: 0.0, roughness: 0.7 }),
     cable: new THREE.MeshStandardMaterial({ color: 0x6b6f75, metalness: 0.0, roughness: 0.6 }),
     clear: new THREE.MeshPhysicalMaterial({ color: 0xe8f6ff, metalness: 0.0, roughness: 0.08, transparent: true, opacity: 0.55, clearcoat: 1, ...common }),
   };
@@ -502,6 +504,71 @@ function ring(rIn, rOut, z, mat, flip = false) {
   if (flip) g.rotateX(Math.PI);
   g.translate(0, 0, z);
   return new THREE.Mesh(g, mat);
+}
+
+/* ---------- O-ring ---------- */
+
+/**
+ * Yüz contası O-ring'i (yalnızca görsel): kesiti cs çaplı daire, orta çizgisi L × W boyutlu, r radyüslü yuvarlatılmış
+ * dikdörtgen (oring.js oringRing; kanal iç duvarını sarar). Kesit orta çizgi boyunca süpürülür: köşeler 10 parçalı yay,
+ * düz kenarlar tek parça, kesit 16 parçalı (üst, alt ve yan uçlar örnekte: sınır kutusu tam ölçüdür). Ağ halka merkezine
+ * göre kurulur; konumu (cx, cy, z). materialId 'vmq' silikon rengi, diğerleri siyah kauçuk.
+ */
+export function buildOring(o, mats) {
+  const R = o.cs / 2;
+  const r = Math.max(o.r, 0);
+  const hx = Math.max(o.L / 2 - r, 0);
+  const hy = Math.max(o.W / 2 - r, 0);
+  const ARC = 10;
+  const SEG = 16;
+  // Orta çizgi noktaları ve dışa bakan yatay normal; köşe merkezleri saat yönünün tersine
+  const path = [];
+  for (const [ccx, ccy, a0] of [[hx, hy, 0], [-hx, hy, Math.PI / 2], [-hx, -hy, Math.PI], [hx, -hy, 1.5 * Math.PI]]) {
+    for (let i = 0; i <= ARC; i++) {
+      const a = a0 + (i / ARC) * (Math.PI / 2);
+      const nx = Math.cos(a);
+      const ny = Math.sin(a);
+      path.push([ccx + r * nx, ccy + r * ny, nx, ny]);
+    }
+  }
+  const n = path.length;
+  const pos = new Float32Array(n * SEG * 3);
+  const nor = new Float32Array(n * SEG * 3);
+  for (let i = 0; i < n; i++) {
+    const [px, py, nx, ny] = path[i];
+    for (let j = 0; j < SEG; j++) {
+      const t = (j / SEG) * 2 * Math.PI;
+      const c = Math.cos(t);
+      const s = Math.sin(t);
+      const k = (i * SEG + j) * 3;
+      nor[k] = c * nx;
+      nor[k + 1] = c * ny;
+      nor[k + 2] = s;
+      pos[k] = px + R * nor[k];
+      pos[k + 1] = py + R * nor[k + 1];
+      pos[k + 2] = R * s;
+    }
+  }
+  // Dış yüze bakan üçgenler: orta çizgi yönü × kesit yönü dışa bakar
+  const idx = [];
+  for (let i = 0; i < n; i++) {
+    const i2 = (i + 1) % n;
+    for (let j = 0; j < SEG; j++) {
+      const j2 = (j + 1) % SEG;
+      const a = i * SEG + j;
+      const b = i2 * SEG + j;
+      const c = i2 * SEG + j2;
+      const d = i * SEG + j2;
+      idx.push(a, b, c, a, c, d);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  geometry.setIndex(idx);
+  const mesh = new THREE.Mesh(geometry, o.materialId === 'vmq' ? mats.silicone : mats.rubber);
+  mesh.position.set(o.cx, o.cy, o.z);
+  return mesh;
 }
 
 /**

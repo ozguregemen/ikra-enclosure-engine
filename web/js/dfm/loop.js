@@ -167,9 +167,11 @@ function optionsKey(o) {
     lidRules: o.lidRules ? `${o.lidRules.id}#${idOf(o.lidRules)}` : null, lidTolerance: o.lidTolerance,
     mount: o.mount, edgeHold: o.edgeHold, encloseOverrides: o.encloseOverrides ? [...o.encloseOverrides.entries()] : null,
     toolDiameter: o.toolDiameter ?? null,
+    // O-ring malzemesi en yüksek çalışma sıcaklığına göre seçilir (oring.js)
+    tempMax: o.tempMax ?? null,
   };
   const tb = o.toolbox || {};
-  const big = [idOf(o.fasteners), ...['types', 'inserts', 'washers', 'nuts', 'standoffs', 'panel', 'materials'].map((k) => listKey(tb[k])), idOf(tb.model)].join('|');
+  const big = [idOf(o.fasteners), ...['types', 'inserts', 'washers', 'nuts', 'standoffs', 'panel', 'materials'].map((k) => listKey(tb[k])), idOf(tb.model), idOf(o.orings)].join('|');
   const key = `${JSON.stringify(small)}|${big}`;
   optKeyCache.set(o, key);
   return key;

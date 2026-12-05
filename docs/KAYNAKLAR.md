@@ -288,6 +288,14 @@ Bu kaynaklar yalnızca 3B önizlemedeki varsayılan renkler için kullanıldı (
   Kullanım: sürekli kullanım sıcaklığı sınırı; RTI'nin özelliğe bağlı olması (REQ-TEMP). Durum: kontrol edilmedi (araştırma notlarında yok).
 - **[M30]** Ensinger — *High temperature plastics* (sürekli kullanım sıcaklığı ve HDT). <https://ensingerplastics.com/en/plastic-material-selection/high-temperature-plastics>
   Kullanım: sürekli kullanım sıcaklığı ile HDT ayrımı (REQ-TEMP). Durum: kontrol edilmedi (araştırma notlarında yok).
+- **[M31]** Parker Hannifin — *Face Type Seals* (Parker O-Ring Handbook, e-el kitabı). <https://www.parker.com/us/en/divisions/o-ring-and-engineered-seals-division/resources/oring-ehandbook/static-oring-sealing/face-type-seals.html>
+  Kullanım: yüz contasında basınç yönü; dış basınçta halka kanalın iç duvarına oturur, kanal iç çapı ≈ O-ring iç çapı + %1, gerilme en çok %5 (IP-ORING). Durum: doğrulandı (V2.8).
+- **[M32]** Parker Hannifin — *Material Selection Guide* ve NBR, EPDM, silikon sayfaları (Parker O-Ring Handbook, e-el kitabı). <https://www.parker.com/us/en/divisions/o-ring-and-engineered-seals-division/resources/oring-ehandbook/oring-elastomers/material-selection-guide.html>, <https://www.parker.com/us/en/divisions/o-ring-and-engineered-seals-division/resources/oring-ehandbook/oring-elastomers/material-selection-guide/acrylonitrile-butadiene.html>, <https://www.parker.com/us/en/divisions/o-ring-and-engineered-seals-division/resources/oring-ehandbook/oring-elastomers/material-selection-guide/ethylene-propylene-rubber.html>, <https://www.parker.com/us/en/divisions/o-ring-and-engineered-seals-division/resources/oring-ehandbook/oring-elastomers/material-selection-guide/silicone.html>
+  Kullanım: NBR −34…100 °C, ozona ve hava koşullarına dayanıksız; EPDM −57…150 °C, ozona ve hava koşullarına dayanıklı, madeni yağla uyumsuz; silikon −54…204 °C, yırtılma ve aşınma dayanımı düşük, statik conta (IP-ORING-MAT, `web/rules/orings.json`). Durum: doğrulandı (V2.8).
+- **[M33]** PSP — *Tolerances for Metric O-Rings* (ISO 3601-1 B sınıfı, Ek A.4). <https://www.pspglobal.com/tolerances-for-metric-o-rings.html>
+  Kullanım: iç çap toleransı ±(0,009 · ID^0,95 + 0,11) mm (IP-ORING). Durum: doğrulandı (V2.8); sayfanın formülünde üs 0,93 yazar, kendi tablosu 0,95'i verir; geniş olan 0,95 kullanıldı.
+- **[M34]** APG — *1.5 x 75 mm Metric O-Ring, Buna-N, 70A* (dağıtıcı ürün sayfası, SKU H1.5X75). <https://callapg.com/15-mm-cs-x-75-mm-id>
+  Kullanım: örnek kartın 75 × 1,5 ölçüsünün NBR 70'te satın alınabildiği; ölçü listesi kurum varsayılanıdır, tedarikçi stoğuyla doğrulanmalıdır. Durum: sayfa okundu (V2.8); EPDM 70'i bu sayfada yok.
 
 ## Anten ve RF
 
@@ -493,7 +501,7 @@ V2.1 inceleme düzeltmeleri: DIN 7985 M2 uç no. PH1 (boltport [T11]: no. 1, m H
 | FDM | F1 `ultimaker`, F2 `prusaModel`, F3 `prusaElephant`, F4 `prusaWarp`, F5 `formlabsWall`, F7 `stratasysFdm`, F8 `hubsFdm`, F9 `hubsShell`, F10 `hubsEnclosure`, F11 `hubsThreaded`, F12 `hubsInterlock`, F13 `hubsAccuracy`, F16 `heBridge`, F17 `cncKitchen`, F18 `cncKitchenTable`, F20 `spirol`, F22 `hubsSnap`, F23 `fictivSnap` |
 | CNC | C1 `hubsCnc`, C2 `hubsCncCost`, C4 `xometryCnc`, C5 `xometryCorner`, C7 `xometryChamfer`, C8 `ensinger`, C11 `protolabsMill`, C12 `protolabsComplex`, C16 `protolabsFillet`, C18 `fictivCnc`, C19 `fictivGlossary`, C20 `nasa`, C21 `bossard`, C22 `mcam`, C23 `boedeker`, C24 `iso13715`, C25 `boedekerDrill` |
 | Enjeksiyon | K1 `protolabsWall`, K2 `protolabsStronger`, K3 `protolabsBasics`, K4 `protolabsBoss`, K5 `protolabsDraft`, K6 `protolabsDfm1`, K7 `protolabsCorners`, K8 `dupont`, K9 `ticona`, K10 `avient`, K11 `boellhoff`, K12 `bonenberger`, K14 `fathom`, K17 `fictivEnclosure`, K18 `fictivImSpec`, K19 `bayerSnap`, K21 `bayerAti` |
-| Muhafaza | M1 `parker`, M2 `element`, M3 `rogers`, M4 `rst`, M5 `gore`, M20 `pcbway`, M21 `obo`, M22 `lapp`, M23 `sevilla`, M24 `mitDfa`, M25 `standoffBlog`, M26 `iso7089`, M27 `rsMount`, M28 `macrofab`, M29 `ulRti`, M30 `ensingerTemp` |
+| Muhafaza | M1 `parker`, M2 `element`, M3 `rogers`, M4 `rst`, M5 `gore`, M20 `pcbway`, M21 `obo`, M22 `lapp`, M23 `sevilla`, M24 `mitDfa`, M25 `standoffBlog`, M26 `iso7089`, M27 `rsMount`, M28 `macrofab`, M29 `ulRti`, M30 `ensingerTemp`, M31 `parkerFace`, M32 `parkerMat`, M33 `oringTol` |
 | RF | R1 `espressif`, R3 `microchip`, R4 `digi`, R7 `tiMatch`, R8 `taoglasFlex`, R14 `antenova`, R16 `johanson`, R18 `pasternack` |
 | Algoritma | A1 `kicad`, A22 `autodeskDfm`, A23 `altiumDfma` |
 | Standartlar | N1 `vdi2230`, N2 `iso273`, N3 `en60715`, N4 `isoScrews`, N5 `din974`, N6 `iec60529`, N7 `galvanic`, N8 `materialTds` |
@@ -502,6 +510,8 @@ V2.1 inceleme düzeltmeleri: DIN 7985 M2 uç no. PH1 (boltport [T11]: no. 1, m H
 | Malzeme veri sayfaları (V2.4) | D1, D8–D21 `snapModulus` (LID-SNAP-FORCE) |
 
 ## Sürüm geçmişi
+
+- **V2.8 (Aralık 2026):** O-ring seçimi için kaynaklar. [M31] Parker yüz contası sayfası (basınç yönü, iç duvara oturma, gerilme), [M32] Parker malzeme seçim kılavuzu ve NBR, EPDM, silikon sayfaları, [M33] PSP metrik O-ring toleransları (ISO 3601-1 B) ve [M34] 75 × 1,5 NBR 70 dağıtıcı sayfası eklendi. Katalogda `parkerFace`, `parkerMat` ve `oringTol` kaynakları eklendi; IP-ORING ve IP-ORING-MAT (139 kural).
 
 - **V2.7 (Aralık 2026):** arayüz, erişilebilirlik ve dosya biçimi bölümü ([U1]–[U5]). Kaynaklar şunlar için okundu: WAI-ARIA APG radyo grubu ve menü düğmesi desenleri, WCAG 2.2 1.4.3 ve 2.4.11, PKWARE APPNOTE 6.3.10. Okumada üç düzeltme yapıldı: kapalı menü öğeleri odaklanabilir oldu, ZIP'te gereken sürüm 1.0 yazılıyor, ZIP içi adlar temizleniyor. Katalog ve kural sayısı değişmedi (136).
 

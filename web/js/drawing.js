@@ -7,6 +7,7 @@
  */
 
 import { matchPreferred as matchPref } from './bom.js';
+import { assemblyLift } from './assembly.js';
 
 const JSPDF_URL ='https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';
 const SVG2PDF_URL = 'https://cdn.jsdelivr.net/npm/svg2pdf.js@2.9.0/dist/svg2pdf.umd.min.js';
@@ -473,6 +474,22 @@ function edgeNotes(d, part) {
 
 const METHOD_NOTE = { insert: 'ısıl insert', tapped: 'kılavuz', self_tap: 'diş açan vida ön deliği', helicoil: 'Helicoil (STI)', nut: 'geçiş + somun cebi', standoff: 'aralayıcı geçiş deliği' };
 
+/**
+ * Gövde paftasının conta notu: kanal ölçüsü ve conta. Standart O-ring seçildiyse ölçü (iç çap × kesit), malzeme, sıkışma ve
+ * iç duvara gerilme (design.js, oring.js); seçilemediyse kordon. Contasız kutuda null.
+ */
+export function sealNote(d) {
+  const s = d?.sealing;
+  if (!s) return null;
+  const sg = s.groove;
+  const sq = `%${Math.round(s.squeeze * 100)} sıkışma`;
+  const o = s.oring;
+  const seal = o
+    ? `O-ring ${d2(o.id)} × ${d2(o.cs)}${o.material ? ` ${o.material}` : ''} (${sq}, iç duvara %${d1(o.stretch * 100)} gerilme)`
+    : `Ø${d1(s.cord_d)} kordon (${sq})`;
+  return `Conta kanalı ${d2(sg.width)} × ${d2(sg.depth)} mm, duvar üstünde orta eksende; ${seal}, ${s.label}.`;
+}
+
 function baseSheet(ctx) {
   const { views, design: d, rules } = ctx;
   const g = d.geometry;
@@ -612,10 +629,8 @@ function baseSheet(ctx) {
     const ww = d.snap.windows.map((w) => `${w.side} ${d1(w.a0 - (w.axis === 0 ? d.cavity.min[1] : d.cavity.min[0]))}–${d1(w.a1 - (w.axis === 0 ? d.cavity.min[1] : d.cavity.min[0]))}`).join(', ');
     n.push(`Geçme kancası pencereleri: ${d.snap.windows.length} × ${d1(w0.a1 - w0.a0)} × ${d1(w0.z1 - w0.z0)} mm, Z ${d1(w0.z0 - d.z.z0)}–${d1(w0.z1 - d.z.z0)} (gövde altından); duvar boyunca kavite köşesinden: ${ww}. Kanca dişi pencerenin üst kenarına oturur.${sf ? ` Takma kuvveti ≈ ${d1(sf.win[0])}–${d1(sf.win[1])} N; ${sf.lock ? 'kalıcı kanca çekerek sökülemez' : `sökme ≈ ${d1(sf.wout[0])}–${d1(sf.wout[1])} N`} (tahmini üst değer, ilk parçada denenmeli).` : ''}`);
   }
-  if (d.sealing) {
-    const sg = d.sealing.groove;
-    n.push(`Conta kanalı ${d2(sg.width)} × ${d2(sg.depth)} mm, duvar üstünde orta eksende; Ø${d1(d.sealing.cord_d)} kordon (%${Math.round(d.sealing.squeeze * 100)} sıkışma), ${d.sealing.label}.`);
-  }
+  const seal = sealNote(d);
+  if (seal) n.push(seal);
   if (rules.process === 'fdm') n.push('Baskı yönü: gövde ağzı yukarı; destek gerekmez.');
   const ins0 = d.standoffs[0]?.insert;
   if (d.fasteningMethod === 'insert' && d.standoffs.length) n.push(`İnsertler${ins0 ? ` (${ins0.id})` : ''} havya ile dik bastırılır; yüzeyle aynı hizada bitmeli.`);
@@ -715,13 +730,34 @@ function lidSheet(ctx) {
 }
 
 /**
- * Montaj paftası: patlatılmış izometrik görünüş, balonlar ve parça listesi.
- * Poz numaraları BOM CSV ile aynıdır: 1 gövde, 2 kapak, (varsa) DIN klipsi, sonra bağlantı ve panel elemanları.
+ * Montaj paftasının satırları; poz numaraları BOM CSV ile aynıdır: 1 gövde, 2 kapak, (varsa) DIN klipsi, sonra bağlantı ve
+ * panel elemanları ile O-ring. at: balon noktası (toplu hâlde), lift: patlatılmış görünüşteki düşey kaydırma
+ * (assembly.js assemblyLift; cad-worker explodedAssembly aynı değeri kullanır). Balon yalnızca konumu olan satırlara konur.
  */
+export function assemblyRows(d, info, e) {
+  const g = d.geometry;
+  const [cx, cy] = g.center;
+  return [
+    { name: 'Gövde', qty: 1, std: '', material: info.material, at: [cx, cy - g.outer.W / 2, g.z0 + (g.cavTop - g.z0) * 0.45], lift: assemblyLift('base', e) },
+    { name: 'Kapak', qty: 1, std: '', material: info.lidMaterial || info.material, at: [cx + g.outer.L * 0.3, cy, g.zTop], lift: assemblyLift('lid', e) },
+    ...(g.din ? [{ name: 'DIN ray klipsi', qty: 1, std: 'EN 60715 TS35', material: info.material, at: [cx, cy, g.z0 - g.din.tp - 2], lift: assemblyLift('clip', e) }] : []),
+    ...(d.parts || []).map((p) => ({
+      name: p.name, qty: p.qty, std: [p.standard, p.size + (p.length ? '×' + d1(p.length) : '')].filter(Boolean).join(' '),
+      material: p.material, at: p.at, lift: assemblyLift(p.part, e), part: p,
+    })),
+  ];
+}
+
+/** Montaj paftası notu: patlatılmış görünüşteki kaydırmalar (O-ring varsa gövdeyle kapağın arasında) */
+export function explodeNote(d, e) {
+  const seal = (d.parts || []).some((p) => p.part === 'seal');
+  return `Patlatılmış görünüş: kapak ve kapak elemanları ${d1(e)} mm${seal ? `, O-ring ${d1(assemblyLift('seal', e))} mm` : ''} yukarı kaydırılmıştır.`;
+}
+
+/** Montaj paftası: patlatılmış izometrik görünüş, balonlar ve parça listesi (satırlar assemblyRows) */
 function assemblySheet(ctx) {
   const { views, design: d } = ctx;
   const iso = prepView('iso', views.assembly.iso);
-  const g = d.geometry;
   const e = ctx.explode || 0;
   const region = { x: 16, y: 24, w: 168, h: 168 };
   const margin = 12;
@@ -733,18 +769,7 @@ function assemblySheet(ctx) {
   const pv = placeView(out, iso, ox, oy, s, '');
   out.push(text(region.x, region.y - 4, 'MONTAJ (PATLATILMIŞ İZOMETRİK)', 2.6, { bold: true }));
 
-  // Satırlar: gövde, kapak, parçalar (yalnızca çizimde konumu olanlara balon)
-  const [cx, cy] = g.center;
-  const rows = [
-    { name: 'Gövde', qty: 1, std: '', material: ctx.info.material, at: [cx, cy - g.outer.W / 2, g.z0 + (g.cavTop - g.z0) * 0.45], lid: false },
-    { name: 'Kapak', qty: 1, std: '', material: ctx.info.lidMaterial || ctx.info.material, at: [cx + g.outer.L * 0.3, cy, g.zTop], lid: true },
-    ...(g.din ? [{ name: 'DIN ray klipsi', qty: 1, std: 'EN 60715 TS35', material: ctx.info.material, at: [cx, cy, g.z0 - g.din.tp - 2], clip: true }] : []),
-    ...(d.parts || []).map((p) => ({
-      name: p.name, qty: p.qty, std: [p.standard, p.size + (p.length ? '×' + d1(p.length) : '')].filter(Boolean).join(' '),
-      material: p.material, at: p.at, lid: p.part === 'lid', clip: p.part === 'clip', part: p,
-    })),
-  ];
-  const clipDrop = Math.max(15, e * 0.9); // cad-worker explodedAssembly ile aynı
+  const rows = assemblyRows(d, ctx.info, e);
 
   // Balon yerleşimi: noktadan görünüş merkezinden dışa doğru, görünüş kutusunun 8 mm dışındaki dikdörtgen üzerine;
   // çakışan balonlar dikdörtgen çevresi boyunca kaydırılır
@@ -768,7 +793,7 @@ function assemblySheet(ctx) {
   const marks = [];
   rows.forEach((r, i) => {
     if (!r.at) return;
-    const [px, py] = pv.toPaper([r.at[0], r.at[1], r.at[2] + (r.lid ? e : r.clip ? -clipDrop : 0)]);
+    const [px, py] = pv.toPaper([r.at[0], r.at[1], r.at[2] + r.lift]);
     let dx = px - mx, dy = py - my;
     if (Math.hypot(dx, dy) < 1e-6) dx = 1;
     const k = 1 / Math.max(Math.abs(dx) / (bw / 2), Math.abs(dy) / (bh / 2));
@@ -797,7 +822,7 @@ function assemblySheet(ctx) {
   let y = table(out, 194, 24, 'PARÇA LİSTESİ', cols, tRows) + 8;
   const tq = (d.bom || []).find((l) => l.startsWith('Sıkma torku'));
   const n = [
-    'Patlatılmış görünüş: kapak ve kapak elemanları ' + d1(e) + ' mm yukarı kaydırılmıştır.',
+    explodeNote(d, e),
     'Bağlantı elemanları basitleştirilmiş gösterilir (diş ve tahrik izi yok); ölçüler standart tablolardandır.',
   ];
   if (tq) n.push(tq);

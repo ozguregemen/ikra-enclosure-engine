@@ -43,7 +43,7 @@ kuralların dayandığı kaynaklar [docs/KAYNAKLAR.md](docs/KAYNAKLAR.md) belges
 
 **Anında tasarım (V2.5):** üretim yöntemi, malzeme ve gereksinimler seçildikten sonra tek düğmeyle kalan kesikli kararları (montaj delikleri, kapak bağlantısı, geçme kancası, vida tipi / boyutu / boyu / malzemesi, gövde tarafı, kapak geçmesi, kart kenarı tutucu, CNC freze çapı, port biçimi) kendisi verir. Her aday inceleme döngüsünden geçer; hata ve uyarı bırakmayan tasarım, yoksa en az hata, sonra en az uyarı bırakan seçilir; eşitlikte varsayılandan en az sapan kazanır. Kartın tutulması için delik sayısı tabanın altına inmez (4 delikte 3); kilitli ölçüler, elle yazılmış freze çapı, gereksinimler, port girdileri ve muafiyetler değişmez. Sonuç tek adımda uygulanır ve tek "Geri al" ile döner; Gelişmiş görünümde 3. adımdaki rapor her kararı nedeniyle, kalan bulguları gerekçeleriyle listeler. Ayrıntılı seçimler yerinde kalır. Algoritma: [docs/TASARIM-ALGORITMASI.md](docs/TASARIM-ALGORITMASI.md) §6.10.
 
-**3B önizleme (V2.6):** "Patlat" (ya da 3B görünüm odaktayken E) parçaları montaj sırasıyla katman katman ayırır: taban yerinde kalır; burç ve aralayıcılar, kart, kart pulu ve vidası, kapak, kapak pulu ve vidası yukarı; alttan vida ve somun ile DIN klipsi aşağı; kare somun yuvasının açıldığı yöne, panel elemanları dışa ayrılır. Geçiş yumuşaktır, patlatılmış hâl ekrana sığmazsa görünüm sığdırılır, bağlantı ve panel elemanlarının montaj yolu kesik çizgiyle gösterilir. Gövde ve kapak seçilen malzemenin varsayılan görünümüyle çizilir: renk, parlaklık, metal ve saydamlık tek tablodan (`web/rules/appearance.json`; doğal renkler kaynaklı olanlarda Ensinger ve Protolabs sayfalarından), üstüne üretim yönteminin yüzeyi: FDM'de kural setinin katman yüksekliğinde katman izi, alüminyumda fırça izi, enjeksiyonda ince kalıp dokusu. Desen yakından görünür, uzaklaştıkça titremeden söner. Ayrı kapak malzemesi seçildiyse kapak kendi görünümünü alır; "Şeffaflaştır" açıkken iki parça da saydamlaşır, kapalıyken kutu her malzemede opaktır (malzemenin doğal saydamlığı tabloda kayıtlıdır, yalnızca Şeffaflaştır açıkken üst sınırdır). Görünüm ve patlatma yalnızca görseldir; katı modele, teknik resme ve hesaplara girmez. V2.7'de Anında tasarım 2. adımın **Kutuyu tasarla** düğmesine taşındı.
+**3B önizleme (V2.6):** "Patlat" (ya da 3B görünüm odaktayken E) parçaları montaj sırasıyla katman katman ayırır: taban yerinde kalır; burç ve aralayıcılar, kart, kart pulu ve vidası, O-ring (V2.8), kapak, kapak pulu ve vidası yukarı; alttan vida ve somun ile DIN klipsi aşağı; kare somun yuvasının açıldığı yöne, panel elemanları dışa ayrılır. Geçiş yumuşaktır, patlatılmış hâl ekrana sığmazsa görünüm sığdırılır, bağlantı ve panel elemanlarının montaj yolu kesik çizgiyle gösterilir. Gövde ve kapak seçilen malzemenin varsayılan görünümüyle çizilir: renk, parlaklık, metal ve saydamlık tek tablodan (`web/rules/appearance.json`; doğal renkler kaynaklı olanlarda Ensinger ve Protolabs sayfalarından), üstüne üretim yönteminin yüzeyi: FDM'de kural setinin katman yüksekliğinde katman izi, alüminyumda fırça izi, enjeksiyonda ince kalıp dokusu. Desen yakından görünür, uzaklaştıkça titremeden söner. Ayrı kapak malzemesi seçildiyse kapak kendi görünümünü alır; "Şeffaflaştır" açıkken iki parça da saydamlaşır, kapalıyken kutu her malzemede opaktır (malzemenin doğal saydamlığı tabloda kayıtlıdır, yalnızca Şeffaflaştır açıkken üst sınırdır). Görünüm ve patlatma yalnızca görseldir; katı modele, teknik resme ve hesaplara girmez. V2.7'de Anında tasarım 2. adımın **Kutuyu tasarla** düğmesine taşındı.
 
 **Kontrol paneli** (Gelişmiş görünüm; sağda, 1200 px altında çekmece):
 - Karar bandı: **Hazır** (hata ve uyarı yok), **Uyarılarla hazır**, **Üretime uygun değil** (en az bir açık hata; teknik resimdeki DFM paftasında "ÜRETİME UYGUN DEĞİL"); katı modelden önce "ön inceleme",
@@ -85,7 +85,7 @@ indirmeden önce açık hatalar listelenip onay istenir. Alttaki durum çubuğu 
 "Geri al" düğmeli bildirimler, kaydedilmemiş tasarımda dosya değiştirmeden önce onay, açık / koyu / sistem teması,
 WCAG 2.2 AA renk ve odak belirteçleri, zorlanmış renk modu, klavyeyle tam kullanım (seçim gruplarında ve menülerde ok tuşları; WAI-ARIA APG radyo grubu ve menü düğmesi desenleri).
 
-## Şu anki durum: V2.7.3 (üç adımlı arayüz, Temel ve Gelişmiş görünüm, kontrol listesi ve tek tıkla STL ZIP'i + kaynaklı DFM incelemesi ve düzeltme döngüsü + anında tasarım: uyarısız kararları kendisi seçer, kulak sayısı ve montaj vidası dahil + katmanlı patlatma ve malzemeye göre 3B görünüm + geçmeli kapak: kanca kolu, duvar penceresi, takma ve sökme kuvveti + port düzeltme: ek pay, fiş gövdesi, elle açıklık + Toolbox: 18 vida tipi, Phillips / Pozidriv, eski DIN karşılıkları + malzeme kütüphanesi + proje dosyası + kutunun sabitlenmesi + kapak malzemesi + kart kenarı tutucu + DIN ray klipsi)
+## Şu anki durum: V2.8 (IP contasında standart metrik O-ring: ölçü ve malzeme seçimi + üç adımlı arayüz, Temel ve Gelişmiş görünüm, kontrol listesi ve tek tıkla STL ZIP'i + kaynaklı DFM incelemesi ve düzeltme döngüsü + anında tasarım: uyarısız kararları kendisi seçer, kulak sayısı ve montaj vidası dahil + katmanlı patlatma ve malzemeye göre 3B görünüm + geçmeli kapak: kanca kolu, duvar penceresi, takma ve sökme kuvveti + port düzeltme: ek pay, fiş gövdesi, elle açıklık + Toolbox: 18 vida tipi, Phillips / Pozidriv, eski DIN karşılıkları + malzeme kütüphanesi + proje dosyası + kutunun sabitlenmesi + kapak malzemesi + kart kenarı tutucu + DIN ray klipsi)
 
 **Analiz**
 - STEP (.step / .stp) yükleme: dosya seçme ya da sürükle-bırak
@@ -151,7 +151,12 @@ WCAG 2.2 AA renk ve odak belirteçleri, zorlanmış renk modu, klavyeyle tam kul
   sınırına göre); et kalınlığı kanal + iki yan et payına göre otomatik (FDM'de nozul katına yuvarlanır)
 - IP'de port açıklıkları pencere olur ve üstünde kanal için duvar payı bırakılır (gerekirse üst boşluk artırılır)
 - Kontroller: kapak sıkıştırma aralığı, vida başı sızdırmazlık pulu, açık portlar için IP konnektör/rakor,
-  FDM'de katmanlar arası sızma; malzeme listesine kordon boyu ve pullar eklenir
+  FDM'de katmanlar arası sızma; malzeme listesine O-ring ve pullar eklenir
+- O-ring (V2.8): kanal iç duvar çevresinden standart metrik ölçü (iç çap × kesit) seçilir; halka iç duvara oturur,
+  ISO 3601-1 iç çap toleransıyla gevşemez ve en çok %5 gerilir. Malzeme ortamdan ve en yüksek çalışma sıcaklığından
+  (NBR 70, EPDM 70, VMQ 70; contalı kutuda varsayılan EPDM 70). Örnek kart IP65: 75 × 1,5 EPDM 70, %1,4 gerili.
+  Malzeme listesinde, gövde paftası notunda, montaj STEP'inde (kanalda ayrı katı), montaj paftasında (patlatılmış
+  görünüşte gövdeyle kapak arasında, parça listesinde ayrı satır) ve 3B'de görünür; uygun ölçü yoksa kordon kalır, uyarı verilir
 - Teknik resim: gizli çizgi kaldırmalı izdüşümlerden A4 yatay iki pafta (gövde, kapak); ön/sağ/üst ve port olan
   diğer görünüşler, genel ölçüler, delik ve açıklık tabloları, süreç tolerans notları, bağlantı elemanları, antet;
   tarayıcıda önizleme ve Türkçe fontlu PDF (jsPDF + svg2pdf.js + DejaVu Sans)
@@ -264,7 +269,7 @@ WCAG 2.2 AA renk ve odak belirteçleri, zorlanmış renk modu, klavyeyle tam kul
 - M5 ve M6: 11 metrik vida tipi, pullar, somunlar (fasten.it DIN EN ISO tabloları; havşa başlarda teorik dk ISO 2009
   tablosundan), ruthex RX-M5x9,5 / RX-M5Sx5,8 / RX-M6x12,7 insert, Helicoil M5/M6 (Böllhoff kataloğu),
   geçiş deliği ISO 273 orta (5,5 / 6,6). Boy serileri yaygın katalog boylarıdır
-- Montaj STEP'i: gövde + kapak + vidalar, pullar, insert/Helicoil, somun, aralayıcı ve panel elemanları
+- Montaj STEP'i: gövde + kapak + vidalar, pullar, insert/Helicoil, somun, aralayıcı, panel elemanları ve IP'de O-ring
   (basitleştirilmiş katı, her biri adlı ayrı gövde); istek üzerine ayrı üretilir, normal STEP'i yavaşlatmaz
 - Teknik resimde 3. pafta "Montaj": patlatılmış izometrik görünüş, poz balonları ve parça listesi
 - BOM (CSV): Excel için `;` ayraçlı, ondalık virgüllü, UTF-8; poz numaraları montaj paftasıyla aynı
@@ -363,6 +368,8 @@ diğer değerler genel endüstri pratiğine dayanan başlangıç değerleridir;
 kurum standardına göre düzenlenmesi beklenir. Yeni malzeme eklemek için dosyayı oluşturup `web/rules/index.json`'a ekle.
 Vida ölçüleri (geçiş deliği, kılavuz matkabı, insert deliği/boyu, baş ölçüleri, standart boylar) `web/rules/fasteners.json`,
 IP seviyelerinin kordon çapı, sıkıştırma, et payı ve kapak sıkıştırma aralığı `web/rules/sealing.json` içindedir.
+O-ring ölçü listesi (kesit başına iç çaplar, aralık ve adımla ya da tek tek), iç çap toleransı, en büyük gerilme ve malzemeler
+`web/rules/orings.json` içindedir; liste kurum varsayılanıdır, kendi stoğunuza göre düzenlenebilir.
 Toolbox kütüphanesi `web/rules/toolbox/iso-screws.json` (gruplar › tipler): vida tipi başına baş ölçüleri (dk, k), diş adımı, tahrik ölçüsü
 ve standart boy serisi. Yeni vida tipi eklemek için bu dosyaya bir `types` kaydı eklemek yeterli. İsteğe bağlı alanlar:
 `recesses` (izinli yıldız izleri, ör. `["H", "Z"]`) ve boyutta `mZ` (Pozidriv iz çapı), `raised` + boyutta `f` / `rf`
@@ -408,6 +415,7 @@ Dişli burçlar `web/rules/toolbox/inserts.json`: insert varyantları (boy, dı�
 | **V2.7.1** | Düzeltmeler: kulak üstünde port uyarısı "2 kulak"ı yalnızca çakışmayı gerçekten azaltıyorsa önerir (Raspberry Pi 4'te çakışmayı başka bir porta taşıyordu); "Kutuyu tasarla" ilk açılışta kurallar inerken de basılabilir, "Tasarlanıyor…" gösterir ve kurallar inince çalışır; kural sayısı aynı (136) |
 | **V2.7.2** | Takma yolu düzeltmesi: kart yukarıdan indirildiği için duvarı geçen konnektörün açıklığı varsayılan olarak üstten açık çentik (örnek kartta SMA +X duvarını 5,5 mm geçiyor, kapalı pencerenin üstündeki duvara çarpıyordu; Raspberry Pi 4 ve Nucleo-64'te de vardı); yeni kural PORT-INSERT: kendiliğinden çentikte bilgi, kapalı pencere tek duvardaysa uyarı, birden çok duvardaysa hata, IP'de düzeltmesiz; "Kart sığıyor" cevabı takma yolunu da sayar; 1 yeni kural (137) |
 | **V2.7.3** | 3B görünüm düzeltmeleri: kılavuzlar (PCB ve zarf kutuları, montaj deliği işaretleri) yalnız kart gösterilirken açık, kutu gösterilirken kapalı başlar (bitmiş ve patlatılmış tasarımda kutunun içinden geçiyordu; Gelişmiş'teki Kılavuzlar düğmesi o anki bağlamın ayarını değiştirir); Şeffaflaştır kapalıyken kutu her malzemede opak (önerilen PETG'de kutu düğme kapalıyken de yarı saydam görünüyor, bazı duvarlar ötekilerden saydam çiziliyordu); "İçini göster" düğmesinin adı "Şeffaflaştır" oldu; kural sayısı aynı (137) |
+| **V2.8** | IP contasında standart metrik O-ring: kanal iç duvar çevresinden iç çap × kesit seçimi (halka iç duvara oturur; ISO 3601-1 B iç çap toleransıyla gevşemez, en çok %5 gerilir; enjeksiyonda çıkma açısıyla kayan kanala göre), malzeme ortamdan ve en yüksek çalışma sıcaklığından (NBR 70, EPDM 70, VMQ 70; contalı kutuda EPDM 70); malzeme listesi satırı, gövde paftası notu, montaj STEP'inde kanalda ayrı katı, montaj paftasında patlatılmış görünüşte gövdeyle kapak arasında halka ve parça listesi satırı, 3B halka ve Patlat'ta kendi katmanı; uygun ölçü yoksa kordon kalır ve uyarı verilir; ölçü listesi `web/rules/orings.json`; 2 yeni kural (139) |
 
 ## Yerelde çalıştırma
 

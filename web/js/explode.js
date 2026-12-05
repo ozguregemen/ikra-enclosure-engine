@@ -1,7 +1,8 @@
 /*
  * Patlatılmış görünüş yerleşimi (yalnızca görsel; three.js'siz, saf). Görüntüleyici her parçanın dinlenme sınır kutusunu
  * verir; montaj sırasıyla her katmanın en küçük ayrılması hesaplanır:
- *   yukarı: taban (sabit) → burç ve aralayıcı → kart → kart pulu → kart vidası → kapak → kapak pulu → kapak vidası
+ *   yukarı: taban (sabit) → burç ve aralayıcı → kart → kart pulu → kart vidası → O-ring → kapak → kapak pulu → kapak vidası
+ *           (O-ring montajda kapaktan hemen önce kanala takılır; kart katmanlarından sonra geldiği için kartı itmez)
  *   aşağı:  aralayıcının alttan vidası, alttan cebe giren altıgen somun → DIN klipsi
  *   yana:   kare somun (yuvanın açıldığı yön), panel elemanları (dış yön; kapaktakiler kapakla birlikte)
  * Bir katman tek ofsetle ayrılır (hizalı, okunur). Yukarı katmanlarda parça, kendinden önce yerleşmiş ve XY'de örtüşen her
@@ -10,7 +11,7 @@
  */
 
 /** Yukarı katmanlar, montaj sırasıyla (burç katmanından sonra) */
-const UP = ['pcb', 'pcbWasher', 'pcbScrew', 'lid', 'lidWasher', 'lidScrew'];
+const UP = ['pcb', 'pcbWasher', 'pcbScrew', 'seal', 'lid', 'lidWasher', 'lidScrew'];
 /** Deliğe geçen elemanlar: kartın levhasına göre dizilir */
 const THROUGH = new Set(['pcbWasher', 'pcbScrew', 'lidWasher', 'lidScrew']);
 const EPS = 0.01;
@@ -28,7 +29,7 @@ const extentAlong = (b, d) => Math.abs(d[0]) * (b.max[0] - b.min[0]) + Math.abs(
 
 /**
  * items: [{ id, layer, box: { min: [x,y,z], max: [x,y,z] }, core?: { min, max }, dir?: [x,y,z], travel?: number }]
- *   layer: base | clip | below | side | insert | pcb | pcbWasher | pcbScrew | lid | lidWasher | lidScrew | panel | lidPanel
+ *   layer: base | clip | below | side | insert | pcb | pcbWasher | pcbScrew | seal | lid | lidWasher | lidScrew | panel | lidPanel
  *   travel: parçanın kendi en küçük yolu (boşluksuz); verilmezse katmanın kuralı (burç: kutu yüksekliği; alttan eleman: tabandan
  *   çıkış; kare somun: 1,6 × genişlik)
  * gap verilmezse taban ve kapak (yoksa tüm parçalar) yüksekliğinden.

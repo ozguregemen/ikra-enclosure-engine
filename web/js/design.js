@@ -27,6 +27,7 @@ import { planEdgeHold } from './edgehold.js';
 import { planSnap } from './snap.js';
 import { toleranceOf, lidGap, adjustScrewRow, pocketAf, compHole, tolAt } from './fits.js';
 import { recessM } from './screw-shapes.js';
+import { grooveInnerPerimeter, selectOring, selectOringMaterial, oringMaxStretch, oringRing } from './oring.js';
 import { runDesignLoop } from './dfm/loop.js';
 import { injectionDraft, lidTubeDraft, concaveMinR, cncToolDiameter, validToolDiameter, stdCutterAtMost, nutDogboneR, nutMaxTool, NUT_RELIEF_MIN,
   cncCornerLimits, cncCutoutR, cncDepthMachinable, stdCutterForDepth, STD_CUTTERS, CNC_DEPTH_RATIO_MAX, CNC_SMALL_TOOL, CNC_SMALL_TOOL_DEPTH } from './treat.js';
@@ -90,6 +91,9 @@ export function hexCornerFit(sp, R, sn, e) {
 
 const nf = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 2 });
 const f = (v) => nf.format(Math.round(v * 100) / 100);
+const f1 = (v) => nf.format(Math.round(v * 10) / 10);
+/** Eksi sayıda tire yerine eksi işareti (°C aralıkları) */
+const tc = (v) => String(v).replace('-', '−');
 
 export const PARAM_FIELDS = [
   { key: 'wall', label: 'Et kalınlığı', step: 0.1 },
@@ -1744,7 +1748,7 @@ export function computeDesign(analysis, rules, params, options = {}) {
   // Malzeme listesi (BOM)
   const bom = [];
   // Yapılandırılmış malzeme listesi (CSV, tercihli parça eşleştirme, montaj paftası balonları)
-  // { qty, kind, standard, name, size, length, material, spec, where, at: [x,y,z], part: 'base'|'lid' }
+  // { qty, kind, standard, name, size, length, material, spec, where, at: [x,y,z], part: 'base'|'lid'|'clip'|'seal' }
   const parts = [];
   const addPart = (pp) => parts.push({ standard: '', size: '', length: null, material: '', spec: '', where: '', at: null, part: 'base', ...pp });
   const groups = new Map();
@@ -1845,17 +1849,47 @@ export function computeDesign(analysis, rules, params, options = {}) {
   }
   if (torqueLine) bom.push(torqueLine);
 
-  // Conta kanalı geometrisi: duvarın orta çizgisi boyunca yuvarlatılmış halka
+  // Conta kanalı geometrisi: duvarın orta çizgisi boyunca yuvarlatılmış halka. Conta, kanal iç duvarını saran standart
+  // metrik O-ring'dir (oring.js: toleransın en büyük halkasında bile gerilen, en çok %5 gerilen en büyük iç çap). Ölçü
+  // tablosunda uygun ölçü yoksa uçları yapıştırılan kordon kalır (IP-ORING uyarısı). Ortam kartlarında conta yalnız
+  // "Dış mekân" ve "Su geçirmez" seçimleriyle gelir (steps.js ENV_CARDS): contalı kutu dış ortam sayılır.
   let grooveGeom = null;
   let cordLength = 0;
+  let innerPerimeter = 0;
+  let seat = null;
+  let oring = null;
+  let oringMat = null;
   if (seal) {
     const gL = cavL + wall;
     const gW = cavW + wall;
     const gr = rIn + wall / 2;
     grooveGeom = { L: gL, W: gW, r: gr, width: groove.width, depth: groove.depth };
     cordLength = 2 * (gL + gW) - 8 * gr + 2 * Math.PI * gr;
-    bom.push(`1 × Ø${f(seal.cord_d)} silikon kordon conta, ${Math.ceil(cordLength + 10)} mm (uçlar yapıştırılarak halka yapılır)`);
-    addPart({ qty: 1, kind: 'seal', name: 'Silikon kordon conta', size: `Ø${f(seal.cord_d)}`, length: Math.ceil(cordLength + 10), material: 'VMQ', spec: 'uçlar yapıştırılarak halka', where: 'duvar üstü kanal', at: [center[0] + gL / 2, center[1], cavTop - groove.depth / 2] });
+    // Halkanın oturduğu kanal: enjeksiyonda kanal orta çizgisi çekme açılı duvarla dışa kayar. Katı modelde (cad-worker
+    // grooveTool shift) kayma, cep ve dış yüz büyümelerinin ortalamasıdır; açı katı modelle aynı formülden (treat.js
+    // injectionDraft, dış duvarın kalıp derinliği). Derin kutuda kayma halkayı %5'in üstüne gerebilir: seçim bu kanala göre.
+    let seatShift = 0;
+    if (rules.process === 'injection') {
+      const ta = Math.tan((injectionDraft(cavTop - z0, wall, rules.draft_angle_min) * Math.PI) / 180);
+      seatShift = ((cavTop - floorTop + (cavTop - z0)) * ta) / 2;
+    }
+    seat = { L: gL + 2 * seatShift, W: gW + 2 * seatShift, r: gr + seatShift, width: groove.width, depth: groove.depth };
+    innerPerimeter = grooveInnerPerimeter(seat);
+    oring = selectOring({ cs: seal.cord_d, innerPerimeter, table: options.orings || null });
+    oringMat = oring ? selectOringMaterial({ outdoor: true, tempMax: options.tempMax ?? null, materials: options.orings?.materials }) : null;
+    const sealAt = [center[0] + gL / 2, center[1], cavTop - groove.depth / 2];
+    if (oring) {
+      const spec = `${f(oring.id)} × ${f(oring.cs)}`;
+      const stretchTxt = `iç duvara %${f1(oring.stretch * 100)} gerili`;
+      bom.push(`1 × O-ring ${spec}${oringMat ? ` ${oringMat.label}` : ''} — duvar üstü kanalda, ${stretchTxt}`);
+      // Montajda kendi katmanı (patlatılmış paftada gövdeyle kapağın arasında); balon noktası halkanın +X kenarında, tüp merkezi
+      const ring = oringRing({ center, groove: seat, cavTop, cs: oring.cs });
+      addPart({ qty: 1, kind: 'seal', name: 'O-ring', size: spec, material: oringMat?.label || '', spec: `metrik; ${stretchTxt}`, where: 'duvar üstü kanal',
+        at: [ring.cx + ring.L / 2, ring.cy, ring.z], part: 'seal' });
+    } else {
+      bom.push(`1 × Ø${f(seal.cord_d)} silikon kordon conta, ${Math.ceil(cordLength + 10)} mm (uçlar yapıştırılarak halka yapılır)`);
+      addPart({ qty: 1, kind: 'seal', name: 'Silikon kordon conta', size: `Ø${f(seal.cord_d)}`, length: Math.ceil(cordLength + 10), material: 'VMQ', spec: 'uçlar yapıştırılarak halka', where: 'duvar üstü kanal', at: sealAt });
+    }
     const lidCount = screws.filter((s) => s.lid).length;
     if (lidCount && !countersunk) {
       bom.push(`${lidCount} × ${screws.find((s) => s.lid).size} sızdırmazlık pulu (vida başı altına)`);
@@ -2609,6 +2643,38 @@ export function computeDesign(analysis, rules, params, options = {}) {
     } else {
       add('ok', `Conta kanalı iç köşe radyüsü ${f(grIn)} mm ≥ 3 × Ø${f(seal.cord_d)} kordon (${f(grNeed)} mm).`, null, null, 'IP-GROOVE-RADIUS', gMeta);
     }
+    // Standart O-ring (oring.js): ölçü ve gerilme; malzeme ve en yüksek çalışma sıcaklığı
+    const grooveD = innerPerimeter / Math.PI;
+    // En büyük gerilme ölçü tablosundan (kurum değiştirebilir), yoksa Parker'ın %5'i
+    const maxSPct = num(oringMaxStretch(options.orings) * 100);
+    if (oring) {
+      add('ok', `O-ring ${f(oring.id)} × ${f(oring.cs)}${oringMat ? ` ${oringMat.label}` : ''}: kanal iç duvar çevresi ${f(innerPerimeter)} mm (eşdeğer Ø${f(grooveD)}); halka iç duvara %${f1(oring.stretch * 100)} gerilir, ISO 3601-1 iç çap toleransıyla (±${f(oring.tol)} mm) %${f1(oring.stretchMin * 100)}–${f1(oring.stretchMax * 100)}: gevşemez, en çok %${f(maxSPct)}.`,
+        null, null, 'IP-ORING', { measured: num(oring.stretch * 100), limit: maxSPct, op: '<=', unit: '%' });
+    } else {
+      const why = options.orings
+        ? `Kanal iç duvar çevresine (${f(innerPerimeter)} mm, eşdeğer Ø${f(grooveD)}) uyan standart O-ring ölçü tablosunda yok: Ø${f(seal.cord_d)} kesitte, toleransta da iç duvarı saran ve en çok %${f(maxSPct)} gerilen ölçü bulunamadı.`
+        : 'O-ring ölçü tablosu (rules/orings.json) yüklenemedi.';
+      add('warn', `${why} Conta, uçları yapıştırılan kordondan halka yapılır; ek yeri sızdırmazlığın zayıf noktasıdır. ${options.orings ? 'Ölçü tablosuna uygun ölçüyü ekleyin ya da kutu ölçülerini değiştirin.' : 'Sayfayı yenileyip yeniden deneyin.'}`,
+        null, null, 'IP-ORING');
+    }
+    if (oring && oringMat) {
+      const tMax = Number.isFinite(options.tempMax) ? options.tempMax : null;
+      const tMeta = tMax !== null ? { measured: tMax, limit: oringMat.t_max, op: '<=', unit: '°C' } : null;
+      if (oringMat.fits) {
+        add('ok', `O-ring malzemesi ${oringMat.label}: ${oringMat.name}, ${tc(oringMat.t_min)}…${oringMat.t_max} °C. Contalı kutu dış ortam ve su için seçildi${tMax !== null ? `; en yüksek çalışma sıcaklığı ${tMax} °C` : ''}. ${oringMat.note}`,
+          null, null, 'IP-ORING-MAT', tMeta);
+      } else if (oringMat.reason === 'env') {
+        // Tabloda dış ortama (ozon, UV, hava koşulları) dayanıklı malzeme yok: kurum tabloyu yalnız NBR'ye indirmiş olabilir
+        const hot = tMax !== null && tMax > oringMat.t_max ? ` En yüksek çalışma sıcaklığı ${tMax} °C de bu malzemenin üst sınırını aşıyor.` : '';
+        add('warn', `O-ring tablosunda dış ortama (ozon, UV, hava koşulları) dayanıklı malzeme yok; ${oringMat.label} (${tc(oringMat.t_min)}…${oringMat.t_max} °C) yazıldı, dış ortamda ömrü kısalır.${hot} Ölçü tablosuna dış ortama dayanıklı bir malzeme (ör. EPDM 70) eklenmeli.`,
+          null, null, 'IP-ORING-MAT', tMeta);
+      } else {
+        add('warn', `En yüksek çalışma sıcaklığı ${tMax} °C, O-ring tablosundaki hiçbir malzemenin üst sınırına uymuyor; en dayanıklısı ${oringMat.label} (${oringMat.t_max} °C'ye kadar) yazıldı. Ölçü tablosuna daha yüksek sıcaklığa uygun bir malzeme eklenmeli ya da sıcaklık gereksinimi gözden geçirilmeli.`,
+          null, null, 'IP-ORING-MAT', tMeta);
+      }
+    } else if (oring) {
+      add('warn', 'O-ring malzeme listesi boş: ölçü tablosuna (rules/orings.json) malzeme ekleyin.', null, null, 'IP-ORING-MAT');
+    }
     const lidScrewList = screws.filter((s) => s.lid);
     if (!lidScrewList.length) {
       add('error', `${seal.label} için kapak contayı sıkıştıracak vidalarla bağlanmalı; şu an vidalı kapak yok (montaj deliği veya köşe vidaları gerekir).`,
@@ -2702,7 +2768,13 @@ export function computeDesign(analysis, rules, params, options = {}) {
     edgeHold: { active: edge.active, info: edge.info, pads: edge.pads.length, pressers: edge.pressers.length },
     snap: snap ? { ...snap.info, arms: snap.arms, windows: snap.windows } : null,
     enclosed,
-    sealing: seal ? { id: seal.id, label: seal.label, cord_d: seal.cord_d, squeeze: seal.squeeze, groove, cordLength } : null,
+    // oring: seçilen standart O-ring (gerilmeler oran, tol ± mm, malzeme etiketi); uygun ölçü yoksa null (kordon, cordLength)
+    sealing: seal ? {
+      id: seal.id, label: seal.label, cord_d: seal.cord_d, squeeze: seal.squeeze, groove, cordLength, innerPerimeter,
+      // seat: halkanın oturduğu kanal (orta çizgi L × W, r; enjeksiyonda çekme açısıyla kaymış), 3B halka bunu kullanır
+      seat,
+      oring: oring ? { ...oring, material: oringMat?.label || '', materialId: oringMat?.id || '', materialName: oringMat?.name || '', note: oringMat?.note || '' } : null,
+    } : null,
     ports,
     portCandidates,
     lipBars,

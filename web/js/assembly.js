@@ -8,12 +8,28 @@
  *   cone { p, h, r0, r1 }                  düşey kesik koni (p alt merkez, r0 alt, r1 üst yarıçap)
  *   hex  { p, dir, h, af, rIn? }           altıgen prizma (eksen X, Y ya da Z boyunca)
  *   box  { min, max }                      kutu (kare somun)
+ *   oring { c, L, W, r, cs }               yüz contası halkası: kesiti cs çaplı daire, orta çizgisi c merkezli, XY düzleminde
+ *                                          L × W boyutlu, r radyüslü yuvarlatılmış dikdörtgen (c[2]: tüp merkezinin yüksekliği)
  */
+
+import { sealRingOf } from './oring.js';
 
 const add3 = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 const UP = [0, 0, 1];
 const DOWN = [0, 0, -1];
-const COLOR = { steel: '#b9c0c8', brass: '#c9a54a', black: '#2c2e33', nylon: '#ece7da', plastic: '#3b3e44', gray: '#9aa0a6', clear: '#d8eefc', rubber: '#1d1e21', gold: '#e2b858' };
+const COLOR = { steel: '#b9c0c8', brass: '#c9a54a', black: '#2c2e33', nylon: '#ece7da', plastic: '#3b3e44', gray: '#9aa0a6', clear: '#d8eefc', rubber: '#1d1e21', gold: '#e2b858', silicone: '#b4472f' };
+
+/**
+ * Patlatılmış montaj görünüşünde parçanın düşey kaydırması (montaj paftası ve cad-worker explodedAssembly aynı değeri
+ * kullanır): kapak ve kapak elemanları e yukarı, DIN klipsi max(15; 0,9 e) aşağı, O-ring gövdeyle kapağın ortasına (e/2),
+ * gövde ve gövde elemanları yerinde. Montaj STEP'i patlatılmaz.
+ */
+export function assemblyLift(part, explode) {
+  if (part === 'lid') return explode;
+  if (part === 'clip') return -Math.max(15, explode * 0.9);
+  if (part === 'seal') return explode / 2;
+  return 0;
+}
 const finishColor = (f) => ({ brass: COLOR.brass, black: COLOR.black, nylon: COLOR.nylon }[f] || COLOR.steel);
 const fmt = (v) => String(Math.round(v * 100) / 100).replace('.', ',');
 /**
@@ -52,11 +68,19 @@ function screwPrims(s, z, down = true) {
 
 /**
  * d: computeDesign() sonucu, boardTop: PCB üst yüzü
- * Dönüş: [{ name, part: 'base'|'lid'|'clip', color, prims }]  (clip: DIN ray klipsiyle birlikte hareket eder)
+ * Dönüş: [{ name, part: 'base'|'lid'|'clip'|'seal', color, prims }]  (clip: DIN ray klipsiyle birlikte hareket eder;
+ * seal: kanaldaki O-ring, patlatmada gövdeyle kapağın arasında)
  */
 export function assemblyItems(d, boardTop) {
   const items = [];
   if (!d || !d.geometry) return items;
+  // O-ring: kanaldaki halka (3B görünümle aynı, oring.js sealRingOf); kordon yedek yolunda katı yok
+  const ring = sealRingOf(d);
+  if (ring) {
+    const o = d.sealing.oring;
+    items.push({ name: `O-ring ${fmt(o.id)}x${fmt(o.cs)}${o.material ? ' ' + o.material : ''}`, part: 'seal', color: ring.materialId === 'vmq' ? COLOR.silicone : COLOR.rubber,
+      prims: [{ k: 'oring', c: [ring.cx, ring.cy, ring.z], L: ring.L, W: ring.W, r: ring.r, cs: ring.cs }] });
+  }
   const zTop = d.geometry.zTop;
   let n = 0;
   for (const s of d.screws || []) {
