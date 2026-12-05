@@ -46,6 +46,7 @@ import { UI_MODE_KEY, UI_MODES, readUiMode, writeUiMode } from '../js/ui-mode.js
 import { STEPS, STEP_LABELS, stepOfStage, stepStatus, PROCESS_CARDS, envCards, defaultMaterialId, materialChoices, materialSummary, summaryChips, boardFacts } from '../js/steps.js';
 import { FIT_RULES, fixList, canShowFinding, plainText, boxStatus, buildChecklist } from '../js/checklist.js';
 import { crc32, zipStore, safeStem } from '../js/zip.js';
+import { OPPOSITE_SIDE, fmtMm, cavityTravel, slideFree, insertNote } from '../js/insertpath.js';
 
 const results = [];
 const check = (name, pass, detail = '') => results.push({ name, pass: !!pass, detail: String(detail).slice(0, 600) });
@@ -1719,9 +1720,10 @@ for (const [rid, extra] of cases) {
   const ovW = (...keys) => new Map(keys.map((k) => [k, { style: 'window' }]));
   const I1 = runDesignLoop(anI, petg, { userParams: {} }, opts({ portOverrides: ovW(sma0?.key) }));
   const i1 = insOf(I1).filter((fd) => fd.level !== 'info');
-  check('v272: kullanıcı yalnız bir duvarda kapalı pencere seçerse PORT-INSERT uyarısı (eğik ya da kaydırarak takma, doğrulanmadı) ve Çentik yap düzeltmesi',
+  check('v272/v210: kullanıcı yalnız bir duvarda kapalı pencere seçerse kaydırarak takma yolu sınanır; yan duvar çentiği yolu kesince PORT-INSERT uyarısı ve Çentik yap düzeltmesi',
     portBy(I1, SMA.name)?.style === 'window' && portBy(I1, USBC.name)?.style === 'notch' && i1.length === 1 && i1[0].level === 'warn' &&
-    i1[0].focus?.partId === sma0.partId && i1[0].fix?.key === 'portStyle' && i1[0].fix.value === `${sma0.key}|notch` && /eğik/.test(i1[0].text), showIns(I1));
+    i1[0].focus?.partId === sma0.partId && i1[0].fix?.key === 'portStyle' && i1[0].fix.value === `${sma0.key}|notch` && /Kaydırarak takmak için/.test(i1[0].text) &&
+    i1[0].measured < i1[0].limit, showIns(I1));
   const I2 = runDesignLoop(anI, petg, { userParams: {} }, opts({ portOverrides: ovW(sma0?.key, usb0?.key) }));
   const i2 = insOf(I2).filter((fd) => fd.level !== 'info');
   check('v272: iki duvarda kapalı pencereden geçen parça: kart yerleştirilemez, her biri PORT-INSERT hatası ve kendi Çentik yap düzeltmesi',
@@ -2558,14 +2560,16 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     portOf(L8, '3|-X')?.seal === 'cover' && portOf(L8, '3|-Y')?.seal === 'open' && sx8?.path === 'cover' && sx8.auto === true && sx8.partId === 3 &&
     sx8.name === 'USB_C_Receptacle' && sx8.side === '-X' && sy8?.path === 'open' && sy8.auto === false && sy8.side === '-Y', `${(L8.design.ports || []).map((p) => `${p.key}:${p.seal}`).join()} · ${JSON.stringify(sp8)}`);
 
-  // 9–10) Duvarı geçen kapaklı port, PCB–duvar boşluğu 1,5 mm (kilitli): "İçeri al" derinliği artırır
+  // 9–10) Duvarı geçen kapaklı port, PCB–duvar boşluğu 1,5 mm (kilitli): kaydırma yolunu kavite duvarı kesiyor → "Kaydırma
+  // payı aç" (V2.10); "İçeri al" derinliği artırır
   const anX = anOf([{ name: 'USB_C_Receptacle', box: usbX(-2.5), edges: [{ side: '-X', kind: 'overhang', value: 2.5 }] }]);
   const lock15 = { pcbClearance: 1.5 };
   const L9 = run(anX, { sealing: ip65 }, lock15);
   const u9 = portOf(L9);
   const in9 = fdOf(L9, 'PORT-INSERT')[0];
-  check('v29: IP\'de duvarı geçen kapaklı port: PORT-INSERT düzeltmesi "İçeri al" (portEnclose, parça kimliği)',
-    u9?.crossing === true && u9.seal === 'cover' && in9?.fix?.key === 'portEnclose' && in9.fix.value === 3 && in9.fix.label === 'İçeri al',
+  check('v29/v210: IP\'de duvarı geçen kapaklı port, kaydırma yolunu kavite duvarı kesiyor: PORT-INSERT düzeltmesi "Kaydırma payı aç" (insertRoom, +X|mm)',
+    u9?.crossing === true && u9.seal === 'cover' && in9?.level === 'warn' && in9.fix?.key === 'insertRoom' && /^\+X\|\d+(\.\d)?$/.test(in9.fix.value) &&
+    in9.fix.label === 'Kaydırma payı aç',
     `${geo(L9, u9)} · ${in9?.level} ${JSON.stringify(in9?.fix)}`);
   const L10 = run(anX, { sealing: ip65, encloseOverrides: new Map([[3, true]]) }, lock15);
   const u10 = portOf(L10);
@@ -2597,6 +2601,140 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
   const K2 = run(anK, { sealing: ip65, plugs: null });
   check('v29: döngü önbelleği fiş tablosunu ayırt eder: tablo yokken aynı kartta PORT-PLUG hata',
     !fdOf(K1, 'PORT-PLUG').length && fdOf(K2, 'PORT-PLUG')[0]?.level === 'error', `${fdOf(K1, 'PORT-PLUG').length} / ${fdOf(K2, 'PORT-PLUG').map((x) => x.level).join()}`);
+
+  // ---------- V2.10 Kaydırarak takma ----------
+  {
+    // Birim (insertpath.js): ölçü yazımı, kavite yolu (düz duvar + iç köşe yayı), engeller ve sınırlar, montaj notu
+    check('v210: fmtMm en çok iki ondalık, sondaki sıfırlar atılır, ondalık virgül',
+      fmtMm(0.563) === '0,56' && fmtMm(1) === '1' && fmtMm(0.3) === '0,3', `${fmtMm(0.563)} · ${fmtMm(1)} · ${fmtMm(0.3)}`);
+    check('v210: OPPOSITE_SIDE karşı duvarı verir, dondurulmuş',
+      OPPOSITE_SIDE['-X'] === '+X' && OPPOSITE_SIDE['+X'] === '-X' && OPPOSITE_SIDE['-Y'] === '+Y' && OPPOSITE_SIDE['+Y'] === '-Y' && Object.isFrozen(OPPOSITE_SIDE),
+      JSON.stringify(OPPOSITE_SIDE));
+    const cv30 = { min: [0, 0], max: [30, 30] };
+    const t1a = cavityTravel({ min: [10, 10], max: [20, 20] }, cv30, 3, 0, 1);
+    const t1b = cavityTravel({ min: [10, 10], max: [20, 20] }, cv30, 3, 1, 1);
+    check('v210: T1 düz duvar: köşe bölgesine girmeyen kutu duvara kadar gider (eksen 0 ve 1)', near(t1a, 10) && near(t1b, 10), `${t1a} / ${t1b}`);
+    const t2 = cavityTravel({ min: [20, 20], max: [28, 28] }, cv30, 5, 0, 1);
+    check('v210: T2 iç köşe yayı: köşe bölgesindeki uç yayda durur (merkez 25, d 3, 25 + 4 − 28 = 1)', near(t2, 1), t2);
+    const t3 = cavityTravel({ min: [2, 2], max: [10, 10] }, cv30, 5, 0, -1);
+    check('v210: T3 ayna: −X yönünde aynı yay sınırı', near(t3, 1), t3);
+    const t4 = cavityTravel({ min: [10, -2], max: [20, 5] }, cv30, 5, 0, 1);
+    check('v210: T4 dik eksende kavitenin dışına taşan uç kırpılır (duvar üstündeki nokta yayın başında durur)', near(t4, 5), t4);
+
+    const cvS = { min: [-1, -1], max: [22, 11] };
+    const plate = { name: 'PCB', min: [0, 0, 0], max: [20, 10, 1.6] };
+    const bot = { name: 'BOT', min: [15, 2, -3], max: [17, 4, 0] };
+    const sto = { name: 'standoff', kind: 'standoff', min: [17.3, 2.5, -4], max: [18.3, 3.5, 0] };
+    const sf = (moving, obstacles = [], limits = []) => slideFree({ moving, obstacles, limits, cav: cvS, rIn: 0, axis: 0, dir: 1 });
+    const s1 = sf([plate]);
+    check('v210: S1 yalnız plaka: yol karşı duvara kadar 2 mm, sınır duvar', near(s1.free, 2) && s1.by?.kind === 'wall' && s1.by?.name === '' && s1.by?.part === 'PCB', JSON.stringify(s1));
+    const s2 = sf([plate, bot], [sto]);
+    check('v210: S2 kart altı parçanın önündeki standoff yolu 0,3 mm\'de keser', near(s2.free, 0.3) && s2.by?.kind === 'standoff' && s2.by?.part === 'BOT', JSON.stringify(s2));
+    const s3 = sf([plate], [sto]);
+    check('v210: S3 standoff tepesi kart tabanında: plakayı durdurmaz', near(s3.free, 2) && s3.by?.kind === 'wall', JSON.stringify(s3));
+    const s4 = sf([plate, bot], [{ name: 'arka', kind: 'boss', min: [10, 2, -4], max: [11, 4, 0] }]);
+    check('v210: S4 parçanın tamamen arkasındaki engel yok sayılır', near(s4.free, 2) && s4.by?.kind === 'wall', JSON.stringify(s4));
+    const s5 = sf([plate, bot], [{ name: 'yan', kind: 'boss', min: [17.5, 5, -4], max: [18.5, 6, 0] }]);
+    check('v210: S5 dik eksende örtüşmeyen engel yok sayılır', near(s5.free, 2) && s5.by?.kind === 'wall', JSON.stringify(s5));
+    const s6 = sf([plate], [], [{ name: 'USB', kind: 'opening', free: 0.45 }]);
+    check('v210: S6 yan duvar açıklığının sınırı yolu keser', near(s6.free, 0.45) && s6.by?.name === 'USB' && s6.by?.kind === 'opening', JSON.stringify(s6));
+    const sma = { name: 'SMA', min: [20, 3, 1.6], max: [23, 5, 5] };
+    const s7a = sf([plate, { ...sma, through: true }]);
+    const s7b = sf([plate, sma]);
+    check('v210: S7 karşı duvardaki çentikten geçen parça (through) kavite sınırına sayılmaz; bayrak yoksa yol 0',
+      near(s7a.free, 2) && near(s7b.free, 0) && s7b.by?.part === 'SMA', `${JSON.stringify(s7a)} / ${JSON.stringify(s7b)}`);
+    const s8 = sf([plate, bot], [{ name: 'kenar desteği', kind: 'pad', min: [17.2, 2, -3], max: [18, 4, 0] }]);
+    check('v210: S8 kenar desteği kart altı parçanın önünde 0,2 mm\'de', near(s8.free, 0.2) && s8.by?.kind === 'pad', JSON.stringify(s8));
+
+    const okIns = { mode: 'slide', ok: true, side: '+X', need: 0.563, free: 1.137 };
+    const n1 = insertNote([{ name: 'USB_C_Receptacle', side: '-X', insert: okIns }]);
+    check('v210: N1 montaj notu: kaydırma yönü, en az yol ve pencere',
+      n1 === 'Takma sırası: kart +X yönüne en az 0,56 mm kaydırılmış olarak indirilir, sonra -X yönüne itilerek USB_C_Receptacle pencereye oturtulur; vidalar bundan sonra takılır.', n1);
+    const n2a = insertNote([{ name: 'A', side: '-X' }]);
+    const n2b = insertNote([{ name: 'A', side: '-X', insert: { ...okIns, ok: false } }]);
+    check('v210: N2 kaydırarak takma yoksa ya da yol kapalıysa not yok', n2a === null && n2b === null && insertNote([]) === null, `${n2a} / ${n2b}`);
+    const n3 = insertNote([{ name: 'A', side: '-X', insert: okIns }, { name: 'B', side: '-X', insert: okIns }]);
+    check('v210: N3 aynı yönde iki port: adlar virgülle, "pencerelerine"', typeof n3 === 'string' && n3.includes('itilerek A, B pencerelerine oturtulur;'), n3);
+
+    // Tasarım (design.js): kaydırma yolunun sınanması, kavite uzatma, mesajlar ve düzeltmeler
+    check('v210: katalogda PORT-INSERT-SLIDE bilgi kuralı; toplam 145 kural', RULES['PORT-INSERT-SLIDE']?.level === 'info' && ids.length === 145, `${ids.length} kural`);
+    const usb12 = { name: 'USB_C_Receptacle', box: usbX(-1.2), edges: [{ side: '-X', kind: 'overhang', value: 1.2 }] };
+    const ant = partsDef[3]; // Module_PCB_Antenna: +X'te 8 mm taşar, kendiliğinden içeri alınır
+    const insText = (L, key = K) => `${geo(L, portOf(L, key))} · ins ${JSON.stringify(portOf(L, key)?.insert)} · ` +
+      (L.findings.filter((x) => /^PORT-INSERT/.test(x.rule)).map((x) => `${x.rule} ${x.level}: ${x.text} → ${JSON.stringify(x.fix || null)}`).join(' | ') || 'PORT-INSERT yok');
+    const D1 = run(anOf([usb12, ant]), { sealing: ip65 });
+    const u1 = portOf(D1);
+    const sl1 = fdOf(D1, 'PORT-INSERT-SLIDE')[0];
+    check('v210: D1 yol açık (IP65, anten içeride): kaydırarak takma doğrulanır, PORT-INSERT-SLIDE bilgi, PORT-INSERT yok, ön yüz derinliği 4 − geçme',
+      u1?.crossing === true && u1.style === 'window' && u1.insert?.mode === 'slide' && u1.insert.ok === true && u1.insert.side === '+X' &&
+      near(u1.insert.need, u1.protrude + 0.5) && u1.insert.free >= u1.insert.need - 1e-6 && u1.insert.by?.kind === 'wall' &&
+      sl1?.level === 'info' && /kaydırılmış olarak indirilir/.test(sl1.text) && !fdOf(D1, 'PORT-INSERT').length && near(u1.recess, 4 - u1.protrude), insText(D1));
+    const D2 = run(anOf([usb12]), { sealing: ip65 });
+    const u2 = portOf(D2);
+    const w2 = fdOf(D2, 'PORT-INSERT')[0];
+    check('v210: D2 yolu iç köşe yayı kesiyor (IP65): PORT-INSERT uyarı, ölçülen < gereken, düzeltme "Kaydırma payı aç" (insertRoom, +X|mm)',
+      w2?.level === 'warn' && /Kaydırarak takmak için/.test(w2.text) && w2.measured < w2.limit && w2.fix?.key === 'insertRoom' &&
+      /^\+X\|\d+(\.\d)?$/.test(w2.fix.value) && w2.fix.label === 'Kaydırma payı aç' && u2?.insert?.ok === false && u2.insert.by?.kind === 'wall', insText(D2));
+    const room2 = Number(String(w2?.fix?.value || '').split('|')[1]);
+    const D2b = run(anOf([usb12]), { sealing: ip65, insertRoom: { '+X': room2 } });
+    const sl2 = fdOf(D2b, 'PORT-INSERT-SLIDE')[0];
+    check('v210: D2 düzeltmesi uygulanınca +X duvarı uzar, yol açılır: PORT-INSERT-SLIDE bilgi ("uzatıldı"), PORT-INSERT yok, kavite boyu değer kadar artar',
+      room2 > 0 && sl2?.level === 'info' && /uzatıldı/.test(sl2.text) && !fdOf(D2b, 'PORT-INSERT').length && portOf(D2b)?.insert?.ok === true &&
+      near(D2b.design.cavity.L - D2.design.cavity.L, room2) && D2b.design.cavity.insertRoom?.['+X'] === room2, insText(D2b));
+    const st3 = (D2.design.standoffs || []).find((s) => s.x > 70 && s.y < 10);
+    const blk = st3 ? { name: 'Bottom_Block', box: { min: [st3.x - st3.od / 2 - 2.2, st3.y - 1, -1.5], max: [st3.x - st3.od / 2 - 0.2, st3.y + 1, 0] } } : null;
+    const D3 = blk ? run(anOf([usb12, blk]), { sealing: ip65 }) : null;
+    const u3 = D3 ? portOf(D3) : null;
+    const w3 = D3 ? fdOf(D3, 'PORT-INSERT')[0] : null;
+    check('v210: D3 yolu kart altı parçanın önündeki standoff kesiyor (IP65): uyarı, sınır standoff 0,2 mm\'de, düzeltme İçeri al',
+      !!st3 && w3?.level === 'warn' && u3?.insert?.by?.kind === 'standoff' && near(u3.insert.free, 0.2) && /standoff/.test(w3.text) &&
+      w3.fix?.key === 'portEnclose' && w3.fix.value === 3 && w3.fix.label === 'İçeri al', D3 ? insText(D3) : `standoff yok: ${JSON.stringify(D2.design.standoffs)}`);
+    const usb15 = { name: 'USB_C_Receptacle_2', box: { min: [-1.5, 5, 1.6], max: [5.85, 13.94, 4.86] }, edges: [{ side: '-X', kind: 'overhang', value: 1.5 }] };
+    const D4 = run(anOf([usb12, usb15, ant]), { sealing: ip65 });
+    const pa4 = portOf(D4, '3|-X'), pb4 = portOf(D4, '4|-X');
+    const sl4 = fdOf(D4, 'PORT-INSERT-SLIDE', null);
+    check('v210: D4 aynı duvarda iki port: gereken yol ortak (en büyük geçme + 0,5), ikisinde de PORT-INSERT-SLIDE bilgi',
+      !!pa4?.insert && !!pb4?.insert && near(pa4.insert.need, pb4.insert.need) && near(pa4.insert.need, Math.max(pa4.protrude, pb4.protrude) + 0.5) &&
+      pa4.insert.ok && pb4.insert.ok && sl4.length === 2 && sl4.every((x) => x.level === 'info') && !fdOf(D4, 'PORT-INSERT', null).length,
+      `${insText(D4)} · B ${JSON.stringify(pb4?.insert)}`);
+    const sma5 = { name: 'SMA_Edge_Mount_2', box: { min: [-6, 21.8, 1.6], max: [6, 28.2, 7.95] } };
+    const usbSide = { name: 'USB_C_Side', box: { min: [30, -3, 1.6], max: [38.94, 4.35, 4.86] }, edges: [{ side: '-Y', kind: 'overhang', value: 3 }] };
+    const D5 = run(anOf([sma5, usbSide, ant]), { portOverrides: ovOf('3|-X', { style: 'window' }) }, { pcbClearance: 1.5 });
+    const sm5 = portOf(D5, '3|-X'), us5 = portOf(D5, '4|-Y');
+    const w5 = fdOf(D5, 'PORT-INSERT').find((x) => x.level !== 'info');
+    check('v210: D5 yan duvardaki çentikten geçen konnektör kaymayı sınırlar (IP\'siz): uyarı, sınır USB_C_Side açıklığı, düzeltme Çentik yap',
+      sm5?.crossing === true && sm5.style === 'window' && us5?.crossing === true && us5.style === 'notch' && w5?.level === 'warn' &&
+      sm5.insert?.by?.kind === 'opening' && sm5.insert.by.name === 'USB_C_Side' && /USB_C_Side açıklığının kenarı/.test(w5.text) &&
+      w5.fix?.key === 'portStyle' && w5.fix.value === '3|-X|notch' && w5.fix.label === 'Çentik yap', insText(D5, '3|-X'));
+
+    // Önbellek (dfm/loop.js optionsKey): aynı analizde yalnız kaydırma payı farklı seçenekler ayrı hesaplanır
+    const anC = anOf([usb12]);
+    const C1 = run(anC, { sealing: ip65 });
+    const C2 = run(anC, { sealing: ip65, insertRoom: { '+X': 0.3 } });
+    check('v210: döngü önbelleği kaydırma payını ayırt eder: aynı kartta uzatmalı tasarımda yol açılır, kavite 0,3 mm uzar',
+      fdOf(C1, 'PORT-INSERT')[0]?.level === 'warn' && !fdOf(C2, 'PORT-INSERT').length && near(C2.design.cavity.L - C1.design.cavity.L, 0.3),
+      `${fdOf(C1, 'PORT-INSERT').map((x) => x.level).join()} / ${fdOf(C2, 'PORT-INSERT').map((x) => x.level).join() || 'yok'} · L ${C1.design.cavity.L} → ${C2.design.cavity.L}`);
+
+    // Anında (dfm/instant.js): kaydırma payı kararı
+    const cR ={ options: opts({ sealing: ip65 }), basePorts: [], mountHoles: [0, 1, 2, 3] };
+    const bR = instantBase(cR);
+    const sR = applyMove(cR, bR, { key: 'insertRoom', value: '+X|0.3' });
+    const sR2 = sR ? applyMove(cR, sR, { key: 'insertRoom', value: '+X|0.6' }) : null;
+    const oR = sR ? instantOptions({ ...cR, options: opts({ sealing: ip65, insertRoom: { '-Y': 0.2 } }) }, sR).insertRoom : null;
+    check('v210: Anında: insertRoom karar kümesine kenar → mm (0,1\'e yuvarlı) yazılır; yanlış kenar ya da 0 → null; specKey ayırt eder; seçeneklerde ctx girdisiyle birleşir; bedel +1',
+      INSTANT_KEYS.includes('insertRoom') && !!bR.room && !Object.keys(bR.room).length && sR?.room?.['+X'] === 0.3 &&
+      applyMove(cR, bR, { key: 'insertRoom', value: '+X|0.34' })?.room?.['+X'] === 0.3 &&
+      applyMove(cR, bR, { key: 'insertRoom', value: 'Z|1' }) === null && applyMove(cR, bR, { key: 'insertRoom', value: '+X|0' }) === null &&
+      specKey(sR) !== specKey(bR) && !!sR2 && specKey(sR2) !== specKey(sR) && oR?.['+X'] === 0.3 && oR?.['-Y'] === 0.2 &&
+      instantCost(sR, bR) === instantCost(bR, bR) + 1, JSON.stringify({ room: sR?.room, room2: sR2?.room, opt: oR, cost: sR ? instantCost(sR, bR) : null }));
+    const cD2 = { analysis: anOf([usb12]), rules: petg, options: opts({ sealing: ip65 }), userLocks: {}, waivers: {}, mountHoles: [0, 1, 2, 3], basePorts: [],
+      cnc: false, toolFixed: false, toolDiameter: null, ruleTool: null };
+    const rD2 = await runInstant(cD2);
+    check('v210: Anında D2\'de "Kaydırma payı aç"ı seçer: PORT-INSERT kalmaz, uyarı sayısı düşer',
+      rD2.decisions.some((d) => d.moves.some((m) => m.key === 'insertRoom')) && !rD2.remaining.some((fd) => fd.rule === 'PORT-INSERT') &&
+      rD2.after.warns < rD2.before.warns,
+      `${rD2.before.errors}/${rD2.before.warns} → ${rD2.after.errors}/${rD2.after.warns}: ${rD2.decisions.map((d) => d.moves.map((m) => `${m.key}=${m.value}`).join('+')).join(' · ') || 'karar yok'} · kalan ${rD2.remaining.map((fd) => fd.rule).join()}`);
+  }
 }
 
 // ---------- V2.9 IP portları: panel ve rakor yolu (otomatik panel parçası, kablo takımı, IP-PORT-PANEL) ----------

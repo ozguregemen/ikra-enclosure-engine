@@ -29,6 +29,7 @@ import { toleranceOf, lidGap, adjustScrewRow, pocketAf, compHole, tolAt } from '
 import { recessM } from './screw-shapes.js';
 import { grooveInnerPerimeter, selectOring, selectOringMaterial, oringMaxStretch, oringRing } from './oring.js';
 import { pickLength, sealPathOf, plugEnvelope, plugAdjust, roofOpening, panelTypeFor, SEAL_PATHS, SEAL_PATH_LABEL, planCovers, coverRects, coverFasteners, coverBody } from './ipport.js';
+import { OPPOSITE_SIDE, slideFree } from './insertpath.js';
 import { runDesignLoop } from './dfm/loop.js';
 import { injectionDraft, lidTubeDraft, concaveMinR, cncToolDiameter, validToolDiameter, stdCutterAtMost, nutDogboneR, nutMaxTool, NUT_RELIEF_MIN,
   cncCornerLimits, cncCutoutR, cncDepthMachinable, stdCutterForDepth, STD_CUTTERS, CNC_DEPTH_RATIO_MAX, CNC_SMALL_TOOL, CNC_SMALL_TOOL_DEPTH } from './treat.js';
@@ -676,6 +677,17 @@ export function computeDesign(analysis, rules, params, options = {}) {
     }
     cornerPad = { axis, extra, need, occupied: axis === 0 ? cost.X : cost.Y };
   }
+  // --- Kaydırma payı (V2.10): duvarı geçen konnektörlü kart karşı duvara kaydırılmış olarak indirilir; yol kapalıysa
+  // "Kaydırma payı aç" o kenarın duvarını uzatır. options.insertRoom: { kenar: mm }, değer 0,1 mm'ye yuvarlanır ---
+  const insertRoom = {};
+  for (const [side, v] of Object.entries(options.insertRoom || {})) {
+    const mm = Math.round(Number(v) * 10) / 10;
+    if (!(side in OPPOSITE_SIDE) || !(mm > 0)) continue;
+    insertRoom[side] = mm;
+    const k = side[1] === 'X' ? 0 : 1;
+    if (side[0] === '-') cav.min[k] -= mm;
+    else cav.max[k] += mm;
+  }
   const cavL = cav.max[0] - cav.min[0];
   const cavW = cav.max[1] - cav.min[1];
   const center = [(cav.min[0] + cav.max[0]) / 2, (cav.min[1] + cav.max[1]) / 2];
@@ -746,12 +758,14 @@ export function computeDesign(analysis, rules, params, options = {}) {
   const cClr = Math.min(rules.cutout_clearance_xy, rules.cutout_clearance_z);
   const reliefOf = (rr) => Math.max(0, (rr - cClr) * (1 - Math.SQRT1_2));
   const minBridge = Math.max(rules.min_wall, 1.5);
-  // Kavite kenar başına kullanıcının PCB–duvar boşluğundan bu kadar uzaklaştı (GEN-CORNER-CLEARANCE, köşe vidası payı):
-  // o boşlukta duvardan geçecek konnektör duvara ulaşmasa da port sayılır (ports.js pulledIn), yitip gitmez.
+  // Kavite kenar başına kullanıcının PCB–duvar boşluğundan bu kadar uzaklaştı (GEN-CORNER-CLEARANCE, köşe vidası payı,
+  // kaydırma payı): o boşlukta duvardan geçecek konnektör duvara ulaşmasa da port sayılır (ports.js pulledIn), yitip gitmez.
   const growAll = Math.max(0, clr - p.pcbClearance);
   const portGrow = {
-    '-X': growAll + (cornerPad?.axis === 0 ? cornerPad.extra : 0), '+X': growAll + (cornerPad?.axis === 0 ? cornerPad.extra : 0),
-    '-Y': growAll + (cornerPad?.axis === 1 ? cornerPad.extra : 0), '+Y': growAll + (cornerPad?.axis === 1 ? cornerPad.extra : 0),
+    '-X': growAll + (cornerPad?.axis === 0 ? cornerPad.extra : 0) + (insertRoom['-X'] || 0),
+    '+X': growAll + (cornerPad?.axis === 0 ? cornerPad.extra : 0) + (insertRoom['+X'] || 0),
+    '-Y': growAll + (cornerPad?.axis === 1 ? cornerPad.extra : 0) + (insertRoom['-Y'] || 0),
+    '+Y': growAll + (cornerPad?.axis === 1 ? cornerPad.extra : 0) + (insertRoom['+Y'] || 0),
   };
   const cxy = rules.cutout_clearance_xy;
   // Verilen stil ve pay radyüsü rr için açıklık geometrisi
@@ -2599,10 +2613,35 @@ export function computeDesign(analysis, rules, params, options = {}) {
   const overhangs = (partId) => (analysis.parts.find((q) => q.id === partId)?.edges || []).some((e) => e.kind === 'overhang');
   const styleText = (s) => (s === 'notch' ? 'çentik (üstten açık)' : 'pencere');
   // Takma yolu (PORT-INSERT): kart kutuya yukarıdan indirilir; duvar düzlemini geçen parçanın kapalı penceresi bunu engeller.
-  // Bu pencereler tek duvardaysa kart eğilip konnektör pencereye sokularak (ya da kaydırılarak) takılabilir, bu yol modelde
-  // doğrulanmaz (uyarı). Birden çok duvardaysa kart hiçbir duvara doğru hareketle hepsini birden oturtamaz (hata).
+  // Bu pencereler tek duvardaysa kart karşı duvara kaydırılmış olarak indirilir ve konnektör pencereye itilir (V2.10,
+  // PORT-INSERT-SLIDE). Birden çok duvardaysa kart hiçbir duvara doğru hareketle hepsini birden oturtamaz (hata).
   const insertBlocked = openPorts.filter((pt) => pt.crossing && pt.style === 'window');
   const insertSides = [...new Set(insertBlocked.map((pt) => pt.side))];
+  // Kaydırma yolu (insertpath.js): gereken kayma en büyük geçme + PCB–duvar boşluğu. Yol kavite duvarı ve iç köşe yayına,
+  // köşe boss'larına, standoff ve kenar desteklerine (kart altı parçalar için) ve kayma ekseni boyunca uzanan yan duvar
+  // açıklıklarının kenarına karşı sınanır. Karşı duvardaki çentikten geçen parça duvara sayılmaz. Kapak öğeleri, panel
+  // parçaları, rakor, havalandırma ve port kapakları kart takıldıktan sonra takılır: sayılmaz.
+  if (insertSides.length === 1) {
+    const win = insertBlocked[0];
+    const axis = win.axis;
+    const dir = -win.dir;
+    const slideSide = OPPOSITE_SIDE[win.side];
+    const need = Math.max(...insertBlocked.map((pt) => pt.protrude)) + p.pcbClearance;
+    const through = new Set(openPorts.filter((pt) => pt.crossing && pt.side === slideSide && pt.style === 'notch').map((pt) => pt.partId));
+    const moving = [{ name: 'PCB', min: [b.box.min[0], b.box.min[1], b.bottom], max: [b.box.max[0], b.box.max[1], b.top] },
+      ...analysis.parts.filter((q) => !q.isBoard && q.box).map((q) => ({ name: q.name, min: q.box.min, max: q.box.max, through: through.has(q.id) }))];
+    const cylBox = (x, y, d, za, zb) => ({ min: [x - d / 2, y - d / 2, za], max: [x + d / 2, y + d / 2, zb] });
+    const blockers = [
+      ...cornerBosses.map((c) => ({ name: 'köşe boss\'u', kind: 'boss', ...cylBox(c.x, c.y, c.od, c.z0, c.z1) })),
+      ...standoffs.map((s) => ({ name: 'standoff', kind: 'standoff', ...cylBox(s.x, s.y, s.od, s.z0, b.bottom) })),
+      ...edge.pads.map((q) => ({ name: 'kenar desteği', kind: 'pad', min: q.min, max: q.max })),
+    ];
+    const limits = openPorts.filter((pt) => pt.crossing && pt.along === axis)
+      .map((pt) => ({ name: pt.name, kind: 'opening', free: dir > 0 ? pt.a1 - pt.sec.a1 : pt.sec.a0 - pt.a0 }));
+    const sf = slideFree({ moving, obstacles: blockers, limits, cav, rIn, axis, dir });
+    const room = insertRoom[slideSide] || 0;
+    for (const pt of insertBlocked) pt.insert = { mode: 'slide', side: slideSide, need, free: sf.free, by: sf.by, ok: sf.free >= need - 1e-6, room };
+  }
   let sideMachining = false;
   for (const pt of ports) {
     const focus = { partId: pt.partId };
@@ -2637,8 +2676,22 @@ export function computeDesign(analysis, rules, params, options = {}) {
         add('error', `${pt.name} ${pt.side} duvarını ${f(pt.protrude)} mm geçiyor ama açıklığı kapalı pencere; ${others.join(', ')} duvarında da kapalı pencereden geçen parça var: kart ne yukarıdan indirilebilir ne de eğilip kaydırılarak yerleştirilebilir.${sealWhy}`,
           insFix, focus, 'PORT-INSERT', insMeta);
       } else {
-        add('warn', `${pt.name} ${pt.side} duvarını ${f(pt.protrude)} mm geçiyor ama açıklığı kapalı pencere: kart yukarıdan dik indirilemez; konnektör pencereye eğik sokulup kart aşağı döndürülerek ya da kaydırılarak takılmalı, bu takma yolu modelde doğrulanmadı.${sealWhy || ' Çentik açıklıkta kart dik iner.'}`,
-          insFix, focus, 'PORT-INSERT', insMeta);
+        // Tek duvar: kaydırma yolu yukarıda hesaplandı (pt.insert)
+        const ins = pt.insert;
+        const slideMeta = { measured: num(ins.free), limit: num(ins.need), op: '>=', unit: 'mm' };
+        if (ins.ok) {
+          add('info', `${pt.name} ${pt.side} duvarını ${f(pt.protrude)} mm geçiyor: kart ${ins.side} yönüne en az ${f(ins.need)} mm kaydırılmış olarak indirilir, sonra ${pt.side} yönüne itilerek konnektör pencereye oturtulur; yol ${f(ins.free)} mm açık.${ins.room > 0 ? ` Kaydırma payı için ${ins.side} duvarı ${f(ins.room)} mm uzatıldı.` : ''}`,
+            null, focus, 'PORT-INSERT-SLIDE', slideMeta);
+        } else {
+          const byText = ins.by.kind === 'wall' ? `${ins.side} duvarı` : ins.by.kind === 'opening' ? `${ins.by.name} açıklığının kenarı` : ins.by.name;
+          // IP'de yolu kavite duvarı (iç köşe yayı dahil) ya da köşe boss'u kesiyorsa karşı duvar uzatılır: ikisi de duvarla
+          // birlikte kayar. Diğer engellerde (standoff, kenar desteği, açıklık) bugünkü öneri; IP dışında çentik
+          const roomable = !!seal && (ins.by.kind === 'wall' || ins.by.kind === 'boss');
+          const tail = roomable ? ` ${ins.side} duvarı ${f(ins.need - ins.free)} mm uzatılırsa kart kaydırılarak takılır.` : sealWhy || ' Çentik açıklıkta kart dik iner.';
+          const slideFix = roomable ? { key: 'insertRoom', value: `${ins.side}|${ceil01(ins.room + ins.need - ins.free)}`, label: 'Kaydırma payı aç' } : insFix;
+          add('warn', `${pt.name} ${pt.side} duvarını ${f(pt.protrude)} mm geçiyor ama açıklığı kapalı pencere: kart yukarıdan dik indirilemez. Kaydırarak takmak için ${ins.side} yönünde ${f(ins.need)} mm yol gerekiyor, ${byText} ${f(ins.free)} mm sonra yolu kesiyor.${tail}`,
+            slideFix, focus, 'PORT-INSERT', slideMeta);
+        }
       }
     }
     // Kullanıcı düzeltmesi metinde: elle eklenen port, ek pay, fiş gövdesi
@@ -3062,7 +3115,7 @@ export function computeDesign(analysis, rules, params, options = {}) {
     // outerTol: dış ölçüdeki toplam ± tolerans (genel + boy payı; fits.js tolAt)
     tolerance: { ...tol, fitSel, lidGap: fit, fitL, outerTol: tolAt(tol, Math.max(outer.L, outer.W)) },
     outer,
-    cavity: { L: cavL, W: cavW, H: cavTop - floorTop, min: cav.min, max: cav.max },
+    cavity: { L: cavL, W: cavW, H: cavTop - floorTop, min: cav.min, max: cav.max, insertRoom: { ...insertRoom } },
     z: { z0, floorTop, cavTop, zTop },
     geometry: {
       center,

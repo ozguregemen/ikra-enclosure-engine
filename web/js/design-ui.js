@@ -241,6 +241,7 @@ export function createDesignUI({ viewer, ui }) {
     lidSel: null, // { process, material } — null: kapak gövdeyle aynı malzeme
     edgeHold: 'auto', // kart kenarı tutucu: auto (delik yoksa) / on / off
     encloseOverrides: new Map(), // partId → true (kutunun içine al) / false (duvardan çıkar)
+    insertRoom: {}, // kaydırma payı (kenar → mm): duvarı geçen konnektörlü kart kaydırılarak takılsın diye karşı duvar uzatılır
     lidRules: null,
     appearance: undefined, // appearance.json: malzemeye göre 3B görünüm; null = yüklenemedi (tema rengi)
     appearanceKey: null, // görüntüleyiciye son verilen görünüm (değişmedikçe yeniden kurulmaz)
@@ -802,6 +803,7 @@ export function createDesignUI({ viewer, ui }) {
     mount: state.mount,
     edgeHold: state.edgeHold,
     encloseOverrides: state.encloseOverrides,
+    insertRoom: state.insertRoom,
     // Yalnızca CNC (gövde ya da ayrı kapak) varken; süreç değişince saklanan değer başka sürece uygulanmaz
     toolDiameter: usesCnc() ? state.toolDiameter : null,
   });
@@ -1263,6 +1265,17 @@ export function createDesignUI({ viewer, ui }) {
       setEnclose(Number(value), true);
       return true;
     }
+    if (key === 'insertRoom') {
+      // Kaydırma payı: değer "kenar|mm"; karşı duvar uzatılır, kart kaydırılarak takılır (design.js options.insertRoom)
+      const [side, mmS] = String(value).split('|');
+      const mm = Math.round(Number(mmS) * 10) / 10;
+      if (!['-X', '+X', '-Y', '+Y'].includes(side) || !(mm > 0)) return false;
+      state.insertRoom = { ...state.insertRoom, [side]: mm };
+      if (state.rules && state.analysis) refreshAutoParams();
+      state.actionLabel = `${side} duvarı kaydırma payı için ${fx(mm)} mm uzatıldı`;
+      update();
+      return true;
+    }
     if (key === 'panelAuto') {
       const [uid, mode] = String(value).split(':');
       changePanel(() => {
@@ -1391,6 +1404,8 @@ export function createDesignUI({ viewer, ui }) {
     state.portOverrides = new Map([...instantPorts({ basePorts: basePortEntries() }, s)].filter(([, v]) => Object.keys(v).length));
     // Aramanın içeri aldığı parçalar (portEnclose) kullanıcının seçiminin üstüne
     state.encloseOverrides = instantEnclose({ options: { encloseOverrides: state.encloseOverrides } }, s);
+    // Aramanın açtığı kaydırma payı (insertRoom) kullanıcının seçiminin üstüne
+    state.insertRoom = { ...state.insertRoom, ...(s.room || {}) };
     state.screwSpec = normalizeSpec(s.screw) || state.screwSpec;
     state.insertSpec = { ...s.insert };
     state.fits = { ...state.fits, lid: s.fitLid };
@@ -1459,6 +1474,7 @@ export function createDesignUI({ viewer, ui }) {
       case 'portEnable': { const [pid, side] = String(v).split('|'); return `${portName(`${pid}|${side}`)}: açıklık açıldı`; }
       case 'portPlug': return `${portName(String(v))}: açıklık fiş zarfına göre büyütüldü`;
       case 'portEnclose': return `${(state.analysis?.parts || []).find((q) => String(q.id) === String(v))?.name || v}: kutunun içine alındı`;
+      case 'insertRoom': { const [side, mm] = String(v).split('|'); return `${side} duvarı kaydırma payı için ${fx(Number(mm))} mm uzatıldı`; }
       case 'setParam': { const [k, pv] = String(v).split(':'); return `${PARAM_LABEL[k] || k}: ${fx(Number(pv))} mm (kilitli)`; }
       default: return m.label || m.key;
     }
@@ -4066,6 +4082,7 @@ export function createDesignUI({ viewer, ui }) {
     state.panelParts = state.panelParts.map((sp) => ({ ...sp, u: null, v: null })); // panel elemanları korunur, konumları yeni karta göre
     state.portOverrides = new Map();
     state.encloseOverrides = new Map();
+    state.insertRoom = {};
     state.sheets = null;
     state.drawingId = null;
     state.asmId = null;
@@ -4099,13 +4116,15 @@ export function createDesignUI({ viewer, ui }) {
       cncTool: d.cncTool || null,
       requirements: { ...state.req },
       outer: d.outer,
-      cavity: { L: d.cavity.L, W: d.cavity.W, H: d.cavity.H },
+      cavity: { L: d.cavity.L, W: d.cavity.W, H: d.cavity.H, ...(Object.keys(d.cavity.insertRoom || {}).length ? { insertRoom: d.cavity.insertRoom } : {}) },
       z: d.z,
       lipBars: d.lipBars.map((l) => ({ side: l.side, depth: l.depth })),
       ports: d.ports.map((p) => ({
         name: p.name, side: p.side, crossing: p.crossing, enabled: p.enabled, style: p.style,
         openWidth: p.openWidth, openHeight: p.openHeight, recess: p.recess,
         ...(p.manual ? { manual: true } : {}), ...(p.adj ? { adj: p.adj, plug: p.plug } : {}),
+        // Kaydırarak takma yolu (V2.10): gereken ve açık yol, yolu kesen
+        ...(p.insert ? { protrude: p.protrude, insert: p.insert } : {}),
       })),
       lidMode: state.lidMode,
       ...(d.snap ? {
@@ -4166,6 +4185,7 @@ export function createDesignUI({ viewer, ui }) {
       mount: state.mount,
       edgeHold: state.edgeHold,
       encloseOverrides: [...state.encloseOverrides.entries()],
+      insertRoom: { ...state.insertRoom },
       locks: [...state.locks],
       toolDiameter: state.toolDiameter, // null: kural değeri (eski projelerde alan yoktur → null)
       waivers: { ...state.waivers },
@@ -4219,6 +4239,7 @@ export function createDesignUI({ viewer, ui }) {
     state.mount = { type: 'none', size: 'M4', count: 4, axis: 'auto', hole: 'round', ...(s.mount || {}) };
     state.edgeHold = ['auto', 'on', 'off'].includes(s.edgeHold) ? s.edgeHold : 'auto';
     state.encloseOverrides = new Map(Array.isArray(s.encloseOverrides) ? s.encloseOverrides : []);
+    state.insertRoom = s.insertRoom && typeof s.insertRoom === 'object' && !Array.isArray(s.insertRoom) ? { ...s.insertRoom } : {};
     state.req = { tempMax: Number.isFinite(s.requirements?.tempMax) ? s.requirements.tempMax : null };
     // Freze takım çapı: yoksa ya da geçersizse kural değeri (eski projeler değişmeden açılır)
     const td = s.toolDiameter === null || s.toolDiameter === undefined || s.toolDiameter === '' ? null : Number(s.toolDiameter);

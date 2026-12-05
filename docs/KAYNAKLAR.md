@@ -1,6 +1,6 @@
 # Kaynaklar
 
-[TASARIM-ALGORITMASI.md](TASARIM-ALGORITMASI.md) ve kural kataloğunda (`web/js/dfm/catalog.js`, 136 kural) atıf yapılan kaynaklar. Her girdi: anahtar, yayıncı, başlık, bağlantı, Ikra'da ne için kullanıldığı ve doğrulama durumu. Katalogdaki kaynak adlarının bu anahtarlarla eşlemesi sondaki "Katalog anahtarları" tablosundadır; uygulamada her bulgunun "Neden?" bölümü ve DFM rapor paftasının kaynak listesi aynı başlık ve bağlantıları gösterir.
+[TASARIM-ALGORITMASI.md](TASARIM-ALGORITMASI.md) ve kural kataloğunda (`web/js/dfm/catalog.js`, 145 kural) atıf yapılan kaynaklar. Her girdi: anahtar, yayıncı, başlık, bağlantı, Ikra'da ne için kullanıldığı ve doğrulama durumu. Katalogdaki kaynak adlarının bu anahtarlarla eşlemesi sondaki "Katalog anahtarları" tablosundadır; uygulamada her bulgunun "Neden?" bölümü ve DFM rapor paftasının kaynak listesi aynı başlık ve bağlantıları gösterir.
 
 **Doğrulama durumu.** Kurallar kaynaklardan çıkarıldıktan sonra ayrı bir doğrulama adımında kaynağın kendisiyle karşılaştırıldı.
 
@@ -303,6 +303,22 @@ Bu kaynaklar yalnızca 3B önizlemedeki varsayılan renkler için kullanıldı (
   Kullanım: USB Type-C fiş gövdesi (overmold) zarfı en çok 12,35 × 6,5 mm (`web/rules/plugs.json`, PORT-PLUG, PORT-PLUG-REACH; kapaklı portun açıklığı). Durum: değer belge metninden arama aracıyla okundu; belge açılmadı (usb.org PDF'i tarayıcıda indirme penceresi açar, indirme izni istenmedi). Daha yeni bir revizyonun zarfı 12,85 × 7,0 mm'ye büyüttüğü bir açık kaynak projesinde yazıyor (<https://github.com/crimpdeq/crimpdeq-case/pull/7>), birincil kaynakta doğrulanamadı. Belge açılıp yeniden doğrulanmalıdır; zarf büyürse açıklık ve kapak birkaç onda bir milimetre büyür.
 - **[M37]** Eng-Tips forumu — *O-ring grooves design* (mühendislik forumu başlığı). <https://www.eng-tips.com/threads/o-ring-grooves-design.492655>
   Kullanım: port kapağında kanal ile vida deliği arası en az 0,5 × vida çapı et (IP-COVER-FIT). Durum: **varsayım (V)**; forumdaki pratik kuraldır, yayımlanmış bir kaynak bulunamadı. Fişin kavranabileceği derinlik (`reach_max` 5 mm) ve kablo bükme payı (25 mm) için de yayımlanmış değer bulunamadı; ikisi de varsayımdır.
+- **[M38]** GitHub — dudgeon/count-fidget, konu #4 (USB-C ağzının duvara göre konumu). <https://github.com/dudgeon/count-fidget/issues/4>
+  Kullanım: USB Type-C şartnamesi R2.0'a göre fişin dayanma düzlemi (Datum A) ağzın 6,20 mm gerisindedir; açıklık fiş gövdesini almıyorsa ağız dış yüze ≈0,3 mm yaklaşmalıdır (Şekil 3-80). Kapaklı portun açıklığı fiş zarfına göre açıldığından (PORT-PLUG) ön yüz derinliği PORT-PLUG-REACH ile sınırlıdır; kaydırarak takma ağzı duvarın gerisine çekmeden konnektörün kartla takılmasını sağlar (PORT-INSERT-SLIDE). Durum: okundu, ikincil kaynak (V2.10); şartname açılmadı.
+- **[M39]** GitHub — crimpdeq/crimpdeq-case, PR #7 (USB-C fiş gövdesi için duvar cebi). <https://github.com/crimpdeq/crimpdeq-case/pull/7>
+  Kullanım: açık kaynak bir kutuda fiş gövdesi için duvara cep açılması, gövdenin soket yüzünün 0,3 mm önünde durması (uygulama örneği). Durum: okundu, ikincil (V2.10); PR'daki 12,85 × 7,0 mm zarf güncellemesi birincil kaynakta doğrulanmadı ([M36] notu).
+- **[M40]** GCT — *USB4725 USB Type-C IP67 rating connector* (DigiKey ürün tanıtımı). <https://www.digikey.co.za/en/product-highlight/g/gct/usb4725-usb-type-c-with-ip67-rating-connector>
+  Kullanım: sızdırmaz kart konnektörünün panel deliğine arkadan girmesi; panel contası %30–40 sıkışır, panel ile konnektör gövdesi arasında en az 0,45 mm kalır (PORT-INSERT-SLIDE uygulama örneği). Durum: arama özetinden (V2.10); veri sayfası açılmadı.
+- **[M41]** Assmann WSW — *Waterproof connectors* eğitimi (DigiKey ürün eğitim modülü). <https://www.digikey.com/es/ptm/a/assmann-wsw-components/waterproof-connectors/tutorial?slide=13>
+  Kullanım: su geçirmez konnektör panel deliğine arkadan girer, önden somunla sıkılır; conta flanş ile panel arasında kalır (PORT-INSERT-SLIDE uygulama örneği). Durum: arama özetinden (V2.10).
+- **[M42]** Bulgin — *PX0845 rear panel mount sealed USB* (L-com ürün sayfası). <https://www.l-com.com/px0845-series-rear-panel-mount-usb-connector-sealed-b-socket-front-panel-pcb-mount-contacts-px0845-b>
+  Kullanım: arka panelden takılan, kart pinli sızdırmaz USB: kart konnektörü duvara içeriden yaklaştırılarak takılır (PORT-INSERT-SLIDE uygulama örneği). Durum: arama özetinden (V2.10).
+- **[M43]** Tom's Hardware ve TechRadar — anakart takma kılavuzları. <https://www.tomshardware.com/uk/pc-components/motherboards/how-to-install-a-motherboard>, <https://www.techradar.com/news/computing-components/motherboards/how-to-install-a-motherboard-910443>
+  Kullanım: G/Ç portlu kartın portlar arka panelden geçecek şekilde eğik sokulup standoff'lara indirilmesi; takma yolunun yaygın uygulaması (Ikra eğik sokmayı modellemez, kaydırmayı modeller; §11). Durum: arama özetinden (V2.10).
+- **[M44]** Hammond Manufacturing — *1455 ve 1457 ekstrüzyon alüminyum kutular*. <https://www.hammfg.com/1455>, <https://www.hammfg.com/1457.htm>
+  Kullanım: kartın iç raylara kaydırılarak takılması, konnektörlerin uç panellerden çıkması (PORT-INSERT-SLIDE). Durum: arama özetinden (V2.10).
+- **[M45]** TE Connectivity — *DEUTSCH PCB enclosures and headers*. <https://te.com/en/products/connectors/automotive-connectors/intersection/deutsch-pcb-enclosures-and-headers.html>
+  Kullanım: kartın kutuya kaydırılıp başlık ile kutu kilitlenene kadar itilmesi (kaydırarak takmanın endüstriyel örneği, PORT-INSERT-SLIDE). Durum: arama özetinden (V2.10).
 
 ## Anten ve RF
 
@@ -419,6 +435,8 @@ Bu gruptaki kaynaklar sayısal eşik değil, yöntem ve sunum ilkesi için kulla
   Kullanım: çözüm bulunduktan sonra daha iyi sonuç veremeyecek dalların budanması (§6.10). Durum: tanım kaynakta okundu (V2.5).
 - **[A31]** Wikipedia — *Lexicographic optimization*. <https://en.wikipedia.org/wiki/Lexicographic_optimization>
   Kullanım: hata, uyarı ve karar bedelinin öncelik sırasıyla karşılaştırılması (§6.10). Durum: tanım kaynakta okundu (V2.5).
+- **[A32]** Wikipedia — *Design for assembly* (Boothroyd–Dewhurst yöntemi). <https://en.wikipedia.org/wiki/Design_for_assembly>
+  Kullanım: yukarıdan takma ve en az yön değişimi ilkesi; kaydırarak takma tek ek hareket ekler (PORT-INSERT-SLIDE, [M24] ile birlikte). Durum: arama özetinden (V2.10).
 
 ## Geometri çekirdeği
 
@@ -467,6 +485,10 @@ Katalogda bağlantısız anılan standartlar ve iç notlar. Standart metinleri b
 - **[N6]** IEC 60529 — muhafazaların koruma dereceleri (IP kodu). Kullanım: IP iddiasının testle doğrulanması (IP-TEST); test parametreleri [M2] üzerinden.
 - **[N7]** Galvanik seri ve metal çiftleri (DIN EN ISO 8044 terimleri; iç mühendislik notu). Kullanım: alüminyum gövdede metal vida (FAS-GALVANIC).
 - **[N8]** Malzeme teknik veri sayfaları (kural dosyası notlarındaki kaynak: HDT, sürekli kullanım sıcaklığı, yoğunluk, çekme dayanımı). Kullanım: `max_service_temp_c` (REQ-TEMP), pano içi sıcaklık (MNT-DIN-HDT), plastik vida (FAS-PLASTIC-SCREW).
+- **[N9]** NEMA — *ANSI/IEC 60529-2020 Degrees of Protection Provided by Enclosures (IP Code)*, içindekiler ve kapsam önizlemesi (PDF). <https://webstore.ansi.org/preview-pages/NEMA/preview_IEC+60529+ELRRGBA.pdf>
+  Kullanım: IP kodu koruma derecelerini ve deneyleri tanımlar, kutunun yapım kurallarını kapsam dışında bırakır; takma yolu kararı bu yüzden uygulamadan verildi (V2.10, PORT-INSERT-SLIDE). Durum: arama özetinden; PDF açılmadı.
+- **[N10]** BEAMA — IP kodu rehberi (PDF). <https://www.beama.org.uk/static/uploaded/40d16894-02a6-40f0-b15e126ffa4f1ccb.pdf>
+  Kullanım: IP rehberinin kutu yapımına ve malzeme seçimine rehberlik etmediği ([N9] ile aynı sonuç, V2.10). Durum: arama özetinden; PDF açılmadı.
 
 ## Bağlantı elemanı tabloları (Toolbox V2.1)
 
@@ -508,7 +530,7 @@ V2.1 inceleme düzeltmeleri: DIN 7985 M2 uç no. PH1 (boltport [T11]: no. 1, m H
 | FDM | F1 `ultimaker`, F2 `prusaModel`, F3 `prusaElephant`, F4 `prusaWarp`, F5 `formlabsWall`, F7 `stratasysFdm`, F8 `hubsFdm`, F9 `hubsShell`, F10 `hubsEnclosure`, F11 `hubsThreaded`, F12 `hubsInterlock`, F13 `hubsAccuracy`, F16 `heBridge`, F17 `cncKitchen`, F18 `cncKitchenTable`, F20 `spirol`, F22 `hubsSnap`, F23 `fictivSnap` |
 | CNC | C1 `hubsCnc`, C2 `hubsCncCost`, C4 `xometryCnc`, C5 `xometryCorner`, C7 `xometryChamfer`, C8 `ensinger`, C11 `protolabsMill`, C12 `protolabsComplex`, C16 `protolabsFillet`, C18 `fictivCnc`, C19 `fictivGlossary`, C20 `nasa`, C21 `bossard`, C22 `mcam`, C23 `boedeker`, C24 `iso13715`, C25 `boedekerDrill` |
 | Enjeksiyon | K1 `protolabsWall`, K2 `protolabsStronger`, K3 `protolabsBasics`, K4 `protolabsBoss`, K5 `protolabsDraft`, K6 `protolabsDfm1`, K7 `protolabsCorners`, K8 `dupont`, K9 `ticona`, K10 `avient`, K11 `boellhoff`, K12 `bonenberger`, K14 `fathom`, K17 `fictivEnclosure`, K18 `fictivImSpec`, K19 `bayerSnap`, K21 `bayerAti` |
-| Muhafaza | M1 `parker`, M2 `element`, M3 `rogers`, M4 `rst`, M5 `gore`, M20 `pcbway`, M21 `obo`, M22 `lapp`, M23 `sevilla`, M24 `mitDfa`, M25 `standoffBlog`, M26 `iso7089`, M27 `rsMount`, M28 `macrofab`, M29 `ulRti`, M30 `ensingerTemp`, M31 `parkerFace`, M32 `parkerMat`, M33 `oringTol`, M35 `sma67`, M36 `usbif` |
+| Muhafaza | M1 `parker`, M2 `element`, M3 `rogers`, M4 `rst`, M5 `gore`, M20 `pcbway`, M21 `obo`, M22 `lapp`, M23 `sevilla`, M24 `mitDfa`, M25 `standoffBlog`, M26 `iso7089`, M27 `rsMount`, M28 `macrofab`, M29 `ulRti`, M30 `ensingerTemp`, M31 `parkerFace`, M32 `parkerMat`, M33 `oringTol`, M35 `sma67`, M36 `usbif`, M44 `hammondSlide` |
 | RF | R1 `espressif`, R3 `microchip`, R4 `digi`, R7 `tiMatch`, R8 `taoglasFlex`, R14 `antenova`, R16 `johanson`, R18 `pasternack` |
 | Algoritma | A1 `kicad`, A22 `autodeskDfm`, A23 `altiumDfma` |
 | Standartlar | N1 `vdi2230`, N2 `iso273`, N3 `en60715`, N4 `isoScrews`, N5 `din974`, N6 `iec60529`, N7 `galvanic`, N8 `materialTds` |
@@ -517,6 +539,8 @@ V2.1 inceleme düzeltmeleri: DIN 7985 M2 uç no. PH1 (boltport [T11]: no. 1, m H
 | Malzeme veri sayfaları (V2.4) | D1, D8–D21 `snapModulus` (LID-SNAP-FORCE) |
 
 ## Sürüm geçmişi
+
+- **V2.10 (Aralık 2026):** kaydırarak takma yolu için kaynaklar. IP standartları ve rehberleri yapım kuralı vermez ([N9], [N10]); karar sızdırmaz konnektör ve kutu üreticilerinin uygulamasından ([M40]–[M45]) ve DFA ilkesinden ([A32], [M24]) çıkarıldı. [M38] ve [M39] okundu (ikincil); diğerleri arama özetinden, PDF'ler açılmadı. Katalogda `hammondSlide` eklendi; PORT-INSERT-SLIDE eklendi (145 kural).
 
 - **V2.9 (Aralık 2026):** IP portları için kaynaklar. [M35] Amphenol RF IP67 SMA kablo takımı (ürün sayfası ve duyuru okundu; çizim açılmadı), [M36] USB-IF Type-C uyumluluk belgesi (fiş gövdesi zarfı; arama aracıyla okundu) ve [M37] Eng-Tips forumu (kanal–vida eti; varsayım) eklendi. Würth ve GCT IP67 SMA panel jakları elendi ([M35] notu). Katalogda `sma67` ve `usbif` kaynakları eklendi; IP-OPEN-PORT kalktı, IP-PORT-SEAL, IP-PORT-PANEL, PORT-PLUG, PORT-PLUG-REACH, IP-COVER-FIT, IP-COVER-ORING eklendi (144 kural).
 

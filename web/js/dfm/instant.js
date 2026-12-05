@@ -21,13 +21,15 @@
 import { runDesignLoop, AUTO_KEYS } from './loop.js';
 import { RULES } from './catalog.js';
 import { MOUNT_SIZES } from '../mount.js';
+import { OPPOSITE_SIDE } from '../insertpath.js';
 
 /** Aramanın uygulayabildiği düzeltme anahtarları. Ölçü ya da gereksinim isteyenler (portEdit, panelAdd, panelAuto,
  * mountType, material, lidMaterial) ve port sızdırmazlık yolu (portSeal) kullanıcıya kalır. portPlug: açıklık fiş zarfı
- * tablosuna göre; portEnclose: taşan parça kutunun içine alınır (IP'de kart dik insin diye). */
+ * tablosuna göre; portEnclose: taşan parça kutunun içine alınır (IP'de kart dik insin diye). insertRoom: duvarı geçen
+ * konnektörlü kart kaydırılarak takılsın diye karşı duvar uzatılır (kaydırma payı). */
 export const INSTANT_KEYS = Object.freeze(['holeOff', 'lidMode', 'cornerAxis', 'snapRelease', 'snapCount', 'screwType', 'screwSize',
   'screwLength', 'screwMaterial', 'washer', 'insertType', 'nutType', 'standoffType', 'fitLid', 'edgeHold', 'mountAxis',
-  'mountCount', 'mountSize', 'toolDiameter', 'portStyle', 'portEnable', 'portPlug', 'portEnclose', 'setParam']);
+  'mountCount', 'mountSize', 'toolDiameter', 'portStyle', 'portEnable', 'portPlug', 'portEnclose', 'insertRoom', 'setParam']);
 
 /** Karar bedelleri (varsayılandan sapma): sağlamlık, parça sayısı ve işçilik farkının göreli ölçüsü. Vida boyutu ve malzemesi
  * tüm deliklere uygulandığından 2, kullanılmayan delik kartın bir tutma noktasını kaldırdığından 3. */
@@ -66,13 +68,15 @@ export function instantBase(ctx) {
     tool: ctx.toolFixed ? ctx.toolDiameter : null,
     ports: {},
     encl: {}, // içeri alınan parçalar (partId → true); kullanıcının encloseOverrides seçiminin üstüne yazılır
+    room: {}, // kaydırma payı (kenar → mm); kullanıcının insertRoom seçiminin üstüne yazılır
     locks: {},
   };
 }
 
 const cloneSpec = (s) => ({
   ...s, snap: { ...s.snap }, holes: [...s.holes], screw: { ...s.screw }, insert: { ...s.insert },
-  ports: Object.fromEntries(Object.entries(s.ports).map(([k, v]) => [k, { ...v }])), encl: { ...(s.encl || {}) }, locks: { ...s.locks },
+  ports: Object.fromEntries(Object.entries(s.ports).map(([k, v]) => [k, { ...v }])), encl: { ...(s.encl || {}) }, room: { ...(s.room || {}) },
+  locks: { ...s.locks },
 });
 
 const sortedEntries = (o, map) => Object.keys(o).sort().map((k) => [k, map(o[k])]);
@@ -80,7 +84,7 @@ const sortedObj = (o) => Object.fromEntries(Object.keys(o).sort().map((k) => [k,
 /** Kararların kararlı anahtarı (aynı karar kümesi bir kez hesaplanır) */
 export const specKey = (s) => JSON.stringify([s.lidMode, s.cornerAxis, s.snap.release, s.snap.count, s.holes, sortedObj(s.screw), sortedObj(s.insert),
   s.fitLid, s.edgeHold, s.mountAxis, s.mountCount ?? null, s.mountSize ?? null, s.tool,
-  sortedEntries(s.ports, (v) => [v.style ?? null, v.enabled ?? null, v.plug ?? null]), sortedObj(s.encl || {}), sortedEntries(s.locks, (v) => v)]);
+  sortedEntries(s.ports, (v) => [v.style ?? null, v.enabled ?? null, v.plug ?? null]), sortedObj(s.encl || {}), sortedObj(s.room || {}), sortedEntries(s.locks, (v) => v)]);
 
 /** Port ayarları: kullanıcının girdileri (basePorts: ek pay, fiş gövdesi, elle port, açık/kapalı) + aramanın biçim seçimleri */
 export function instantPorts(ctx, s) {
@@ -117,6 +121,7 @@ export function instantOptions(ctx, s) {
     selectedHoles: new Set(s.holes),
     portOverrides: instantPorts(ctx, s),
     encloseOverrides: instantEnclose(ctx, s),
+    insertRoom: { ...(o.insertRoom || {}), ...(s.room || {}) },
     screwSpec: { ...s.screw },
     insertSpec: { ...s.insert },
     fits: { ...(o.fits || { screw: 'normal' }), lid: s.fitLid },
@@ -172,6 +177,7 @@ export function instantCost(s, base, ctx = {}) {
   if (s.tool !== base.tool) c += Number.isFinite(ctx.ruleTool) && Number.isFinite(s.tool) && s.tool < ctx.ruleTool - 1e-9 ? C.smallerTool : C.other;
   c += C.other * Object.keys(s.ports).length;
   c += C.other * Object.keys(s.encl || {}).length;
+  c += C.other * Object.keys(s.room || {}).length;
   c += C.other * Object.keys(s.locks).length;
   return c;
 }
@@ -192,6 +198,7 @@ function fieldOf(m) {
     case 'portStyle': case 'portEnable': { const [a, b] = String(m.value).split('|'); return `port:${a}|${b}:${m.key}`; }
     case 'portPlug': return `port:${m.value}:portPlug`;
     case 'portEnclose': return `encl:${m.value}`;
+    case 'insertRoom': return `room:${String(m.value).split('|')[0]}`;
     case 'setParam': return `lock:${String(m.value).split(':')[0]}`;
     default: return m.key;
   }
@@ -260,6 +267,14 @@ export function applyMove(ctx, s, m) {
       // Taşan parça kutunun içine alınır (kavite büyür); değer parça kimliği
       if (v === undefined || v === null || v === '') return null;
       n.encl[String(v)] = true;
+      break;
+    }
+    case 'insertRoom': {
+      // Kaydırma payı: değer "kenar|mm"; kavite o kenarda uzar (design.js options.insertRoom), mm 0,1'e yuvarlanır
+      const [side, mmS] = String(v).split('|');
+      const mm = Math.round(Number(mmS) * 10) / 10;
+      if (!(side in OPPOSITE_SIDE) || !(mm > 0)) return null;
+      n.room[side] = mm;
       break;
     }
     case 'setParam': {
@@ -333,6 +348,7 @@ function effective(m, s) {
     case 'portEnable': { const [a, b] = String(v).split('|'); return s.ports[`${a}|${b}`]?.enabled === true; }
     case 'portPlug': return s.ports[String(v)]?.plug === 'table';
     case 'portEnclose': return s.encl?.[String(v)] === true;
+    case 'insertRoom': { const [side, mmS] = String(v).split('|'); return s.room?.[side] === Math.round(Number(mmS) * 10) / 10; }
     case 'setParam': return String(v).split(':')[0] in s.locks;
     default: return true;
   }

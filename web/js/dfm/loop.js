@@ -174,6 +174,8 @@ function optionsKey(o) {
     lidRules: o.lidRules ? `${o.lidRules.id}#${idOf(o.lidRules)}` : null, lidTolerance: o.lidTolerance,
     mount: o.mount, edgeHold: o.edgeHold, encloseOverrides: o.encloseOverrides ? [...o.encloseOverrides.entries()] : null,
     toolDiameter: o.toolDiameter ?? null,
+    // Kaydırma payı (V2.10): kavite o kenarda uzar
+    insertRoom: o.insertRoom && Object.keys(o.insertRoom).length ? o.insertRoom : null,
     // O-ring malzemesi en yüksek çalışma sıcaklığına göre seçilir (oring.js)
     tempMax: o.tempMax ?? null,
   };
