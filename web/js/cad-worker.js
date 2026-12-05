@@ -21,7 +21,8 @@ import {
   cast,
 } from 'https://cdn.jsdelivr.net/npm/replicad@1.2.1/+esm';
 import { bossRoot, bottomEdge, EAR_EMBED, nutDogboneR, nutMaxTool, NUT_RELIEF_MIN } from './treat.js';
-import { assemblyLift } from './assembly.js';
+import { assemblyMove } from './assembly.js';
+import { roofProfile } from './ipport.js';
 
 // Teknik resim görünüşleri. replicad'de kamera yönü nesneden İZLEYİCİYE doğrudur;
 // xAxis kağıtta sağ, yön × xAxis kağıtta yukarı olacak şekilde seçildi (aynalanma yok).
@@ -66,6 +67,16 @@ function cutoutPrism(c) {
   const depth = c.n1 - c.n0;
   const ac = (c.a0 + c.a1) / 2;
   const zc = (c.z0 + c.z1) / 2;
+  if (c.roof > 0) {
+    // FDM'de pahlı açıklık (ipport.js roofProfile; köprü en çok 10 mm): çokgen duvar düzleminde, saat yönünün tersine.
+    // 'ZX' düzleminde yerel x = Z, y = X: a ile z yer değiştirir (sıra ters çevrilir, yön korunur)
+    const pts = c.axis === 0 ? roofProfile(c) : roofProfile(c).map(([a, z]) => [z, a]).reverse();
+    let pen = draw(pts[0]);
+    for (const q of pts.slice(1)) pen = pen.lineTo(q);
+    const origin = [0, 0, 0];
+    origin[c.axis] = c.n0;
+    return pen.close().sketchOnPlane(c.axis === 0 ? 'YZ' : 'ZX', origin).extrude(depth);
+  }
   if (c.r > 0.01) {
     return c.axis === 0
       ? drawRoundedRectangle(w, h, c.r).sketchOnPlane('YZ', [c.n0, ac, zc]).extrude(depth)
@@ -130,6 +141,78 @@ function panelHoleShape(h) {
     s = s.intersect(makeBox(min, max));
   }
   return s;
+}
+
+/**
+ * Duvar düzleminde (a duvar boyunca, z yükseklik) yuvarlatılmış dikdörtgen prizma: n0'dan +eksen yönünde depth kadar.
+ * Radyüs kısa kenarın yarısının 0,01 mm altında tutulur: stadyum biçiminde kayan nokta artığı sıfır boylu kenar bırakmasın.
+ */
+function wallSlab(axis, ac, zc, L, W, r, n0, depth) {
+  const rr = Math.max(0, Math.min(r, Math.min(L, W) / 2 - 0.01));
+  return axis === 0
+    ? drawRoundedRectangle(L, W, rr).sketchOnPlane('YZ', [n0, ac, zc]).extrude(depth)
+    : drawRoundedRectangle(W, L, rr).sketchOnPlane('ZX', [ac, n0, zc]).extrude(depth);
+}
+
+/** Port kapağı oturma cebi (enjeksiyon, design.js coverSeats): eğik dış yüzde kapak dikdörtgeni kadar, seat düzleminden dışa depth */
+function coverSeatShape(s) {
+  const n = s.seat + s.dir * s.depth;
+  return wallSlab(s.axis, (s.rect.a0 + s.rect.a1) / 2, (s.rect.z0 + s.rect.z1) / 2, s.rect.a1 - s.rect.a0, s.rect.z1 - s.rect.z0, s.rect.r || 0,
+    Math.min(s.seat, n), s.depth);
+}
+
+/** Port kapağının dış yüzündeki 90° havşa: dış yüzde dTop, içe doğru geçiş deliğine daralır; dış yüzün 0,5 mm ötesine taşar */
+function coverCsk(b, h) {
+  const over = 0.5;
+  const rb = h.r;
+  const rt = h.csk.dTop / 2 + over;
+  const q = [0, 0, h.z];
+  q[b.along] = h.a;
+  const plane = b.axis === 0 ? 'YZ' : 'ZX';
+  if (b.dir < 0) {
+    q[b.axis] = b.out - over;
+    return drawCircle(rt).sketchOnPlane(plane, q).extrude(h.csk.depth + over, { extrusionProfile: { profile: 'linear', endFactor: rb / rt } });
+  }
+  q[b.axis] = b.out - h.csk.depth;
+  return drawCircle(rb).sketchOnPlane(plane, q).extrude(h.csk.depth + over, { extrusionProfile: { profile: 'linear', endFactor: rt / rb } });
+}
+
+/**
+ * Port kapağı katısı (ipport.js coverBody): düz plaka (kenar işlemi yok) − iç yüzdeki (oturma düzlemindeki) O-ring kanalı
+ * halkası − vida geçiş delikleri; havşa başlı vidada dış yüzde 90° havşa. Dünya konumunda (STEP, 3B, montaj).
+ */
+function coverSolid(b) {
+  const { axis, along, dir, plate: p, groove: gr } = b;
+  let s = wallSlab(axis, p.ac, p.zc, p.L, p.W, p.r, b.n0, b.n1 - b.n0);
+  // Kanal halkası araçta oturma düzleminin 1 mm dışına taşar (temiz boolean); iç duvar aracı halkadan 0,1 mm uzun
+  const g0 = dir > 0 ? gr.n0 - 1 : gr.n0;
+  const g1 = dir > 0 ? gr.n1 : gr.n1 + 1;
+  const ring = wallSlab(axis, p.ac, p.zc, gr.outer.L, gr.outer.W, gr.outer.r, g0, g1 - g0)
+    .cut(wallSlab(axis, p.ac, p.zc, gr.inner.L, gr.inner.W, gr.inner.r, g0 - 0.1, g1 - g0 + 0.2));
+  s = s.cut(ring);
+  const d = [0, 0, 0];
+  d[axis] = 1;
+  for (const h of b.holes) {
+    const q = [0, 0, h.z];
+    q[along] = h.a;
+    q[axis] = b.n0 - 1;
+    s = s.cut(makeCylinder(h.r, b.n1 - b.n0 + 2, q, d));
+    if (h.csk) s = s.cut(coverCsk(b, h));
+  }
+  return s;
+}
+
+/**
+ * STL baskı yönü (FDM): dış yüz tablada (z = 0), kanal yukarıda. Dış normal (dir · eksen) −Z'ye döner (X duvarında Y, Y duvarında
+ * X ekseni çevresinde ±90°), dış yüzün merkezi başlangıca taşınır. Kopya üzerinde çalışır (dünya konumundaki katı korunur).
+ */
+function printPose(shape, b) {
+  const P = [0, 0, b.plate.zc];
+  P[b.axis] = b.out;
+  P[b.along] = b.plate.ac;
+  const rotAxis = b.axis === 0 ? [0, 1, 0] : [1, 0, 0];
+  const ang = b.axis === 0 ? (b.dir < 0 ? -90 : 90) : (b.dir < 0 ? 90 : -90);
+  return shape.clone().rotate(ang, P, rotAxis).translate([-P[0], -P[1], -P[2]]);
 }
 
 /**
@@ -209,6 +292,8 @@ function legacyBase(g) {
   for (const c of g.cutouts || []) {
     base = base.cut(cutoutPrism(c));
   }
+  // Port kapağı oturma cepleri (enjeksiyon): eğik dış yüzde kapağın oturduğu dikey düzlem
+  for (const s of g.coverSeats || []) base = base.cut(coverSeatShape(s));
   // Geçmeli kapak: kanca pencereleri (duvarı boydan boya)
   for (const c of g.snapWindows || []) base = base.cut(cutoutPrism(c));
   // Montaj kulakları: taban hizasında, duvara 0,8 mm gömülü dil + yuvarlak uç; delik (ya da uzun delik)
@@ -1404,6 +1489,8 @@ function buildBaseTreated(g, T, rep, st) {
         treats: [{ key: 'cutout.break', feature: 'port açıklığı dış kenarı çapak kırma', kind: 'chamfer', size: B.cutoutBreak, rule: 'GEO-EDGE-BREAK' }] });
     }
   }
+  // Port kapağı oturma cepleri (enjeksiyon): eğik dış yüzde kapağın oturduğu dikey düzlem (derinlik eğimi ve 0,5 mm payı kapsar)
+  for (const s of g.coverSeats || []) plainTool('cover.seat', 'port kapağı oturma cebi', () => coverSeatShape(s));
   // Geçmeli kapak kanca pencereleri: port penceresi gibi (dış uç açılı duvar payı kadar uzar, CNC'de dış kenar kırılır)
   for (const c of g.snapWindows || []) {
     const dir = (c.n0 + c.n1) / 2 > g.center[c.axis] ? 1 : -1;
@@ -1843,11 +1930,21 @@ function primShape(pr) {
   if (pr.k === 'oring') {
     // Yüz contası halkası: cs çaplı daire, yuvarlatılmış dikdörtgen orta çizgi boyunca süpürülür (kapalı tek katı; hacmi
     // Pappus'a göre π·(cs/2)²·orta çizgi çevresi). Radyüs kesit yarıçapının altına inmez (tüp köşede kendini kesmez).
-    return drawRoundedRectangle(pr.L, pr.W, Math.max(pr.r, pr.cs / 2)).sketchOnPlane('XY', pr.c)
+    // plane { axis: 0|1 } (port kapağı): halka duvar düzleminde; X duvarında 'YZ' (yerel x = Y), Y duvarında 'ZX' (yerel x = Z:
+    // L ile W yer değiştirir). Stadyumda radyüs kısa kenarın yarısının 0,01 mm altında (sıfır boylu kenar kalmasın).
+    const ax = pr.plane && (pr.plane.axis === 0 || pr.plane.axis === 1) ? pr.plane.axis : 2;
+    const [u, v] = ax === 1 ? [pr.W, pr.L] : [pr.L, pr.W];
+    const rr = Math.max(pr.r, pr.cs / 2);
+    return drawRoundedRectangle(u, v, ax === 2 ? rr : Math.min(rr, Math.min(u, v) / 2 - 0.01)).sketchOnPlane(AX_PLANE[ax], pr.c)
       .sweepSketch((plane, origin) => drawCircle(pr.cs / 2).sketchOnPlane(plane, origin));
   }
   if (pr.k === 'cone') {
-    return drawCircle(pr.r0).sketchOnPlane('XY', pr.p).extrude(pr.h, { extrusionProfile: { profile: 'linear', endFactor: pr.r1 / pr.r0 } });
+    // dir (varsayılan +Z): koni p'den dir yönünde h boyunca r0'dan r1'e. Eksi yönde taban öteki uçtan çizilir (çekme hep +normal)
+    const { a, s } = axisOf(pr.dir || [0, 0, 1]);
+    const q = [...pr.p];
+    if (s > 0) return drawCircle(pr.r0).sketchOnPlane(AX_PLANE[a], q).extrude(pr.h, { extrusionProfile: { profile: 'linear', endFactor: pr.r1 / pr.r0 } });
+    q[a] -= pr.h;
+    return drawCircle(pr.r1).sketchOnPlane(AX_PLANE[a], q).extrude(pr.h, { extrusionProfile: { profile: 'linear', endFactor: pr.r0 / pr.r1 } });
   }
   const { a, s } = axisOf(pr.dir);
   const start = s > 0 ? pr.p[a] : pr.p[a] - pr.h;
@@ -1868,7 +1965,7 @@ function primShape(pr) {
 }
 
 let itemCache = { key: null, shapes: null };
-/** items: [{ name, part, color, prims }] → [{ shape, name, color, part }] (son istek önbellekte) */
+/** items: [{ name, part, face?, color, prims }] → [{ shape, name, color, part, face }] (son istek önbellekte) */
 function buildItems(items) {
   const key = JSON.stringify(items);
   if (itemCache.key === key) return itemCache.shapes;
@@ -1876,7 +1973,7 @@ function buildItems(items) {
   for (const it of items) {
     try {
       const list = it.prims.map(primShape);
-      shapes.push({ shape: list.length === 1 ? list[0] : makeCompound(list), name: it.name, color: it.color, part: it.part });
+      shapes.push({ shape: list.length === 1 ? list[0] : makeCompound(list), name: it.name, color: it.color, part: it.part, face: it.face });
     } catch (err) {
       console.warn('Montaj elemanı kurulamadı:', it.name, err);
     }
@@ -1886,29 +1983,35 @@ function buildItems(items) {
 }
 
 /**
- * Patlatılmış montaj — izdüşüm için tek bileşik. Kaydırmalar assembly.js assemblyLift'ten (montaj paftasının balonlarıyla
- * aynı): kapak ve kapak elemanları yukarı, DIN klipsi aşağı, O-ring gövdeyle kapağın arasında.
+ * Patlatılmış montaj — izdüşüm için tek bileşik. Kaydırmalar assembly.js assemblyMove'dan (montaj paftasının balonlarıyla
+ * aynı): kapak ve kapak elemanları yukarı, DIN klipsi aşağı, O-ring gövdeyle kapağın arasında; port kapakları ve elemanları
+ * duvarın dış normali boyunca.
  */
 function explodedAssembly(items, explode) {
-  const { base, lid, clip } = lastShapes;
-  const moved = (shape, part) => {
-    const dz = assemblyLift(part, explode);
-    return dz ? shape.clone().translate([0, 0, dz]) : shape.clone();
+  const { base, lid, clip, covers = [] } = lastShapes;
+  const moved = (shape, part, face) => {
+    const v = assemblyMove(part, explode, face);
+    return v.some((x) => x) ? shape.clone().translate(v) : shape.clone();
   };
   const list = [base.clone(), moved(lid, 'lid')];
   if (clip) list.push(moved(clip, 'clip'));
-  for (const it of buildItems(items)) list.push(moved(it.shape, it.part));
+  for (const c of covers) list.push(moved(c.shape, 'cover', c.face));
+  for (const it of buildItems(items)) list.push(moved(it.shape, it.part, it.face));
   return makeCompound(list);
 }
 
+/** Port kapağı gövdelerinin STEP girdileri (kapak rengiyle): ad names.covers'tan, yoksa "Port kapağı N" */
+const coverStepParts = (covers, names) => covers.map((c, i) => ({ shape: c.shape, name: names?.covers?.[i] || `Port kapağı ${i + 1}`, color: '#c3d0dc' }));
+
 async function makeAssemblyStep(id, items, names) {
   if (!lastShapes) throw new Error('Önce muhafaza oluşturulmalı.');
-  const { base, lid, clip } = lastShapes;
+  const { base, lid, clip, covers = [] } = lastShapes;
   const parts = buildItems(items);
   const step = await exportSTEP([
     { shape: base, name: names.base, color: '#8fa7bd' },
     { shape: lid, name: names.lid, color: '#c3d0dc' },
     ...(clip ? [{ shape: clip, name: names.clip || 'DIN_klipsi', color: '#6f8396' }] : []),
+    ...coverStepParts(covers, names),
     ...parts.map((x) => ({ shape: x.shape, name: x.name, color: x.color })),
   ]).arrayBuffer();
   self.postMessage({ id, type: 'assemblyStep', step, count: parts.length }, [step]);
@@ -1967,25 +2070,39 @@ self.onmessage = async (ev) => {
     const t0 = performance.now();
     // geometry.treat (treat.js) varsa DFM kenar işlemleriyle; yoksa eski davranış aynen
     const { base, lid, clip, treatReport } = geometry.treat ? buildTreated(geometry) : buildEnclosure(geometry);
+    // Port kapakları (design.js geometry.covers[i].body): düz plaka, kenar işlemi yok. Kurulamazsa oluşturma hata verir
+    // (kapaksız sessiz çıktı yok)
+    const covers = (geometry.covers || []).map((cv, i) => {
+      try {
+        return { shape: coverSolid(cv.body), face: cv.face, body: cv.body };
+      } catch (err) {
+        throw new Error(`Port kapağı ${i + 1} katı modeli kurulamadı: ${errTr(err)}`);
+      }
+    });
     const treatMs = performance.now() - t0;
-    lastShapes = { base, lid, clip };
+    lastShapes = { base, lid, clip, covers };
     const meshes = { base: packMesh(base), lid: packMesh(lid) };
     const volumes = { base: measureVolume(base), lid: measureVolume(lid) };
     if (clip) { meshes.clip = packMesh(clip); volumes.clip = measureVolume(clip); }
+    if (covers.length) { meshes.covers = covers.map((c) => packMesh(c.shape)); volumes.covers = covers.map((c) => measureVolume(c.shape)); }
 
     const step = await exportSTEP([
       { shape: base, name: names.base, color: '#8fa7bd' },
       { shape: lid, name: names.lid, color: '#c3d0dc' },
       ...(clip ? [{ shape: clip, name: names.clip || 'DIN_klipsi', color: '#6f8396' }] : []),
+      ...coverStepParts(covers, names),
     ]).arrayBuffer();
     const stlBase = await base.blobSTL(STL_OPTS).arrayBuffer();
     const stlLid = await lid.blobSTL(STL_OPTS).arrayBuffer();
     const stlClip = clip ? await clip.blobSTL(STL_OPTS).arrayBuffer() : null;
+    // Kapak STL'i baskı yönünde (dış yüz tablada, kanal yukarıda); STEP ve 3B dünya konumunda
+    const stlCovers = [];
+    for (const c of covers) stlCovers.push(await printPose(c.shape, c.body).blobSTL(STL_OPTS).arrayBuffer());
     const buildMs = performance.now() - t0;
 
-    const transfer = [step, stlBase, stlLid, ...(stlClip ? [stlClip] : [])];
-    for (const m of Object.values(meshes)) transfer.push(m.position.buffer, m.normal.buffer, m.index.buffer);
-    const msg = { id, type: 'result', meshes, volumes, files: { step, stlBase, stlLid, stlClip }, buildMs };
+    const transfer = [step, stlBase, stlLid, ...(stlClip ? [stlClip] : []), ...stlCovers];
+    for (const m of [meshes.base, meshes.lid, meshes.clip, ...(meshes.covers || [])].filter(Boolean)) transfer.push(m.position.buffer, m.normal.buffer, m.index.buffer);
+    const msg = { id, type: 'result', meshes, volumes, files: { step, stlBase, stlLid, stlClip, stlCovers: stlCovers.length ? stlCovers : null }, buildMs };
     if (treatReport) {
       msg.treatReport = treatReport;
       msg.solidMs = treatMs;

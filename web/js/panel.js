@@ -42,6 +42,8 @@ export function panelData(t, spec = {}) {
     type: t, id: t.id, kind: t.kind, code: t.code, name: t.name, short: t.short, note: t.note, size, hole, af, e,
     eo: Math.max(e, src.outerD || 0), panelMax: src.panelMax ?? null, inner: src.inner ?? 0, outer: src.outer ?? 0,
     clamp: src.clamp || null, d: src.d ?? null, h: src.h ?? null, faces: t.faces || ['wall'], custom: c,
+    // assembly: parça bir kablo takımının panel ucuysa takımın adı (malzeme listesinde tek satır); ip: parçanın IP sınıfı
+    assembly: t.assembly || null, ip: t.ip ?? null,
   };
 }
 
@@ -336,7 +338,10 @@ export function planPanel(ctx) {
   const targetC = target ? [0, 1, 2].map((k) => (target.min[k] + target.max[k]) / 2) : null;
   const faceLoad = (face) => portRects(face).length + placed.filter((x) => x.face === face).length;
 
-  /** Otomatik yerleşim: geçerli konumlar arasında en iyi puanlı (RF: u.FL'ye en yakın; diğerleri: boş duvarın ortası) */
+  /**
+   * Otomatik yerleşim: geçerli konumlar arasında en iyi puanlı (RF: u.FL'ye en yakın; diğerleri: boş duvarın ortası).
+   * sp.pref { u, v }: tercih edilen konum (IP port yolunda kart konnektörünün izdüşümü); en yakın boş yer seçilir.
+   */
   function search(pd, sp) {
     const allowed = pd.faces.flatMap((fc) => (fc === 'wall' ? WALL_FACES : fc === 'lid' ? ['lid'] : []));
     const faces = sp.face && sp.face !== 'auto' ? [sp.face] : allowed.filter((fc) => fc !== 'lid');
@@ -362,14 +367,17 @@ export function planPanel(ctx) {
       const zLo = floorTop + GAP + E / 2 - z0;
       const zHi = cavTop - GAP - E / 2 - z0;
       const zPref = pd.kind === 'gland' || pd.kind === 'vent' ? zLo + (zHi - zLo) * 0.3 : (zLo + zHi) / 2;
-      const us = sp.u != null ? [sp.u] : steps(fr.aMin + mA - fr.aC, fr.aMax - mA - fr.aC, 40, 0);
-      const vs = sp.v != null ? [sp.v] : steps(zLo, zHi, 30, zPref);
+      const pref = sp.pref || null;
+      const us = sp.u != null ? [sp.u] : steps(fr.aMin + mA - fr.aC, fr.aMax - mA - fr.aC, 40, pref ? pref.u : 0);
+      const vs = sp.v != null ? [sp.v] : steps(zLo, zHi, 30, pref ? pref.v : zPref);
       const load = faceLoad(face);
       for (const u of us) for (const v of vs) {
         const iss = wallIssues(pd, fr, fr.aC + u, z0 + v, E, spot);
         if (iss.some((x) => x.level === 'error' || x.code === 'below')) continue;
         let sc;
-        if (pd.kind === 'rf' && targetC) {
+        if (pref) {
+          sc = Math.hypot(u - pref.u, v - pref.v) + load * 3;
+        } else if (pd.kind === 'rf' && targetC) {
           const pt = [0, 0, z0 + v];
           pt[fr.axis] = fr.inner; pt[fr.along] = fr.aC + u;
           sc = Math.hypot(pt[0] - targetC[0], pt[1] - targetC[1], pt[2] - targetC[2]) + load * 3;
@@ -419,7 +427,7 @@ export function planPanel(ctx) {
     let autoFail = false;
     let best = null;
     if (it.auto) {
-      best = search(pd, { face, u, v });
+      best = search(pd, { face, u, v, pref: sp.pref || null });
       if (best) { face = best.face; u = best.u; v = best.v; } else autoFail = true;
     }
     // Sığmadıysa varsayılan: izinli ilk duvarın ortası
@@ -446,8 +454,10 @@ export function planPanel(ctx) {
     const item = baseItem(sp, pd, face, issues);
     Object.assign(item, { u, v, uAuto: sp.u == null || sp.face == null, vAuto: sp.v == null || sp.face == null, faceAuto: !sp.face, x, y, z, spot, E, autoFail });
     if (!onLid) item.uAxis = frames[face].along === 0 ? 'X' : 'Y';
-    // Elle konumda hata varsa: otomatik konum öner
-    if (!it.auto && issues.some((q) => q.level === 'error')) {
+    // Elle konumda hata varsa: otomatik konum öner (porttan eklenen parçanın konumu port ayarındadır)
+    if (!it.auto && issues.some((q) => q.level === 'error') && sp.autoPort) {
+      item.fix = { key: 'portEdit', value: sp.key, label: 'Konumu düzenle' };
+    } else if (!it.auto && issues.some((q) => q.level === 'error')) {
       const same = search(pd, { face: sp.face });
       const alt = same || search(pd, {});
       if (alt) item.fix = { key: 'panelAuto', value: `${sp.uid}:${same ? 'uv' : 'all'}`, label: same ? 'bu duvarda otomatik konuma al' : 'otomatik konuma al' };
@@ -518,16 +528,25 @@ export function planPanel(ctx) {
     const where = `${FACE_LABEL[face]}, delik ${holeText(pd.hole)}${spot ? `, ${spot.side === 'inner' ? 'içten' : 'dıştan'} lamba Ø${f(spot.d)} × ${f(spot.depth)}` : ''}`;
     if (pd.kind === 'rf') {
       out.hasRf = true;
+      // Kablo boyu: karttaki hedefe (porttan eklenen parçada kart konnektörü, yoksa RF bileşeni) uzaklık + 25 mm bükme payı
+      const tgC = sp.target ? [0, 1, 2].map((k) => (sp.target.min[k] + sp.target.max[k]) / 2) : targetC;
       let pig = '';
-      if (targetC) {
-        const dist = Math.hypot(x - targetC[0], y - targetC[1], z - targetC[2]) + 25;
+      if (tgC) {
+        const dist = Math.hypot(x - tgC[0], y - tgC[1], z - tgC[2]) + 25;
         const Lp = PIGTAIL_LENGTHS.find((Lx) => Lx >= dist) || PIGTAIL_LENGTHS[PIGTAIL_LENGTHS.length - 1];
         item.pigtail = Lp;
         pig = `; u.FL (IPEX) – ${pd.code.replace(' panel', '')} pigtail kablo Ø1,13 mm, ${Lp} mm`;
       }
-      out.bom.push(`1 × ${pd.name.replace(/\s*\(.*\)$/, '')}, somun + tırtıllı pul ile — ${where}${pig}`);
-      out.parts.push(part(pd, { name: pd.name.replace(/\s*\(.*\)$/, ''), spec: `delik ${holeText(pd.hole)}, somun SW ${f(pd.af)}` }, face, [x, y, z], onLid));
-      if (item.pigtail) out.parts.push(part(pd, { kind: 'cable', code: '', name: `u.FL (IPEX) – ${pd.code.replace(' panel', '')} pigtail kablo`, size: 'Ø1,13', length: item.pigtail, spec: 'koaksiyel' }, face, null, onLid));
+      if (pd.assembly) {
+        // Kablo takımı (ör. SMA erkek – IP67 SMA dişi panel kablosu): panel ucu takımın parçasıdır, listede tek satır
+        out.bom.push(`1 × ${pd.assembly}${item.pigtail ? `, ${item.pigtail} mm` : ''} — ${where}`);
+        out.parts.push(part(pd, { name: pd.name.replace(/\s*\(.*\)$/, ''), spec: `kablo takımının panel ucu; delik ${holeText(pd.hole)}, somun SW ${f(pd.af)}` }, face, [x, y, z], onLid));
+        out.parts.push(part(pd, { kind: 'cable', code: '', name: pd.assembly, size: '', length: item.pigtail ?? null, spec: 'koaksiyel kablo takımı' }, face, null, onLid));
+      } else {
+        out.bom.push(`1 × ${pd.name.replace(/\s*\(.*\)$/, '')}, somun + tırtıllı pul ile — ${where}${pig}`);
+        out.parts.push(part(pd, { name: pd.name.replace(/\s*\(.*\)$/, ''), spec: `delik ${holeText(pd.hole)}, somun SW ${f(pd.af)}` }, face, [x, y, z], onLid));
+        if (item.pigtail) out.parts.push(part(pd, { kind: 'cable', code: '', name: `u.FL (IPEX) – ${pd.code.replace(' panel', '')} pigtail kablo`, size: 'Ø1,13', length: item.pigtail, spec: 'koaksiyel' }, face, null, onLid));
+      }
     } else if (pd.kind === 'gland') {
       out.bom.push(`1 × ${pd.size}×1,5 kablo rakoru (kablo Ø${f(pd.clamp[0])}–${f(pd.clamp[1])} mm, IP68) + ${pd.size}×1,5 kontra somun — ${where}`);
       out.parts.push(part(pd, { name: 'Kablo rakoru, plastik, kontra somunlu', size: `${pd.size}×1,5`, spec: `kablo Ø${f(pd.clamp[0])}–${f(pd.clamp[1])}, IP68` }, face, [x, y, z], onLid));
@@ -581,7 +600,8 @@ export function planPanel(ctx) {
       add('info', `${label(it)}: duvar yüksekliği yetmediği için kapağa kondu. Duvara almak için bileşen üstü boşluk ${f(it.wallNeed)} mm olmalı.`,
         { key: 'setParam', value: `topClearance:${it.wallNeed}`, label: `${f(it.wallNeed)} mm yap` }, null, 'PNL-WALL-NEED');
     }
-    if (it.kind === 'rf' && it.pigtail) add('info', `${label(it)}: karttaki RF bileşenine yaklaşık ${it.pigtail} mm u.FL pigtail kablo yeter.`, null, null, 'PNL-RF-CABLE', { measured: it.pigtail, limit: 150, op: '<=', unit: 'mm' });
+    // Kablo takımında boy IP-PORT-PANEL bulgusunda yazılır (u.FL pigtail değildir)
+    if (it.kind === 'rf' && it.pigtail && !it.pd.assembly) add('info', `${label(it)}: karttaki RF bileşenine yaklaşık ${it.pigtail} mm u.FL pigtail kablo yeter.`, null, null, 'PNL-RF-CABLE', { measured: it.pigtail, limit: 150, op: '<=', unit: 'mm' });
     if (it.kind === 'vent' && it.face === 'lid') add('info', `${label(it)}: membran yukarı bakıyor; yağmur ve su birikintisi alan yerde duvara (yana) alınmalı.`, null, null, 'PNL-VENT');
     if (it.kind === 'gland') add('info', `${label(it)}: kablo dış çapı Ø${f(it.pd.clamp[0])}–${f(it.pd.clamp[1])} mm olmalı; kontra somun içten ${f(it.pd.af)} mm anahtarla sıkılır.`, null, null, 'PNL-GLAND');
     if (it.face !== 'lid' && it.face !== 'bottom' && it.kind !== 'foot' && rules.process === 'fdm' && it.pd.hole && it.pd.hole.d >= 8 && it.pd.hole.shape !== 'D') {
@@ -596,7 +616,7 @@ export function planPanel(ctx) {
   // Sızdırmazlık
   if (seal) {
     for (const it of out.items) {
-      if (it.kind === 'rf') add('info', `${label(it)}: ${seal.label} için O-ringli (IP67) panel konnektörü seçilmeli; boştayken toz kapağı takılmalı.`, null, null, 'IP-PANEL');
+      if (it.kind === 'rf' && !(it.pd.ip >= 67)) add('info', `${label(it)}: ${seal.label} için O-ringli (IP67) panel konnektörü seçilmeli; boştayken toz kapağı takılmalı.`, null, null, 'IP-PANEL');
       if (it.kind === 'custom') add('info', `${label(it)}: ${seal.label} için IP sınıflı (contalı) parça seçilmeli.`, null, null, 'IP-PANEL');
     }
     const glands = out.items.filter((it) => it.kind === 'gland' || it.kind === 'vent');
@@ -617,8 +637,9 @@ export function planPanel(ctx) {
   }
   return out;
 
+  // autoPort: IP port yolundan (panel/rakor) otomatik eklenen parça, portKey: o portun anahtarı ("partId|kenar")
   function baseItem(sp, pd, face, issues) {
-    return { uid: sp.uid, type: pd.id, kind: pd.kind, title: panelTitle(pd), size: pd.size, face, pd, issues, hole: pd.hole };
+    return { uid: sp.uid, type: pd.id, kind: pd.kind, title: panelTitle(pd), size: pd.size, face, pd, issues, hole: pd.hole, autoPort: !!sp.autoPort, portKey: sp.key ?? null };
   }
 }
 

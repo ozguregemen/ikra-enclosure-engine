@@ -7,7 +7,7 @@
  */
 
 import { matchPreferred as matchPref } from './bom.js';
-import { assemblyLift } from './assembly.js';
+import { assemblyLift, assemblyMove } from './assembly.js';
 
 const JSPDF_URL ='https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';
 const SVG2PDF_URL = 'https://cdn.jsdelivr.net/npm/svg2pdf.js@2.9.0/dist/svg2pdf.umd.min.js';
@@ -150,18 +150,20 @@ function arrow(x, y, dx, dy) {
   return `<path d="M${r3(x)} ${r3(y)}L${r3(bx - uy * Wd)} ${r3(by + ux * Wd)}L${r3(bx + uy * Wd)} ${r3(by - ux * Wd)}Z" fill="#000"/>`;
 }
 
-/** Yatay ölçü: x1..x2 arası, ölçü çizgisi y'de; ext: uzatma çizgilerinin başladığı y */
-function dimH(out, x1, x2, y, extFrom, value) {
-  out.push(line(x1, extFrom, x1, y + (y > extFrom ? 1 : -1)), line(x2, extFrom, x2, y + (y > extFrom ? 1 : -1)));
+/** Yatay ölçü: x1..x2 arası, ölçü çizgisi y'de; extFrom: uzatma çizgilerinin başladığı y (uçlarda farklıysa [y1, y2]); fmt: sayı biçimi */
+function dimH(out, x1, x2, y, extFrom, value, fmt = d1) {
+  const [e1, e2] = Array.isArray(extFrom) ? extFrom : [extFrom, extFrom];
+  out.push(line(x1, e1, x1, y + (y > e1 ? 1 : -1)), line(x2, e2, x2, y + (y > e2 ? 1 : -1)));
   out.push(line(x1, y, x2, y), arrow(x1, y, -1, 0), arrow(x2, y, 1, 0));
-  out.push(text((x1 + x2) / 2, y - 0.8, d1(value), 2.5, { anchor: 'middle' }));
+  out.push(text((x1 + x2) / 2, y - 0.8, fmt(value), 2.5, { anchor: 'middle' }));
 }
 
-/** Düşey ölçü: y1..y2 arası, ölçü çizgisi x'te */
-function dimV(out, y1, y2, x, extFrom, value) {
-  out.push(line(extFrom, y1, x + (x > extFrom ? 1 : -1), y1), line(extFrom, y2, x + (x > extFrom ? 1 : -1), y2));
+/** Düşey ölçü: y1..y2 arası, ölçü çizgisi x'te; extFrom: uzatma çizgilerinin başladığı x (uçlarda farklıysa [x1, x2]) */
+function dimV(out, y1, y2, x, extFrom, value, fmt = d1) {
+  const [e1, e2] = Array.isArray(extFrom) ? extFrom : [extFrom, extFrom];
+  out.push(line(e1, y1, x + (x > e1 ? 1 : -1), y1), line(e2, y2, x + (x > e2 ? 1 : -1), y2));
   out.push(line(x, y1, x, y2), arrow(x, y1, 0, -1), arrow(x, y2, 0, 1));
-  out.push(text(x - 0.8, (y1 + y2) / 2, d1(value), 2.5, { anchor: 'middle', rotate: -90 }));
+  out.push(text(x - 0.8, (y1 + y2) / 2, fmt(value), 2.5, { anchor: 'middle', rotate: -90 }));
 }
 
 function balloon(out, x, y, tx, ty, label) {
@@ -487,7 +489,9 @@ export function sealNote(d) {
   const seal = o
     ? `O-ring ${d2(o.id)} × ${d2(o.cs)}${o.material ? ` ${o.material}` : ''} (${sq}, iç duvara %${d1(o.stretch * 100)} gerilme)`
     : `Ø${d1(s.cord_d)} kordon (${sq})`;
-  return `Conta kanalı ${d2(sg.width)} × ${d2(sg.depth)} mm, duvar üstünde orta eksende; ${seal}, ${s.label}.`;
+  // Port kapaklı tasarımda IP yalnızca kapaklar takılıyken (Spec §2 anti-hedef; Kontrol IP-COVER-FIT ile aynı cümle)
+  const cv = s.covers?.length ? ` ${s.label} yalnızca port kapakları takılı ve vidaları sıkılıyken geçerlidir.` : '';
+  return `Conta kanalı ${d2(sg.width)} × ${d2(sg.depth)} mm, duvar üstünde orta eksende; ${seal}, ${s.label}.${cv}`;
 }
 
 function baseSheet(ctx) {
@@ -731,31 +735,54 @@ function lidSheet(ctx) {
 
 /**
  * Montaj paftasının satırları; poz numaraları BOM CSV ile aynıdır: 1 gövde, 2 kapak, (varsa) DIN klipsi, sonra bağlantı ve
- * panel elemanları ile O-ring. at: balon noktası (toplu hâlde), lift: patlatılmış görünüşteki düşey kaydırma
- * (assembly.js assemblyLift; cad-worker explodedAssembly aynı değeri kullanır). Balon yalnızca konumu olan satırlara konur.
+ * panel elemanları ile O-ring. at: balon noktası (toplu hâlde), move: patlatılmış görünüşteki kaydırma [dx, dy, dz]
+ * (assembly.js assemblyMove; cad-worker explodedAssembly aynı değeri kullanır: port kapağı ve elemanları duvar normali boyunca,
+ * ötekiler düşey), lift = move[2]. Port kapağı elemanlarının adına "(port kapağı)" eklenir (kutunun aynı ölçülü pulu, vidası
+ * ya da insert'iyle karışmasın; birden çok kapakta numarasıyla). Balon yalnızca konumu olan satırlara konur.
  */
 export function assemblyRows(d, info, e) {
   const g = d.geometry;
   const [cx, cy] = g.center;
+  const row = (r, part, face) => {
+    const move = assemblyMove(part, e, face);
+    return { ...r, move, lift: move[2] };
+  };
+  const coverNo = new Map((g.covers || []).map((cv, i) => [cv.id, i + 1]));
+  const many = coverNo.size > 1;
+  const nameOf = (p) => {
+    const n = p.cover !== undefined && p.cover !== null ? coverNo.get(p.cover) : undefined;
+    if (!n) return p.name;
+    if (p.kind === 'cover') return many ? `${p.name} ${n}` : p.name;
+    return `${p.name} (port kapağı${many ? ` ${n}` : ''})`;
+  };
   return [
-    { name: 'Gövde', qty: 1, std: '', material: info.material, at: [cx, cy - g.outer.W / 2, g.z0 + (g.cavTop - g.z0) * 0.45], lift: assemblyLift('base', e) },
-    { name: 'Kapak', qty: 1, std: '', material: info.lidMaterial || info.material, at: [cx + g.outer.L * 0.3, cy, g.zTop], lift: assemblyLift('lid', e) },
-    ...(g.din ? [{ name: 'DIN ray klipsi', qty: 1, std: 'EN 60715 TS35', material: info.material, at: [cx, cy, g.z0 - g.din.tp - 2], lift: assemblyLift('clip', e) }] : []),
-    ...(d.parts || []).map((p) => ({
-      name: p.name, qty: p.qty, std: [p.standard, p.size + (p.length ? '×' + d1(p.length) : '')].filter(Boolean).join(' '),
-      material: p.material, at: p.at, lift: assemblyLift(p.part, e), part: p,
-    })),
+    row({ name: 'Gövde', qty: 1, std: '', material: info.material, at: [cx, cy - g.outer.W / 2, g.z0 + (g.cavTop - g.z0) * 0.45] }, 'base'),
+    row({ name: 'Kapak', qty: 1, std: '', material: info.lidMaterial || info.material, at: [cx + g.outer.L * 0.3, cy, g.zTop] }, 'lid'),
+    ...(g.din ? [row({ name: 'DIN ray klipsi', qty: 1, std: 'EN 60715 TS35', material: info.material, at: [cx, cy, g.z0 - g.din.tp - 2] }, 'clip')] : []),
+    ...(d.parts || []).map((p) => row({
+      name: nameOf(p), qty: p.qty, std: [p.standard, p.size + (p.length ? '×' + d1(p.length) : '')].filter(Boolean).join(' '),
+      material: p.material, at: p.at, part: p,
+    }, p.part, p.face)),
   ];
 }
 
-/** Montaj paftası notu: patlatılmış görünüşteki kaydırmalar (O-ring varsa gövdeyle kapağın arasında) */
+/**
+ * Montaj paftası notu: patlatılmış görünüşteki kaydırmalar (O-ring varsa gövdeyle kapağın arasında; port kapağı varsa duvarına
+ * dik, O-ring'i kapakla duvarın arasında, vidaları ve pulları kapağın dışında; değerler assemblyMove'dan)
+ */
 export function explodeNote(d, e) {
   const seal = (d.parts || []).some((p) => p.part === 'seal');
-  return `Patlatılmış görünüş: kapak ve kapak elemanları ${d1(e)} mm${seal ? `, O-ring ${d1(assemblyLift('seal', e))} mm` : ''} yukarı kaydırılmıştır.`;
+  const base = `Patlatılmış görünüş: kapak ve kapak elemanları ${d1(e)} mm${seal ? `, O-ring ${d1(assemblyLift('seal', e))} mm` : ''} yukarı kaydırılmıştır.`;
+  const covers = d.geometry?.covers || [];
+  if (!covers.length) return base;
+  const face = covers[0].face;
+  const dist = (part) => d1(Math.hypot(...assemblyMove(part, e, face)));
+  const washer = (d.sealing?.covers || []).some((c) => c.fastener?.washer);
+  return `${base} ${covers.length > 1 ? 'Port kapakları' : 'Port kapağı'} duvara dik ${dist('cover')} mm, O-ring'i ${dist('coverSeal')} mm, vidaları${washer ? ' ve pulları' : ''} ${dist('coverFix')} mm dışa kaydırılmıştır.`;
 }
 
-/** Montaj paftası: patlatılmış izometrik görünüş, balonlar ve parça listesi (satırlar assemblyRows) */
-function assemblySheet(ctx) {
+/** Montaj paftası: patlatılmış izometrik görünüş, balonlar ve parça listesi (satırlar assemblyRows); sheetNo: pafta numarası */
+function assemblySheet(ctx, sheetNo = 3) {
   const { views, design: d } = ctx;
   const iso = prepView('iso', views.assembly.iso);
   const e = ctx.explode || 0;
@@ -793,7 +820,7 @@ function assemblySheet(ctx) {
   const marks = [];
   rows.forEach((r, i) => {
     if (!r.at) return;
-    const [px, py] = pv.toPaper([r.at[0], r.at[1], r.at[2] + r.lift]);
+    const [px, py] = pv.toPaper([r.at[0] + r.move[0], r.at[1] + r.move[1], r.at[2] + r.move[2]]);
     let dx = px - mx, dy = py - my;
     if (Math.hypot(dx, dy) < 1e-6) dx = 1;
     const k = 1 / Math.max(Math.abs(dx) / (bw / 2), Math.abs(dy) / (bh / 2));
@@ -827,8 +854,474 @@ function assemblySheet(ctx) {
   ];
   if (tq) n.push(tq);
   if (y < 150) notes(out, 194, y, 91, 'NOTLAR', n);
-  titleBlock(out, ctx.info, 'MONTAJ', 3, ctx.sheetCount || 3, s);
+  titleBlock(out, ctx.info, 'MONTAJ', sheetNo, ctx.sheetCount || sheetNo, s);
   return { title: 'Montaj', svg: sheetSvg(out), scale: s };
+}
+
+/* ---------- Port kapakları paftası (V2.9; kapak gövdesi design.js geometry.covers[i].body = ipport.js coverBody) ---------- */
+
+const FACE_TR = { '+X': '+X', '-X': '−X', '+Y': '+Y', '-Y': '−Y' };
+// ISO 5455 ölçekleri; tek paftaya sığdırmada yalnızca ≥ 1:1 denenir (küçük ölçekte kanal ve O-ring okunmaz)
+const COVER_SCALES = [5, 2, 1, 0.5, 0.2, 0.1];
+// Çizim alanı: sağ sütun (tablo, notlar) x 194'ten; antet x 167…287, y 172…200 (bloklar antede uzanırsa alan y 168'de biter)
+const CV_AREA = { x: 22, y: 24, w: 168, h: 170, hLow: 144, xTitle: 165 };
+const CHAIN = 'stroke-dasharray="2 0.6 0.4 0.6"';
+
+/** Merkezden dz uzaklıktaki kesitte yuvarlatılmış dikdörtgenin (L kesit yönünde, W dik yönde, köşe r) yarı uzunluğu; kesmiyorsa null */
+function rrHalf(L, W, r, dz) {
+  const d = Math.abs(dz);
+  if (d > W / 2 + 1e-9) return null;
+  const rr = Math.max(0, Math.min(r, L / 2, W / 2));
+  const over = d - (W / 2 - rr);
+  return over <= 0 ? L / 2 : L / 2 - rr + Math.sqrt(Math.max(0, rr * rr - over * over));
+}
+
+/** Kağıtta yuvarlatılmış dikdörtgen yolu: merkez (cx, cy), genişlik w, yükseklik h, köşe r */
+function rrPath(cx, cy, w, h, r) {
+  const rr = Math.max(0, Math.min(r, w / 2, h / 2));
+  const x0 = cx - w / 2, x1 = cx + w / 2, y0 = cy - h / 2, y1 = cy + h / 2;
+  if (rr < 1e-6) return `M${r3(x0)} ${r3(y0)}H${r3(x1)}V${r3(y1)}H${r3(x0)}Z`;
+  const A = (x, y) => `A${r3(rr)} ${r3(rr)} 0 0 1 ${r3(x)} ${r3(y)}`;
+  return `M${r3(x0 + rr)} ${r3(y0)}H${r3(x1 - rr)}${A(x1, y0 + rr)}V${r3(y1 - rr)}${A(x1 - rr, y1)}H${r3(x0 + rr)}${A(x0, y1 - rr)}V${r3(y0 + rr)}${A(x0 + rr, y0)}Z`;
+}
+
+/** 45° kesit taraması: dışbükey hücrelerin (kağıt köşe listeleri) içinde x + y = (k + ½)·sp çizgileri (komşu hücrelerde kesintisiz) */
+function hatch(out, cells, sp = 1.3) {
+  let d = '';
+  for (const poly of cells) {
+    const vs = poly.map(([x, y]) => x + y);
+    const hi = Math.max(...vs);
+    for (let c = (Math.floor(Math.min(...vs) / sp) + 0.5) * sp; c < hi; c += sp) {
+      const pts = [];
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i];
+        const b = poly[(i + 1) % poly.length];
+        const fa = a[0] + a[1] - c;
+        const fb = b[0] + b[1] - c;
+        if ((fa <= 0 && fb > 0) || (fa > 0 && fb <= 0)) {
+          const t = fa / (fa - fb);
+          pts.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        }
+      }
+      if (pts.length < 2) continue;
+      pts.sort((p, q) => p[0] - q[0]);
+      const [p, q] = [pts[0], pts[pts.length - 1]];
+      if (Math.hypot(q[0] - p[0], q[1] - p[1]) > 0.05) d += `M${r3(p[0])} ${r3(p[1])}L${r3(q[0])} ${r3(q[1])}`;
+    }
+  }
+  if (d) out.push(`<path d="${d}" fill="none" stroke="#000" stroke-width="0.13"/>`);
+}
+
+/**
+ * Port kapağının vidalardan geçen kesiti (b: coverBody; cs: O-ring kesiti). Yerel s kesit çizgisi boyunca (duvar a'sı ya da z),
+ * t dış yüzden içe (0 … T); kanal iç yüzde (t = T − derinlik … T). Vidalar aynı z'deyse (yan vidalı) kesit a boyunca, aynı a'daysa
+ * (üst/alt vidalı) z boyunca. Katı, deliklerle ayrılmış parçalardır; her parçanın üst çizgisi dış yüz (havşa varsa pahlı), alt
+ * çizgisi iç yüz (kanal çentikli). O-ring serbest hâlde: kanal tabanına ve iç duvarına değer (dış basınçta), iç yüzden cs − derinlik
+ * taşar. Dönüş: { alongA, at, c (merkez), p0, p1, T, depth, hi, ho (kanal iç/dış duvarının merkezden uzaklığı; kesmiyorsa null),
+ * pieces: [{ poly, cells }], rings: [{ s, t, r }], holes: [{ s, r, R, dc }] }
+ */
+export function coverSection(b, cs = 0) {
+  const holes = b.holes || [];
+  const alongA = holes.length < 2 || holes.every((h) => Math.abs(h.z - holes[0].z) < 1e-6);
+  const p = b.plate;
+  const c = alongA ? p.ac : p.zc;
+  const at = holes.length ? (alongA ? holes[0].z : holes[0].a) : alongA ? p.zc : p.ac;
+  const dz = at - (alongA ? p.zc : p.ac);
+  const ext = (q) => rrHalf(alongA ? q.L : q.W, alongA ? q.W : q.L, q.r, dz);
+  const hp = ext(p) ?? 0;
+  const p0 = c - hp;
+  const p1 = c + hp;
+  const T = b.n1 - b.n0;
+  const depth = b.groove.n1 - b.groove.n0;
+  const ho = ext(b.groove.outer);
+  const hi = ext(b.groove.inner);
+  const notches = ho === null ? [] : hi === null ? [[c - ho, c + ho]] : [[c - ho, c - hi], [c + hi, c + ho]];
+  const hs = holes.filter((h) => Math.abs((alongA ? h.z : h.a) - at) < 1e-6)
+    .map((h) => ({ s: alongA ? h.a : h.z, r: h.r, R: h.csk ? h.csk.dTop / 2 : 0, dc: h.csk ? h.csk.depth : 0 }))
+    .sort((u, v) => u.s - v.s);
+  const tTop = (s) => Math.max(0, ...hs.filter((h) => h.R > h.r && Math.abs(s - h.s) < h.R).map((h) => (h.dc * (h.R - Math.abs(s - h.s))) / (h.R - h.r)));
+  const bot = (s) => (notches.some(([u, v]) => s > u && s < v) ? T - depth : T);
+  const pieces = [];
+  let left = p0;
+  for (const [h0, h1] of [...hs.map((h) => [h.s - h.r, h.s + h.r]), [p1, p1]]) {
+    const right = Math.min(h0, p1);
+    if (right - left > 1e-6) {
+      const xs = [left, right, ...notches.flat(), ...hs.filter((h) => h.R > h.r).flatMap((h) => [h.s - h.R, h.s + h.R])]
+        .filter((x) => x >= left - 1e-9 && x <= right + 1e-9).sort((u, v) => u - v)
+        .filter((x, i, arr) => i === 0 || x - arr[i - 1] > 1e-6);
+      const poly = xs.map((x) => [x, tTop(x)]);
+      const cells = [];
+      for (let i = xs.length - 2; i >= 0; i--) {
+        const bt = bot((xs[i] + xs[i + 1]) / 2);
+        for (const q of [[xs[i + 1], bt], [xs[i], bt]]) {
+          const last = poly[poly.length - 1];
+          if (Math.abs(last[0] - q[0]) > 1e-9 || Math.abs(last[1] - q[1]) > 1e-9) poly.push(q);
+        }
+        if (bt > Math.max(tTop(xs[i]), tTop(xs[i + 1])) + 1e-9) cells.push([[xs[i], tTop(xs[i])], [xs[i + 1], tTop(xs[i + 1])], [xs[i + 1], bt], [xs[i], bt]]);
+      }
+      pieces.push({ poly, cells });
+    }
+    left = Math.max(left, h1);
+  }
+  const rings = cs > 0 && hi !== null && ho !== null
+    ? [{ s: c - hi - cs / 2, t: T - depth + cs / 2, r: cs / 2 }, { s: c + hi + cs / 2, t: T - depth + cs / 2, r: cs / 2 }]
+    : [];
+  return { alongA, at, c, p0, p1, T, depth, hi, ho, pieces, rings, holes: hs };
+}
+
+/** Çokgeni f(p) ≥ 0 yarı düzlemine kırpar (f doğrusal; Sutherland–Hodgman). İçbükey çokgende fazladan kenarlar kırpma sınırı üstündedir. */
+function clipHalf(poly, f) {
+  const res = [];
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i];
+    const q = poly[(i + 1) % poly.length];
+    const [fp, fq] = [f(p), f(q)];
+    if (fp >= 0) res.push(p);
+    if ((fp >= 0) !== (fq >= 0)) res.push([p[0] + ((q[0] - p[0]) * fp) / (fp - fq), p[1] + ((q[1] - p[1]) * fp) / (fp - fq)]);
+  }
+  return res;
+}
+
+/** Çokgeni (yerel s, t) s ∈ [sa, sb] bandına kırpar */
+const clipBand = (poly, sa, sb) => clipHalf(clipHalf(poly, (p) => p[0] - sa + 1e-9), (p) => sb + 1e-9 - p[0]);
+
+/** Kapak çizim alanına (genişlik w, yükseklik h) sığar mı: blok antede uzanırsa alan antedin üstünde biter */
+const cvFits = (w, h) => w <= CV_AREA.w + 1e-9 && h <= (CV_AREA.x + w <= CV_AREA.xTitle ? CV_AREA.h : CV_AREA.hLow) + 1e-9;
+// Kesit ve detay harfleri (I ve O rakamlarla karışmasın diye yok); paftada her kesite ve detaya ayrı harf
+const CV_LETTERS = 'ABCDEFGHJKLMNPRSTUVWYZ';
+// Kanal detayının ölçek (ISO 5455) ve yer seçenekleri: önce bloğun yanında, sonra altında, büyük ölçek önce; paftanınkinden büyük olmalı
+const DETAIL_OPTS = [[10, 'right'], [5, 'right'], [10, 'below'], [5, 'below'], [2, 'right'], [2, 'below']];
+
+/**
+ * Kanal detayı (ISO 128-3 detay görünüşü: kesitte ince daire ve harf, detay büyük ölçekte): kesitin bir ucunda kanal, O-ring
+ * ve kenar payı. Pencere yerel s'de kanal iç duvarının biraz içinden (vida deliğine varmadan; o yan kırık çizgiyle biter) plaka
+ * kenarının 0,6 mm dışına kadar. Kağıtta u kırıktan plaka kenarına, v iç yüz (kanal) tarafından dış yüze; yan vidalıda u yatay
+ * (plaka kenarı sağda), üst/alt vidalıda düşey (plaka kenarı altta). Ölçüler: kanal genişliği ve kenar payı (iç yüz tarafında
+ * zincir), kanal derinliği ve kalınlık (plaka kenarı tarafında). caption: O-ring yazısı satırları. Kanal kesilmiyorsa null.
+ */
+function coverDetail(sec, side, sgn, cs, caption, DS) {
+  if (sec.hi === null || sec.ho === null) return null;
+  const k = side && sgn > 0 ? 1 : -1;
+  const wallIn = sec.c + k * sec.hi;
+  const wallOut = sec.c + k * sec.ho;
+  const pEnd = k > 0 ? sec.p1 : sec.p0;
+  const gap = Math.min(Infinity, ...sec.holes.map((q) => k * (wallIn - q.s) - Math.max(q.r, q.R)));
+  const sBrk = wallIn - k * Math.min(1.5, Math.max(0.5, gap - 0.3));
+  const [sa, sb] = k > 0 ? [sBrk, pEnd + 0.6] : [pEnd - 0.6, sBrk];
+  const prot = Math.max(0, cs - sec.depth);
+  const top = sec.T + prot + 0.4;
+  const U = (s) => DS * k * (s - sBrk);
+  const V = (t) => DS * (top - t);
+  const uEnd = U(pEnd);
+  const textW = (str, size, f = 0.56) => str.length * size * f;
+  // Çizimin detay köşesine göre başlangıcı: yan vidalıda üstte etiket ve zincir ölçü, üst/alt vidalıda solda zincir ölçü
+  const [ox, oy] = side ? [1.5, 9.5 - 0.4 * DS] : [6.3 - 0.4 * DS, 5];
+  const capY = side ? oy + V(0) + 5.5 : oy + uEnd + 16;
+  const w = Math.max(textW('DETAY B (10:1)', 2.6, 0.6), ...caption.map((c) => textW(c, 2.2)), side ? ox + uEnd + 12 : ox + V(-0.4) + 1.5);
+  const h = caption.length ? capY + 3.2 * (caption.length - 1) + 1 : side ? oy + V(0) + 2 : oy + uEnd + 12.5;
+  const draw = (out, x0, y0, letter) => {
+    const P = (u, v) => (side ? [x0 + ox + u, y0 + oy + v] : [x0 + ox + v, y0 + oy + u]);
+    const MD = (s, t) => P(U(s), V(t));
+    out.push(text(x0, y0 + 2.6, `DETAY ${letter} (${scaleText(DS)})`, 2.6, { bold: true }));
+    // Katı: kesit parçaları pencereye kırpılır; pencere sınırındaki kenarlar çizilmez (kırık tarafında kırık çizgi var)
+    const seg = [];
+    for (const pc of sec.pieces) {
+      const cp = clipBand(pc.poly, sa, sb);
+      for (let i = 0; cp.length > 2 && i < cp.length; i++) {
+        const [p, q] = [cp[i], cp[(i + 1) % cp.length]];
+        const onB = (v) => Math.abs(p[0] - v) < 1e-6 && Math.abs(q[0] - v) < 1e-6;
+        if (onB(sa) || onB(sb) || Math.hypot(q[0] - p[0], q[1] - p[1]) < 1e-6) continue;
+        const [a, b] = MD(p[0], p[1]);
+        const [c, d] = MD(q[0], q[1]);
+        seg.push(`M${r3(a)} ${r3(b)}L${r3(c)} ${r3(d)}`);
+      }
+    }
+    if (seg.length) out.push(`<path d="${seg.join('')}" fill="none" stroke="#000" stroke-width="${STROKE_VISIBLE}" stroke-linecap="round"/>`);
+    // Kırık çizgi (ISO 128-2 01.1, zikzaklı): u = 0'da iç yüzden dış yüze, iki yüzden 1,5 mm taşar; ortada Z dişi
+    const [vT, v0] = [V(sec.T), V(0)];
+    const vm = (vT + v0) / 2;
+    const hz = Math.min(1.5, (v0 - vT) / 3);
+    const az = 0.8 * hz;
+    const Z = [[0, vm - hz], [az, vm - hz / 3], [-az, vm + hz / 3], [0, vm + hz]];
+    const zz = [[0, vT - 1.5], ...Z, [0, v0 + 1.5]].map(([u, v]) => P(u, v));
+    out.push(`<path d="M${zz.map(([a, b]) => `${r3(a)} ${r3(b)}`).join('L')}" fill="none" stroke="#000" stroke-width="${STROKE_THIN}"/>`);
+    // Tarama kırık çizgiye kadar: her hücre (u, v)'de kırık çizginin plaka tarafındaki dışbükey bölgelere (Z'nin üstü, iki dişi, altı) kırpılır
+    const side2 = (A, B) => (p) => (B[1] - A[1]) * (p[0] - A[0]) - (B[0] - A[0]) * (p[1] - A[1]);
+    const zones = [
+      [(p) => p[0], (p) => Z[0][1] - p[1]],
+      [(p) => p[1] - Z[0][1], (p) => Z[1][1] - p[1], side2(Z[0], Z[1])],
+      [(p) => p[1] - Z[1][1], (p) => Z[3][1] - p[1], side2(Z[1], Z[2]), side2(Z[2], Z[3])],
+      [(p) => p[0], (p) => p[1] - Z[3][1]],
+    ];
+    const cells = [];
+    for (const cl of sec.pieces.flatMap((pc) => pc.cells)) {
+      const uv = cl.map(([s, t]) => [U(s), V(t)]);
+      for (const zn of zones) {
+        const cc = zn.reduce((poly, f) => (poly.length > 2 ? clipHalf(poly, f) : poly), uv);
+        if (cc.length > 2) cells.push(cc.map(([u, v]) => P(u, v)));
+      }
+    }
+    hatch(out, cells, 2);
+    const rg = sec.rings.find((q) => k * (q.s - sec.c) > 0);
+    if (rg) {
+      const [u, v] = MD(rg.s, rg.t);
+      out.push(`<circle cx="${r3(u)}" cy="${r3(v)}" r="${r3(DS * rg.r)}" fill="#000"/>`);
+    }
+    // Ölçüler
+    const gw = sec.ho - sec.hi;
+    const land = Math.abs(pEnd - wallOut);
+    const [xIn, yIn] = MD(wallIn, sec.T);
+    const [xOut, yOut] = MD(wallOut, sec.T);
+    const [xEnd, yEnd] = MD(pEnd, sec.T);
+    const [xBot, yBot] = MD(wallOut, sec.T - sec.depth);
+    const [x0f, y0f] = MD(pEnd, 0);
+    const [xd, yd] = P(0, V(sec.T + prot) - 2.5);
+    if (side) {
+      dimH(out, xIn, xOut, yd, yIn, gw, d2);
+      dimH(out, xOut, xEnd, yd, yIn, land, d2);
+      dimV(out, yEnd, yBot, xEnd + 5, [xEnd, xBot], sec.depth, d2);
+      dimV(out, yEnd, y0f, xEnd + 11, xEnd, sec.T, d2);
+    } else {
+      dimV(out, yIn, yOut, xd, xIn, gw, d2);
+      dimV(out, yOut, yEnd, xd, xIn, land, d2);
+      dimH(out, xEnd, xBot, yEnd + 5, [yEnd, yBot], sec.depth, d2);
+      dimH(out, xEnd, x0f, yEnd + 11, yEnd, sec.T, d2);
+    }
+    caption.forEach((c, i) => out.push(text(x0, y0 + capY + 3.2 * i, c, 2.2)));
+  };
+  // Kesitte detay işareti: kanal ile plaka kenarı arasını saran ince daire ve harf (yan vidalıda sağ üstte, üst/alt vidalıda sağ altta)
+  const mark = (out, M, sc, letter) => {
+    const [cx, cy] = M((wallIn + pEnd) / 2, (sec.T + prot) / 2);
+    const R = (sc / 2) * Math.max(Math.abs(pEnd - wallIn) + 1, sec.T + prot + 0.8);
+    const e = R * 0.71 + 1;
+    out.push(`<circle cx="${r3(cx)}" cy="${r3(cy)}" r="${r3(R)}" fill="none" stroke="#000" stroke-width="${STROKE_THIN}"/>`);
+    out.push(text(cx + e, side ? cy - e : cy + e + 2.4, letter, 2.8, { bold: true }));
+  };
+  return { DS, w, h, draw, mark };
+}
+
+/**
+ * Bir kapağın çizim bloğu ölçek sc'de: dış yüz görünüşü (plaka, kesikli iç ve dış kanal, delikler, kesit çizgisi) ve vidalardan
+ * geçen kesit (ISO 128 / ISO E: yan vidalıda kesit altta, üst/alt vidalıda sağda; kanallı iç yüz görünüşe bakar); yanında ya da
+ * altında kanal detayı (coverDetail; sığmazsa yok, kalınlık kesitte ölçülür). Görünüşte vida aralığı zinciri, toplam boy, dik
+ * yönde toplam ve delik çağrısı. draw(out, x, y, no, ls, ld): ls kesit, ld detay harfi.
+ */
+function coverBlock(cv, sc, sx) {
+  const b = cv.body;
+  const o = sx?.oring || null;
+  const cs = o?.cs ?? sx?.cordD ?? 0;
+  const sec = coverSection(b, cs);
+  const side = sec.alongA;
+  const sgn = cv.face === '+X' || cv.face === '-Y' ? 1 : -1;
+  const p = b.plate;
+  const fw = sc * p.L;
+  const fh = sc * p.W;
+  const prot = Math.max(0, cs - sec.depth);
+  const secD = sc * (sec.T + prot) + 4; // vida eksenleri iki yüzden 2 mm taşar
+  const nH = b.holes.length;
+  const h0 = b.holes[0];
+  const holeTxt = h0 ? `${nH} × Ø${d2(2 * h0.r)}${h0.csk ? `, havşa Ø${d2(h0.csk.dTop)} × 90°` : ''}` : '';
+  const textW = (str, size, f = 0.56) => str.length * size * f;
+  const holeW = textW(holeTxt, 2.2) + 4;
+  const titleOf = (no) => `PORT KAPAĞI ${no} — DIŞ YÜZ (${FACE_TR[cv.face] || cv.face} duvarı)`;
+  const mainW = Math.max(textW(titleOf(88), 2.6, 0.6),
+    side ? 10 + fw + Math.max(holeW, 8) : 14 + fw + Math.max(26, holeW + 4) + Math.max(secD + 6, 15));
+  const mainH = side ? 19 + fh + 12 + secD + 2 : 13 + fh + 10;
+  const sq = cs > 0 ? (cs - sec.depth) / cs : 0;
+  const caption = cs > 0
+    ? [o ? `O-ring ${d2(o.id)} × ${d2(o.cs)}${o.material ? ` ${o.material}` : ''} (serbest hâlde)` : `Ø${d2(cs)} kordon conta (serbest hâlde)`,
+      ...(sq > 0 ? [`takılıyken %${Math.round(sq * 100)} sıkışma`] : [])]
+    : [];
+  let det = null;
+  let below = false;
+  for (const [DS, pl] of DETAIL_OPTS) {
+    if (DS <= sc) continue;
+    const dd = coverDetail(sec, side, sgn, cs, caption, DS);
+    if (!dd) break;
+    if (pl === 'right' ? cvFits(mainW + 8 + dd.w, Math.max(mainH, dd.h)) : cvFits(Math.max(mainW, dd.w), mainH + 6 + dd.h)) {
+      det = dd;
+      below = pl === 'below';
+      break;
+    }
+  }
+  const w = !det ? mainW : below ? Math.max(mainW, det.w) : mainW + 8 + det.w;
+  const h = !det ? mainH : below ? mainH + 6 + det.h : Math.max(mainH, det.h);
+  const draw = (out, x, y, no, ls = 'A', ld = 'B') => {
+    const uMin = Math.min(sgn * (p.ac - p.L / 2), sgn * (p.ac + p.L / 2));
+    const zMax = p.zc + p.W / 2;
+    const fx0 = x + (side ? 10 : 14);
+    const fy0 = y + (side ? 19 : 13);
+    const PX = (a) => fx0 + sc * (sgn * a - uMin);
+    const PY = (z) => fy0 + sc * (zMax - z);
+    const fx1 = fx0 + fw;
+    const fy1 = fy0 + fh;
+    const cxp = PX(p.ac);
+    const cyp = PY(p.zc);
+    out.push(text(x, y + 2.6, titleOf(no), 2.6, { bold: true }));
+    // Dış yüz: plaka, kanal (iç yüzde: kesikli), delikler (havşa varsa dış çapı da)
+    out.push(`<path d="${rrPath(cxp, cyp, fw, fh, sc * p.r)}" fill="none" stroke="#000" stroke-width="${STROKE_VISIBLE}"/>`);
+    for (const q of [b.groove.outer, b.groove.inner]) {
+      out.push(`<path d="${rrPath(cxp, cyp, sc * q.L, sc * q.W, sc * q.r)}" fill="none" stroke="#000" stroke-width="${STROKE_THIN}" stroke-dasharray="1.2 0.8"/>`);
+    }
+    for (const hh of b.holes) {
+      const [hx, hy] = [PX(hh.a), PY(hh.z)];
+      out.push(`<circle cx="${r3(hx)}" cy="${r3(hy)}" r="${r3(sc * hh.r)}" fill="none" stroke="#000" stroke-width="${STROKE_VISIBLE}"/>`);
+      if (hh.csk) out.push(`<circle cx="${r3(hx)}" cy="${r3(hy)}" r="${r3((sc * hh.csk.dTop) / 2)}" fill="none" stroke="#000" stroke-width="${STROKE_VISIBLE}"/>`);
+      centerMark(out, hx, hy, sc * (hh.csk ? hh.csk.dTop / 2 : hh.r));
+    }
+    // Eksen çizgisi (kesit çizgisine dik olan) ve kesit çizgisi: ince zincir, uçları kalın, okları bakış yönünde (kesite doğru)
+    if (side) out.push(`<path d="M${r3(cxp)} ${r3(fy0 - 2.5)}V${r3(fy1 + 2.5)}" stroke="#000" stroke-width="0.13" ${CHAIN}/>`);
+    else out.push(`<path d="M${r3(fx0 - 2.5)} ${r3(cyp)}H${r3(fx1 + 2.5)}" stroke="#000" stroke-width="0.13" ${CHAIN}/>`);
+    const [cA, cB] = side ? [Math.min(PX(sec.p0), PX(sec.p1)) - 5, Math.max(PX(sec.p0), PX(sec.p1)) + 5] : [Math.min(PY(sec.p0), PY(sec.p1)) - 5, Math.max(PY(sec.p0), PY(sec.p1)) + 5];
+    const cut = side ? PY(sec.at) : PX(sec.at);
+    const P = (u, v) => (side ? [u, v] : [v, u]); // kesit çizgisi boyunca u, dik v
+    const seg = (u0, v0, u1, v1, wd, extra = '') => { const [a0, b0] = P(u0, v0); const [a1, b1] = P(u1, v1); return `<path d="M${r3(a0)} ${r3(b0)}L${r3(a1)} ${r3(b1)}" stroke="#000" stroke-width="${wd}" fill="none"${extra}/>`; };
+    out.push(seg(cA, cut, cB, cut, STROKE_THIN, ` ${CHAIN}`), seg(cA, cut, cA + 3, cut, 0.5), seg(cB - 3, cut, cB, cut, 0.5));
+    for (const [u, k] of [[cA + 1.5, -1], [cB - 1.5, 1]]) {
+      out.push(seg(u, cut, u, cut + 4, STROKE_THIN));
+      const [ax, ay] = P(u, cut + 4);
+      out.push(arrow(ax, ay, side ? 0 : 1, side ? 1 : 0));
+      const [lx, ly] = P(u + k * 2.4, cut + 3);
+      out.push(text(lx, ly + 1, ls, 2.8, { bold: true, anchor: 'middle' }));
+    }
+    // Ölçüler: vida aralığı zinciri (kenar – vida – … – kenar) ve toplam; dik yönde toplam
+    const chain = side ? [PX(sec.p0), PX(sec.p1), ...sec.holes.map((q) => PX(q.s))] : [PY(sec.p0), PY(sec.p1), ...sec.holes.map((q) => PY(q.s))];
+    chain.sort((u, v) => u - v);
+    for (let i = 0; i + 1 < chain.length; i++) {
+      if (chain[i + 1] - chain[i] < 1e-6) continue;
+      if (side) dimH(out, chain[i], chain[i + 1], fy0 - 5, fy0, (chain[i + 1] - chain[i]) / sc);
+      else dimV(out, chain[i], chain[i + 1], fx0 - 6, fx0, (chain[i + 1] - chain[i]) / sc);
+    }
+    if (side) {
+      dimH(out, fx0, fx1, fy0 - 11, fy0, p.L);
+      dimV(out, fy0, fy1, fx0 - 7, fx0, p.W);
+    } else {
+      dimV(out, fy0, fy1, fx0 - 12, fx0, p.W);
+      dimH(out, fx0, fx1, fy0 - 6, fy0, p.L);
+    }
+    // Delik çağrısı: sağ üstteki delikten plakanın sağ üst köşesinin dışına
+    if (h0) {
+      const hr = b.holes.reduce((m, q) => (PX(q.a) - PY(q.z) > PX(m.a) - PY(m.z) ? q : m), h0);
+      const [hx, hy] = [PX(hr.a), PY(hr.z)];
+      const rr = sc * (hr.csk ? hr.csk.dTop / 2 : hr.r);
+      out.push(line(hx + rr * 0.71, hy - rr * 0.71, fx1 + 2, fy0 - 2), `<circle cx="${r3(hx + rr * 0.71)}" cy="${r3(hy - rr * 0.71)}" r="0.35" fill="#000"/>`);
+      out.push(line(fx1 + 2, fy0 - 2, fx1 + 2 + holeW - 3, fy0 - 2), text(fx1 + 2.5, fy0 - 2.8, holeTxt, 2.2));
+    }
+    // Kesit
+    const secTop = side ? fy1 + 12 : Math.min(PY(sec.p0), PY(sec.p1));
+    const secLeft = side ? fx0 : fx1 + Math.max(26, holeW + 4);
+    const inner0 = (side ? secTop : secLeft) + 2 + sc * prot; // iç yüz (kanallı) kağıtta
+    const M = (s, t) => (side ? [PX(s), inner0 + sc * (sec.T - t)] : [inner0 + sc * (sec.T - t), PY(s)]);
+    out.push(text(side ? fx0 : secLeft, secTop - 3, `KESİT ${ls}–${ls}`, 2.6, { bold: true }));
+    const cells = [];
+    for (const pc of sec.pieces) {
+      const pts = pc.poly.map(([s, t]) => M(s, t));
+      out.push(`<path d="M${pts.map(([u, v]) => `${r3(u)} ${r3(v)}`).join('L')}Z" fill="none" stroke="#000" stroke-width="${STROKE_VISIBLE}" stroke-linejoin="round"/>`);
+      cells.push(...pc.cells.map((cl) => cl.map(([s, t]) => M(s, t))));
+    }
+    hatch(out, cells);
+    for (const rg of sec.rings) {
+      const [u, v] = M(rg.s, rg.t);
+      out.push(`<circle cx="${r3(u)}" cy="${r3(v)}" r="${r3(sc * rg.r)}" fill="#000"/>`);
+    }
+    for (const hh of sec.holes) {
+      const [u0, v0] = M(hh.s, sec.T + prot + 2 / sc);
+      const [u1, v1] = M(hh.s, -2 / sc);
+      out.push(`<path d="M${r3(u0)} ${r3(v0)}L${r3(u1)} ${r3(v1)}" stroke="#000" stroke-width="0.13" ${CHAIN}/>`);
+    }
+    if (det) {
+      det.mark(out, M, sc, ld);
+      det.draw(out, below ? x : x + mainW + 8, below ? y + mainH + 6 : y + Math.max(0, mainH - det.h), ld);
+    } else {
+      // Detay yoksa kalınlık kesitte
+      const sEnd = side ? (PX(sec.p1) > PX(sec.p0) ? sec.p1 : sec.p0) : PY(sec.p1) > PY(sec.p0) ? sec.p1 : sec.p0;
+      const [o0x, o0y] = M(sEnd, 0);
+      const [i0x, i0y] = M(sEnd, sec.T);
+      if (side) dimV(out, i0y, o0y, o0x + 6, o0x, sec.T);
+      else dimH(out, i0x, o0x, o0y + 6, o0y, sec.T);
+    }
+  };
+  return { w, h, draw };
+}
+
+/** Kapak bloklarının paftalara yerleşimi: hepsi tek paftaya ≥ 1:1 sığıyorsa en büyük ölçek, sığmıyorsa sırayla paftalara */
+function coverLayoutPages(d) {
+  const sxs = d.sealing?.covers || [];
+  const list = (d.geometry?.covers || []).map((cv, i) => ({ cv, no: i + 1, sx: { ...(sxs.find((x) => x.id === cv.id) || {}), cordD: d.sealing?.cord_d } }))
+    .filter((x) => x.cv.body);
+  if (!list.length) return null;
+  const gap = 8;
+  const fits = (blocks) => cvFits(Math.max(...blocks.map((q) => q.w)), blocks.reduce((a, q) => a + q.h, 0) + gap * (blocks.length - 1));
+  const blocksAt = (sc) => list.map((x) => ({ ...coverBlock(x.cv, sc, x.sx), ...x }));
+  for (const sc of COVER_SCALES.filter((v) => v >= 1)) {
+    const bl = blocksAt(sc);
+    if (fits(bl)) return { scale: sc, gap, pages: [bl] };
+  }
+  const sc = COVER_SCALES.find((v) => blocksAt(v).every((q) => fits([q]))) ?? COVER_SCALES[COVER_SCALES.length - 1];
+  const pages = [];
+  let cur = [];
+  for (const q of blocksAt(sc)) {
+    if (cur.length && !fits([...cur, q])) { pages.push(cur); cur = []; }
+    cur.push(q);
+  }
+  if (cur.length) pages.push(cur);
+  return { scale: sc, gap, pages };
+}
+
+/** "Port kapakları" paftaları (kapak başına dış yüz, kesit ve kanal detayı; kapak tablosu, notlar); kapak kutu kapağının malzemesinden */
+function coverSheets(ctx, plan, firstNo) {
+  const { design: d } = ctx;
+  const rules = ctx.lidRules || ctx.rules;
+  const dl = d.lidTolerance ? { ...d, tolerance: d.lidTolerance } : d;
+  const s = d.sealing;
+  const n = plan.pages.length;
+  const total = plan.pages.reduce((a, pg) => a + pg.length, 0);
+  return plan.pages.map((page, pi) => {
+    const out = [];
+    let y = CV_AREA.y;
+    page.forEach((q, i) => {
+      const L = (j) => CV_LETTERS[j % CV_LETTERS.length];
+      q.draw(out, CV_AREA.x, y, q.no, L(2 * i), L(2 * i + 1));
+      y += q.h + plan.gap;
+    });
+    const rows = page.map((q) => {
+      const b = q.cv.body;
+      const o = q.sx.oring;
+      const gw = (b.groove.outer.L - b.groove.inner.L) / 2;
+      return [String(q.no), FACE_TR[q.cv.face] || q.cv.face, `${d1(b.plate.L)} × ${d1(b.plate.W)} × ${d1(b.n1 - b.n0)}`,
+        `${d2(gw)} × ${d2(b.groove.n1 - b.groove.n0)}`, o ? `${d2(o.id)} × ${d2(o.cs)}${o.material ? ` ${o.material}` : ''}` : `Ø${d2(s?.cord_d || 0)} kordon`];
+    });
+    let ty = table(out, 194, 24, 'KAPAK TABLOSU', [
+      { label: 'No', w: 7 }, { label: 'Duvar', w: 10 }, { label: 'L × W × T', w: 25 }, { label: 'Kanal', w: 17 }, { label: 'O-ring', w: 32 },
+    ], rows) + 8;
+    const notesList = [toleranceNotes(rules, dl, 'lid')[0]];
+    for (const q of page) {
+      const fz = q.sx.fastener || {};
+      const o = q.sx.oring;
+      const ns = q.cv.screws?.length || q.cv.body.holes.length;
+      const w = fz.washer;
+      const gr = q.cv.body.groove;
+      const csq = o ? o.cs : s?.cord_d || 0;
+      const sq = csq > 0 ? Math.round(((csq - (gr.n1 - gr.n0)) / csq) * 100) : 0;
+      const ring = (o ? `O-ring ${d2(o.id)} × ${d2(o.cs)}${o.material ? ` ${o.material}` : ''} (iç duvara %${d1(o.stretch * 100)} gerili`
+        : `Ø${d2(csq)} silikon kordon, ${Math.ceil((q.sx.cordLength || 0) + 10)} mm (uçlar yapıştırılarak halka`) + (sq > 0 ? `, takılıyken %${sq} sıkışır)` : ')');
+      const radii = `plaka köşeleri R${d2(q.cv.body.plate.r)}, kanal köşeleri R${d2(gr.inner.r)} (iç) ve R${d2(gr.outer.r)} (dış)`;
+      const screw = fz.size ? `${ns} × ${fz.code ? `${fz.code} ` : ''}${fz.size}×${d1(fz.L)}${fz.material ? ` ${fz.material}` : ''}${fz.drive ? ` (${fz.drive})` : ''}` : '';
+      const seal = w ? `her vida başı altında ${fz.size} sızdırmazlık pulu (Ø${d2(w.d1)}/Ø${d2(w.d2)} × ${d2(w.s)})` : 'havşa başlı vida kapağa gömülür, havşaya sıvı sızdırmazlık';
+      const body = fz.kind === 'insert' && fz.insert ? `gövde duvarında ${ns} × ${fz.insert.id} ısıyla gömülen insert (delik Ø${d2(fz.insert.hole)})`
+        : fz.kind === 'tapped' ? `gövde duvarında ${fz.size} kılavuz (matkap Ø${d2(fz.wallHole)})` : '';
+      notesList.push(`Kapak ${q.no} (${q.cv.names}): ${[ring, screw && `${screw}; ${seal}`, body, radii].filter(Boolean).join('; ')}.`);
+    }
+    notesList.push('Kanal kapağın iç (duvara bakan) yüzündedir; O-ring kanalın iç duvarına oturur (dış basınçta doğru taraf). Kesitte ve detayda O-ring serbest hâlde çizilmiştir.');
+    notesList.push('Kapağın iç yüzü ve gövde duvarındaki oturma yüzü conta yüzeyidir: düz ve çiziksiz olmalı.');
+    if (s) notesList.push(`${s.label} yalnızca port kapakları takılı ve vidaları sıkılıyken geçerlidir.`);
+    notesList.push('Kapak gövde paftasındaki açıklığın üstüne oturur; delikler gövde duvarındaki burçlarla aynı eksendedir.');
+    if (rules.process === 'fdm') notesList.push('Baskı yönü: dış yüz tablaya, kanal yukarı (STL bu yöndedir).');
+    ty = fitNotes(out, 194, ty, 91, 'NOTLAR', notesList);
+    titleBlock(out, { ...ctx.info, material: ctx.info.lidMaterial || ctx.info.material, process: ctx.info.lidProcess || ctx.info.process },
+      total > 1 ? 'PORT KAPAKLARI' : 'PORT KAPAĞI', firstNo + pi, ctx.sheetCount || firstNo + pi, plan.scale);
+    return { title: n > 1 ? `Port kapakları ${pi + 1}/${n}` : 'Port kapakları', svg: sheetSvg(out), scale: plan.scale };
+  });
 }
 
 /* ---------- DFM İnceleme Raporu paftası (ctx.review, sözleşme C) ---------- */
@@ -845,7 +1338,7 @@ const STOP_TR = {
   converged: 'otomatik düzeltilebilecek bulgu kalmadı', 'needs-user': 'kalan bulgular kullanıcı kararı gerektiriyor',
   stalled: 'kalan düzeltmeler tasarımı iyileştirmedi', oscillation: 'düzeltmeler önceki bir duruma döndürdü', 'max-iter': 'yineleme sınırına ulaşıldı',
 };
-const PART_TR = { base: 'Gövde', lid: 'Kapak', clip: 'DIN klipsi', all: 'Genel' };
+const PART_TR = { base: 'Gövde', lid: 'Kapak', clip: 'DIN klipsi', cover: 'Port kapağı', coverSeal: 'Port kapağı', coverFix: 'Port kapağı', all: 'Genel' };
 // design.js PARAM_FIELDS etiketleriyle aynı (yalnızca değişiklik metni yoksa kullanılır)
 const PARAM_TR = { wall: 'Et kalınlığı', pcbClearance: 'PCB–duvar boşluğu', topClearance: 'Bileşen üstü boşluk', standoffHeight: 'PCB altı yükseklik', cornerRadius: 'İç köşe radyüsü' };
 const OP_TR = { '>=': '≥', '<=': '≤', '>': '>', '<': '<', '==': '=', '=': '=' };
@@ -1070,11 +1563,14 @@ function finishReview(ctx, report, firstNo) {
 
 export function buildSheets(ctx) {
   const withAsm = !!ctx.views.assembly?.iso;
-  const drawingCount = withAsm ? 3 : 2;
-  // ctx.review yoksa davranış öncekiyle aynı (2 ya da 3 pafta)
+  // Port kapağı varsa gövde ve kapaktan sonra "Port kapakları" paftası (gerekirse birden çok), sonra montaj
+  const covers = coverLayoutPages(ctx.design);
+  const nCov = covers ? covers.pages.length : 0;
+  const drawingCount = 2 + nCov + (withAsm ? 1 : 0);
+  // ctx.review yoksa davranış öncekiyle aynı (2 ya da 3 pafta, kapaklıda kapak paftaları kadar fazla)
   const report = ctx.review ? layoutReview(ctx) : null;
   ctx.sheetCount = drawingCount + (report ? report.pages.length : 0);
-  const sheets = [baseSheet(ctx), lidSheet(ctx), ...(withAsm ? [assemblySheet(ctx)] : [])];
+  const sheets = [baseSheet(ctx), lidSheet(ctx), ...(covers ? coverSheets(ctx, covers, 3) : []), ...(withAsm ? [assemblySheet(ctx, 3 + nCov)] : [])];
   if (report) sheets.push(...finishReview(ctx, report, drawingCount + 1));
   return sheets;
 }

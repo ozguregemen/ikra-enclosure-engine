@@ -5,14 +5,17 @@
  *
  * İlkel tipler (eksen yönü dir, başlangıç noktası p, boy h):
  *   cyl  { p, dir, h, r, rIn? }            silindir (rIn: delikli)
- *   cone { p, h, r0, r1 }                  düşey kesik koni (p alt merkez, r0 alt, r1 üst yarıçap)
+ *   cone { p, dir?, h, r0, r1 }            kesik koni: p başlangıç merkezi (r0 yarıçap), p + dir·h bitiş (r1); dir verilmezse
+ *                                          düşey (+Z: p alt merkez, r0 alt, r1 üst yarıçap)
  *   hex  { p, dir, h, af, rIn? }           altıgen prizma (eksen X, Y ya da Z boyunca)
  *   box  { min, max }                      kutu (kare somun)
- *   oring { c, L, W, r, cs }               yüz contası halkası: kesiti cs çaplı daire, orta çizgisi c merkezli, XY düzleminde
- *                                          L × W boyutlu, r radyüslü yuvarlatılmış dikdörtgen (c[2]: tüp merkezinin yüksekliği)
+ *   oring { c, L, W, r, cs, plane? }       yüz contası halkası: kesiti cs çaplı daire, orta çizgisi c merkezli, XY düzleminde
+ *                                          L × W boyutlu, r radyüslü yuvarlatılmış dikdörtgen (c[2]: tüp merkezinin yüksekliği).
+ *                                          plane { axis, n }: duvar düzleminde (port kapağı); halka axis eksenine dik, L duvar
+ *                                          boyunca, W düşeyde; tüp merkezi axis ekseninde n (= c[axis])
  */
 
-import { sealRingOf } from './oring.js';
+import { sealRingOf, coverRingsOf } from './oring.js';
 
 const add3 = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 const UP = [0, 0, 1];
@@ -29,6 +32,22 @@ export function assemblyLift(part, explode) {
   if (part === 'clip') return -Math.max(15, explode * 0.9);
   if (part === 'seal') return explode / 2;
   return 0;
+}
+
+/** Duvarın dış normali (port kapağı yüzü) */
+const FACE_N = { '+X': [1, 0, 0], '-X': [-1, 0, 0], '+Y': [0, 1, 0], '-Y': [0, -1, 0] };
+const COVER_MOVE = { cover: 1, coverSeal: 0.5, coverFix: 1.6 };
+
+/**
+ * Patlatılmış montaj kaydırması [dx, dy, dz] (montaj paftası ve cad-worker explodedAssembly aynı değeri kullanır): port kapağı
+ * duvarın dış normali (face) boyunca e, kapak O-ring'i e/2 (duvarla kapağın arasında), kapak vidaları ve pulları 1,6e (kapağın
+ * dışında); öteki parçalar düşey (assemblyLift).
+ */
+export function assemblyMove(part, explode, face) {
+  const n = FACE_N[face];
+  const k = COVER_MOVE[part];
+  if (n && k !== undefined) return n.map((v) => (v ? v * k * explode : 0));
+  return [0, 0, assemblyLift(part, explode)];
 }
 const finishColor = (f) => ({ brass: COLOR.brass, black: COLOR.black, nylon: COLOR.nylon }[f] || COLOR.steel);
 const fmt = (v) => String(Math.round(v * 100) / 100).replace('.', ',');
@@ -66,10 +85,69 @@ function screwPrims(s, z, down = true) {
   ];
 }
 
+const neg = (v) => v.map((x) => (x ? -x : 0));
+
+/** Duvardaki vida (port kapağı): baş dışa (out), gövde içe; p0 başın oturduğu nokta. Havşa başta baş p0'ın içindedir. */
+function screwPrimsOut(s, p0, out) {
+  const inw = neg(out);
+  const L = s.length || 0;
+  const k = s.head_h || 0.6 * s.d;
+  const dk = s.head_d_actual || s.head_d || 1.8 * s.d;
+  if (s.head === 'countersunk') {
+    const pk = add3(p0, inw, k);
+    const prims = [
+      { k: 'cone', p: pk, dir: out, h: k, r0: s.d / 2, r1: dk / 2 },
+      { k: 'cyl', p: pk, dir: inw, h: Math.max(L - k, 0.1), r: s.d / 2 },
+    ];
+    const f = s.head_f || 0;
+    if (f > 0) prims.push({ k: 'cone', p: p0, dir: out, h: f, r0: dk / 2, r1: 0.6 * (dk / 2) });
+    return prims;
+  }
+  return [
+    { k: 'cyl', p: p0, dir: out, h: k, r: dk / 2 },
+    { k: 'cyl', p: p0, dir: inw, h: Math.max(L, 0.1), r: s.d / 2 },
+  ];
+}
+
+/**
+ * Port kapaklarının montaj elemanlarının yerleşimi (3B görünüm ve montaj aynı yerleşimi kullanır), d.geometry.covers sırasıyla:
+ * { id, no, face, out (duvarın dış normali), names, oring (seçilen ölçü) | null, ring (oring.js coverRingsOf) | null,
+ *   screws: [{ p (başın oturduğu nokta), screw (vida kaydı, d.screws biçiminde), washer: { p, d1, d2, s } | null }],
+ *   inserts: [{ p (burcun dış yüzü, oturma düzleminde), id, kind, L, dOut, d2, dIn, P }] }.
+ * Sızdırmazlık pulu kapağın dış yüzüne, baş pulun üstüne oturur; havşa başlı vidada pul yoktur, baş kapağın havşasına gömülür
+ * (dış yüzle aynı düzlemde). Burç duvarın dış yüzünden içe doğrudur; kılavuzlu gövdede burç yoktur.
+ */
+export function coverParts(d) {
+  const sc = d?.sealing?.covers || [];
+  const rings = coverRingsOf(d);
+  return (d?.geometry?.covers || []).map((cv, i) => {
+    const s = sc.find((c) => c.id === cv.id) || {};
+    const fs = s.fastener || {};
+    const out = [0, 0, 0];
+    out[cv.axis] = cv.dir;
+    const at = (a, z, off) => {
+      const q = [0, 0, 0];
+      q[cv.along] = a;
+      q[2] = z;
+      q[cv.axis] = cv.seat + cv.dir * off;
+      return q;
+    };
+    const sw = fs.screw || null;
+    const w = sw ? fs.washer || null : null;
+    const ins = sw && fs.kind === 'insert' && fs.insert ? fs.insert : null;
+    return {
+      id: cv.id, no: i + 1, face: cv.face, out, names: cv.names, oring: s.oring || null, ring: rings[i],
+      screws: sw ? cv.screws.map((q) => ({ p: at(q.a, q.z, cv.T + (w ? w.s : 0)), screw: sw, washer: w ? { p: at(q.a, q.z, cv.T), d1: w.d1, d2: w.d2, s: w.s } : null })) : [],
+      inserts: ins ? cv.screws.map((q) => ({ p: at(q.a, q.z, 0), id: ins.id, kind: 'heatset', L: ins.L, dOut: ins.d1, d2: ins.d2, dIn: fs.d, P: sw.P ?? null })) : [],
+    };
+  });
+}
+
 /**
  * d: computeDesign() sonucu, boardTop: PCB üst yüzü
- * Dönüş: [{ name, part: 'base'|'lid'|'clip'|'seal', color, prims }]  (clip: DIN ray klipsiyle birlikte hareket eder;
- * seal: kanaldaki O-ring, patlatmada gövdeyle kapağın arasında)
+ * Dönüş: [{ name, part: 'base'|'lid'|'clip'|'seal'|'coverSeal'|'coverFix', face?, color, prims }]  (clip: DIN ray klipsiyle
+ * birlikte hareket eder; seal: kanaldaki O-ring, patlatmada gövdeyle kapağın arasında; coverSeal ve coverFix: port kapağının
+ * O-ring'i ile vidaları ve pulları, face duvarının normali boyunca ayrılır, assemblyMove)
  */
 export function assemblyItems(d, boardTop) {
   const items = [];
@@ -179,6 +257,30 @@ export function assemblyItems(d, boardTop) {
       name = 'Özel panel elemanı';
     }
     items.push({ name: `${name} #${++k}`, part: v.part, color, prims });
+  }
+  // Port kapakları: O-ring'i (kanalda, duvar düzleminde), vidaları ve sızdırmazlık pulları (yatay); burçlar gövdede
+  for (const c of coverParts(d)) {
+    const tag = `port kapağı ${c.no}`;
+    if (c.ring) {
+      const o = c.oring;
+      items.push({ name: `Port kapağı ${c.no} O-ring ${fmt(o.id)}x${fmt(o.cs)}${o.material ? ' ' + o.material : ''}`, part: 'coverSeal', face: c.face,
+        color: c.ring.materialId === 'vmq' ? COLOR.silicone : COLOR.rubber,
+        prims: [{ k: 'oring', c: [c.ring.cx, c.ring.cy, c.ring.z], L: c.ring.L, W: c.ring.W, r: c.ring.r, cs: c.ring.cs, plane: { ...c.ring.plane } }] });
+    }
+    c.screws.forEach((q, j) => {
+      const s = q.screw;
+      items.push({ name: `${s.code ? s.code + ' ' : ''}${s.size}x${fmt(s.length)} ${tag} #${j + 1}`, part: 'coverFix', face: c.face,
+        color: finishColor(s.material?.finish), prims: screwPrimsOut(s, q.p, c.out) });
+      if (q.washer) {
+        const w = q.washer;
+        items.push({ name: `Sızdırmazlık pulu ${s.size} ${tag} #${j + 1}`, part: 'coverFix', face: c.face, color: COLOR.rubber,
+          prims: [{ k: 'cyl', p: w.p, dir: c.out, h: w.s, r: w.d2 / 2, rIn: w.d1 / 2 }] });
+      }
+    });
+    c.inserts.forEach((b, j) => {
+      items.push({ name: `Insert ${b.id} ${tag} #${j + 1}`, part: 'base', face: c.face, color: COLOR.brass,
+        prims: [{ k: 'cyl', p: b.p, dir: neg(c.out), h: b.L, r: b.dOut / 2, rIn: b.dIn / 2 }] });
+    });
   }
   return items;
 }

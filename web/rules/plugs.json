@@ -1,0 +1,14 @@
+{
+  "aciklama": "Karşı fiş gövdesi zarfları (mm). Konnektör ön yüzü duvarın 1,5 mm'den fazla içinde kaldığında açıklık fiş gövdesine göre açılır (ipport.js plugEnvelope). Yalnızca kaynağı olan tipler bulunur. reach_max: fiş gövdesinin kavranabileceği en büyük derinlik; varsayımdır (V), yayımlanmış kaynak yok.",
+  "reach_max": 5,
+  "types": [
+    {
+      "id": "usb-c",
+      "label": "USB Type-C fiş gövdesi",
+      "match": "type-?c([^a-z]|$)|usb[_-]?c([^a-z]|$)",
+      "w": 12.35,
+      "h": 6.5,
+      "source": "USB-IF, USB Type-C Connectors and Cable Assemblies Compliance Document rev 1.2 / 2.0: fiş gövdesi (overmold) en çok 12,35 × 6,5 mm"
+    }
+  ]
+}

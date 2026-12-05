@@ -337,11 +337,13 @@ export class Viewer {
   }
 
   /**
-   * meshes: { base: {position, normal, index}, lid: {...}, clip?: {...} } — cad-worker çıktısı (clip: DIN ray klipsi)
-   * screws: [{x, y, z (baş alt yüzü), d, headD, headH, length, lid}] — yalnızca görsel
+   * meshes: { base: {position, normal, index}, lid: {...}, clip?: {...}, covers?: [{...}] } — cad-worker çıktısı (clip: DIN ray
+   * klipsi; covers: port kapağı gövdeleri, tasarımın geometry.covers sırasıyla)
+   * screws: [{x, y, z (baş alt yüzü), d, headD, headH, length, lid}] — yalnızca görsel; covers: port kapağı elemanları (setFasteners)
    */
-  setEnclosure(meshes, { screws = [], inserts = [], panel = [], seal = null } = {}) {
+  setEnclosure(meshes, { screws = [], inserts = [], panel = [], seal = null, covers = [] } = {}) {
     this.clearEnclosure();
+    this._coverMeshes = meshes.covers || [];
     // Patlat açıkken gelen yeni model doğrudan patlatılmış durur (geçiş yalnızca düğmeyle)
     this.explodeT = this.encOpts.exploded ? 1 : 0;
     this.enclosure = {};
@@ -363,15 +365,18 @@ export class Viewer {
       this.enclosureGroup.add(holder);
       this.enclosure[key] = holder;
     }
-    this.setFasteners({ screws, inserts, panel, seal });
+    this.setFasteners({ screws, inserts, panel, seal, covers });
   }
 
   /**
    * Muhafazadaki bağlantı ve panel elemanlarını (yalnızca görsel) yeniden kurar; muhafaza ağları ve görünüm korunur.
    * Katı model güncelken geometriyi değiştirmeyen seçimler (vida tipi, yıldız izi, malzeme, takılı pul) böyle yansır.
    * seal: kanaldaki O-ring (oring.js oringRing + materialId) ya da null.
+   * covers: port kapakları [{ dir (duvarın dış normali), ring (buildOring girdisi, plane'li) | null, screws: [{ ...buildScrew
+   * girdisi, p (baş oturma noktası), washer: { p, d1, d2, s } | null }], inserts: [{ ...buildInsert girdisi, p }] }]; kapak
+   * gövdesi setEnclosure'daki meshes.covers'tan (aynı sıra).
    */
-  setFasteners({ screws = [], inserts = [], panel = [], seal = null } = {}) {
+  setFasteners({ screws = [], inserts = [], panel = [], seal = null, covers = [] } = {}) {
     if (!this.enclosure) return;
     for (const o of this._fastenerObjs || []) {
       o.parent?.remove(o);
@@ -380,7 +385,7 @@ export class Viewer {
     this._fastenerObjs = [];
     const holders = [this.enclosure.base, this.enclosure.lid].filter(Boolean);
     const before = new Map(holders.map((h) => [h, h.children.length]));
-    this.addFasteners({ screws, inserts, panel, seal });
+    this.addFasteners({ screws, inserts, panel, seal, covers });
     for (const h of holders) this._fastenerObjs.push(...h.children.slice(before.get(h)));
     this.layoutExplode();
     this.applyEnclosureOptions();
@@ -392,7 +397,7 @@ export class Viewer {
    * Bağlantı ve panel elemanları (yalnızca görsel). Her nesne patlatma katmanıyla etiketlenir (userData.ex, explode.js) ve
    * toplu hâldeki konumu saklanır (userData.rest; tutucuya göre).
    */
-  addFasteners({ screws, inserts, panel, seal = null }) {
+  addFasteners({ screws, inserts, panel, seal = null, covers = [] }) {
     // Vidalar ve dişli burçlar: diş helisi, oyulmuş tahrik izi, tırtıllı insert, tel Helicoil (yalnızca görsel)
     const mats = this.fastenerMaterials();
     const tag = (o, layer, extra = {}) => {
@@ -465,6 +470,50 @@ export class Viewer {
     }
     // O-ring gövdedeki kanalda durur; patlatmada kart vidalarından sonra, kapaktan önce ayrılır (explode.js)
     if (seal && this.enclosure.base) this.enclosure.base.add(tag(buildOring(seal, mats), 'seal'));
+    // Port kapakları gövde tutucusunda (gövdeyle görünür): kapak gövdesi kapak malzemesiyle (Şeffaflaştır kutununki gibi);
+    // kapak, O-ring'i, vidaları ve sızdırmazlık pulları duvar normali boyunca dışa ayrılır (explode.js); burçlar duvarda kalır
+    const base = this.enclosure.base;
+    covers.forEach((cv, i) => {
+      if (!base) return;
+      const out = new THREE.Vector3(...cv.dir);
+      const ex = { dir: [...cv.dir] };
+      const turn = (o) => { o.quaternion.setFromUnitVectors(zAxis, out); return o; };
+      const m = (this._coverMeshes || [])[i];
+      if (m) {
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(m.position, 3));
+        geometry.setAttribute('normal', new THREE.BufferAttribute(m.normal, 3));
+        geometry.setIndex(new THREE.BufferAttribute(m.index, 1));
+        const pm = this.partMaterials('lid');
+        const mesh = new THREE.Mesh(geometry, pm.mesh);
+        mesh.userData.encPart = 'cover';
+        mesh.userData.matKey = 'lid';
+        mesh.userData.baseMaterial = pm.mesh;
+        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 25), pm.edge);
+        edges.userData.encEdge = 'cover';
+        edges.userData.matKey = 'lid';
+        const g = new THREE.Group();
+        g.add(mesh, edges);
+        base.add(tag(g, 'cover', ex));
+      }
+      if (cv.ring) base.add(tag(buildOring(cv.ring, mats), 'coverSeal', ex));
+      for (const s of cv.screws || []) {
+        if (s.washer) {
+          const w = turn(buildWasher({ kind: 'flat', d1: s.washer.d1, d2: s.washer.d2, s: s.washer.s }, mats));
+          w.traverse((c) => { if (c.isMesh) c.material = mats.rubber; });
+          w.position.set(...s.washer.p);
+          base.add(tag(w, 'coverFix', ex));
+        }
+        const g = turn(buildScrew(s, mats));
+        g.position.set(...s.p);
+        base.add(tag(g, 'coverFix', ex));
+      }
+      for (const b of cv.inserts || []) {
+        const g = turn(buildInsert(b, mats));
+        g.position.set(...b.p);
+        base.add(tag(g, 'wallInsert'));
+      }
+    });
   }
 
   /**
@@ -519,8 +568,9 @@ export class Viewer {
     const axial = new Map();
     for (const it of items) {
       if (typeof it.id !== 'number') continue;
-      // O-ring'in patlatma çizgisi yok: halka merkezinden çıkan çizgi kartın içinden geçerdi
-      if (it.layer === 'seal') continue;
+      // O-ring'in patlatma çizgisi yok: halka merkezinden çıkan çizgi kartın içinden geçerdi. Port kapağının ve O-ring'inin de
+      // yok (açıklığın içinden geçerdi); kapağın ekseni vidaların çizgileriyle görünür.
+      if (it.layer === 'seal' || it.layer === 'cover' || it.layer === 'coverSeal') continue;
       const o = objs[it.id];
       const part = o.parent === this.enclosure.lid ? 'lid' : 'base';
       const d = res.offsets.get(it.id) || ZERO3;
@@ -691,25 +741,29 @@ export class Viewer {
     return this.appMats[key === 'clip' ? 'base' : key] || { mesh: this.enclosureMaterial, edge: this.enclosureEdgeMaterial };
   }
 
-  /** Görünüm değişince muhafaza ağlarının malzemesini yeniler; "Göster" vurgusu sürüyorsa vurgu korunur */
+  /**
+   * Görünüm değişince muhafaza ağlarının malzemesini yeniler; "Göster" vurgusu sürüyorsa vurgu korunur. Port kapağı gövdesi gövde
+   * tutucusundadır ama kapak malzemesiyle çizilir (userData.matKey).
+   */
   applyPartMaterials() {
     if (!this.enclosure) return;
     for (const [key, holder] of Object.entries(this.enclosure)) {
-      const mats = this.partMaterials(key);
-      for (const c of holder.children) {
+      holder.traverse((c) => {
         if (c.userData.encPart) {
+          const mats = this.partMaterials(c.userData.matKey || key);
           c.userData.baseMaterial = mats.mesh;
           if (c.material !== this.focusMaterial) c.material = mats.mesh;
         } else if (c.userData.encEdge) {
-          c.material = mats.edge;
+          c.material = this.partMaterials(c.userData.matKey || key).edge;
         }
-      }
+      });
     }
   }
 
   clearEnclosure() {
     this.focusedPart = null;
     this._fastenerObjs = [];
+    this._coverMeshes = [];
     this._explodeAnim = null;
     this.explode = null;
     this.clearTrails();

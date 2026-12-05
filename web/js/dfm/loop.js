@@ -7,8 +7,8 @@
  *    yuvarlanmış, BOUNDS üst sınırının altında) uygulanır. Toplu geçişte anahtar başına en fazla bir düzeltme (en büyük
  *    artış, eşitlikte kural önceliği); bağımlı parametreler aynı geçişte birlikte değiştirilmez (DOWNSTREAM: et kalınlığı
  *    değişirse diğerleri, üst boşluk değişirse PCB altı yükseklik sonraki geçişe kalır).
- * 4) Kabul: geçiş yalnızca puan (1e6·hata + 1e3·uyarı + otomatik düzeltmesi kalan bilgi sayısı) kesin olarak düşerse
- *    kabul edilir. Toplu geçiş düşürmezse adaylar tek tek denenir (önem, öncelik, parametre sırası, büyükten küçüğe hedef;
+ * 4) Kabul: geçiş yalnızca puan (1e6·hata + 1e5·kullanıcı kararı isteyen fiş hatası (SOFT_ERRORS) + 1e3·uyarı +
+ *    otomatik düzeltmesi kalan bilgi sayısı) kesin olarak düşerse kabul edilir. Toplu geçiş düşürmezse adaylar tek tek denenir (önem, öncelik, parametre sırası, büyükten küçüğe hedef;
  *    aynı anahtarın başka kurallardan gelen küçük hedefleri de aday). Reddedilen (kural, anahtar, hedef) üçlüleri
  *    yasaklanır (tabu) ve döngü kalan adaylarla sürer.
  * 5) Bedavacı ayıklama: kabul edilen toplu geçişte kendi bulgusu iyileşmeyen ve çıkarıldığında puanı bozmayan
@@ -67,11 +67,18 @@ export function baseParams(analysis, rules) {
   };
 }
 
+/**
+ * Kullanıcı kararı isteyen, ölçüye bağlı ortaya çıkan hatalar (fişin takılması: fiş ölçüsü bilinmiyor, fiş yetişmiyor).
+ * Döngü bunları sayısal düzeltmeyle gideremez; zorunlu bir ölçü düzeltmesini (ör. IP-RIM et kalınlığı) "yeni hata çıktı"
+ * diye engellemesinler diye puanda gerçek hatanın altında, uyarının üstünde sayılırlar. Kullanıcıya ve Anında aramaya yine hatadır.
+ */
+const SOFT_ERRORS = new Set(['PORT-PLUG', 'PORT-PLUG-REACH']);
+
 function scoreOf(findings) {
   let s = 0;
   for (const fd of findings) {
     if (fd.waived) continue;
-    if (fd.level === 'error') s += 1e6;
+    if (fd.level === 'error') s += SOFT_ERRORS.has(fd.rule) ? 1e5 : 1e6;
     else if (fd.level === 'warn') s += 1e3;
     else if (fd.level === 'info' && fd.fixAuto) s += 1;
   }
@@ -171,7 +178,7 @@ function optionsKey(o) {
     tempMax: o.tempMax ?? null,
   };
   const tb = o.toolbox || {};
-  const big = [idOf(o.fasteners), ...['types', 'inserts', 'washers', 'nuts', 'standoffs', 'panel', 'materials'].map((k) => listKey(tb[k])), idOf(tb.model), idOf(o.orings)].join('|');
+  const big = [idOf(o.fasteners), ...['types', 'inserts', 'washers', 'nuts', 'standoffs', 'panel', 'materials'].map((k) => listKey(tb[k])), idOf(tb.model), idOf(o.orings), idOf(o.plugs)].join('|');
   const key = `${JSON.stringify(small)}|${big}`;
   optKeyCache.set(o, key);
   return key;

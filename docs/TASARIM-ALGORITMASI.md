@@ -128,7 +128,7 @@ Yırtılan parametre kural dosyasındaki önerilen değerle başlar. Doğrulama 
 
 ### 6.1 Kural kataloğu
 
-Tasarım bilgisi koddan ayrı, bildirimsel bir katalogda tutulur; üretici ve inceleyici aynı kataloğu okur [A1]. Katalogda 139 kural vardır. Her kuralın kimliği, Türkçe başlığı, kategorisi, geçerli süreçleri, varsayılan seviyesi, **nedeni** (ihlal edilirse ne olur), kaynakları, güveni (yüksek/orta/düşük) ve önceliği (küçük sayı döngüde önce denenir) vardır. Önekler aileyi gösterir: GEN genel, REQ gereksinim, FDM, CNC, INJ süreç, PORT port açıklığı, LID kapak, FAS bağlantı elemanı, MNT kutunun sabitlenmesi, PNL panel elemanı, EDGE kart kenarı tutucu, IP sızdırmazlık, RF anten, GEO katı model. Kategoriler: genel, surec, port, kapak, baglanti, montaj, panel, ip, rf, geometri. Kataloğa bağlı olmayan bir bulgu `uncatalogued` işaretini alır. İlkeler:
+Tasarım bilgisi koddan ayrı, bildirimsel bir katalogda tutulur; üretici ve inceleyici aynı kataloğu okur [A1]. Katalogda 144 kural vardır. Her kuralın kimliği, Türkçe başlığı, kategorisi, geçerli süreçleri, varsayılan seviyesi, **nedeni** (ihlal edilirse ne olur), kaynakları, güveni (yüksek/orta/düşük) ve önceliği (küçük sayı döngüde önce denenir) vardır. Önekler aileyi gösterir: GEN genel, REQ gereksinim, FDM, CNC, INJ süreç, PORT port açıklığı, LID kapak, FAS bağlantı elemanı, MNT kutunun sabitlenmesi, PNL panel elemanı, EDGE kart kenarı tutucu, IP sızdırmazlık, RF anten, GEO katı model. Kategoriler: genel, surec, port, kapak, baglanti, montaj, panel, ip, rf, geometri. Kataloğa bağlı olmayan bir bulgu `uncatalogued` işaretini alır. İlkeler:
 
 - **En özgül kural kazanır:** kullanıcı kilidi > malzeme > süreç > genel varsayılan [A1, A2].
 - **Düşük güvenli kural engelleyici değildir.** Katalogda düşük güvenli hiçbir kural hata seviyesinde tanımlı değildir; otomatik bir uyarı parçanın yapılamayacağının kanıtı değildir [A14]. Hata seviyesindeki kurallar doğrulanmış bir eşiğe, modelden ölçülen bir geometrik çakışmaya (ör. GEN-STANDOFF-BELOW, FAS-COLLIDE, PORT-CROSS-CLOSED), eksik ya da geçersiz veriye (GEN-INPUT, FAS-TYPE-SIZE, MNT-DATA) ya da kullanıcının açık gereksinimine (REQ-TEMP) dayanır; kontrol edilmemiş kaynaklar bu kurallarda yalnızca bağlam verir.
@@ -160,6 +160,12 @@ Seçilmiş kurallar (tam liste `catalog.js`):
 | IP-CLAMP-PITCH | Conta boyunca en büyük sıkıştırma aralığı ≤ `max_clamp_pitch` (düşük güven) | [M3], [M1]; sayılar kurum varsayılanı | öneri: köşe vidaları |
 | IP-ORING | Standart metrik O-ring: iç duvara oturan halka, ISO 3601-1 B iç çap toleransının büyük ucunda bile gerilme ≥ 0, anma gerilmesi ≤ `max_stretch` (varsayılan %5; §9.2); uygun ölçü yoksa kordon yedek yolu, uyarı | [M1], [M31], [M33] | yok (ölçü tablosu ya da kutu ölçüsü) |
 | IP-ORING-MAT | O-ring malzemesi: dış ortama dayanıklı ve en yüksek çalışma sıcaklığını karşılayan ilk malzeme; hiçbiri uymazsa uyarı | [M32] | yok |
+| IP-PORT-SEAL | IP'de sızdırmazlık yolu "açık" olan port hata (§9.2, IP portları) | [N6], [M2] | öneri: vidalı kapak; varsayılan yol panel ya da rakorsa o |
+| IP-PORT-PANEL | Panel ve rakor yolunda duvara eklenen parça ve iç bağlantısı (bilgi); kütüphanede karşılığı olmayan panel yolunda hata | [M35], [M22], [N6] | öneri: panel deliği verisi ("Veri gir"), vidalı kapak |
+| PORT-PLUG | IP'de kapaklı portta ön yüz > 1,5 mm içeride ve karşı fiş zarfı bilinmiyor | [M36], [M20] | öneri: fiş ölçüsü (kullanıcı) |
+| PORT-PLUG-REACH | Zarfa göre açılan açıklıkta ön yüz derinliği > `reach_max` (5 mm, V); IP'de hata, değilse uyarı | [M36], [M20]; 5 mm (V) | öneri: köşe payı ekseni; IP'de sızdırmazlık yolu (kullanıcı) |
+| IP-COVER-FIT | Port kapağı ve iki vidası duvar yüzüne, kanal etine, öteki açıklık ve parçalara çarpmadan yerleşmeli; vida bağlantısı ete sığmalı | [M31], [F17], [C21]; kanal–vida eti [M37] (V) | öneri: üst boşluk (uygulanabiliyorsa) |
+| IP-COVER-ORING | Port kapağı kanalına uygun standart O-ring yoksa kordon kalır, uyarı | [M1], [M31], [M33] | yok |
 | LID-TUBE-WALL | Duvara kapak boşluğundan yakın boru/yastık kırpılır; düzleşen yüzde kalan et < kapak `min_wall` uyarı | [K4], [K1], [F5] | öneri: deliği kullanmama |
 | RF-KEEPOUT-METAL | Anten çevresinde 15 mm içinde metal vida, insert, aralayıcı, somun, tabandaki montaj vidası, DIN rayı | [R1], [R3], [R14] | öneri: plastik vida (en yakın metal parça vidaysa), en yakın metal parçanın deliğini kullanmama (ayrı seçenekler) |
 | RF-METAL-BODY | İletken gövdede iç anten | [R8], [R14], [R4] ○ | öneri: panel SMA |
@@ -335,9 +341,10 @@ Sorun satırında düzeltmenin ilk seçeneği ve "Göster" bulunur; düzeltmesi 
 | Kulak sayısı, montaj vidası (V2.7) | o anki sabitleme seçimi (yeni kartta 4 kulak, M4) | `mountCount`, `mountSize`; yalnızca bir kural uyarısının düzeltmesi önerirse |
 | Freze çapı (CNC) | kural dosyası değeri | `toolDiameter`; elle yazılmışsa değişmez |
 | Port biçimi; kapalı bırakılmış ama duvardan geçen port | otomatik | `portStyle`; `portEnable` (PORT-CROSS-CLOSED hatası) |
+| Açıklığın karşı fiş zarfına göre açılması; duvarı geçen kapaklı konnektörün kutunun içine alınması (V2.9) | konnektör kesiti; duvarı geçer | `portPlug` (PORT-RECESS önerisi, IP dışında); `portEnclose` (PORT-INSERT önerisi, IP'de) |
 | Döngünün uygulamadığı sayısal öneri (`auto: false`, ör. CNC-CORNER-DEPTH radyüsü) | — | kilitli değer olarak; kullanıcının kilitlediği ölçüye dokunulmaz |
 
-Korunanlar: süreç ve malzeme, kapak malzemesi, IP seviyesi, sıcaklık gereksinimi, kutunun sabitlenme tipi (kulak, tabandan vida, DIN ray, serbest), panel elemanları, toleranslar, kullanıcının kilitlediği ölçüler, elle yazılmış freze çapı, port girdileri (ek pay, fiş gövdesi ve kayması, elle açıklık, açık/kapalı) ve muafiyetler; muaf bulgu açık sayılmaz. Ölçü ya da gereksinim isteyen düzeltmeler (fiş ölçüsü `portEdit`, panel elemanı `panelAdd`, malzeme, sabitleme tipi) kullanıcıya kalır.
+Korunanlar: süreç ve malzeme, kapak malzemesi, IP seviyesi, sıcaklık gereksinimi, kutunun sabitlenme tipi (kulak, tabandan vida, DIN ray, serbest), panel elemanları, toleranslar, kullanıcının kilitlediği ölçüler, elle yazılmış freze çapı, port girdileri (ek pay, fiş gövdesi ve kayması, elle açıklık, açık/kapalı), IP'de port sızdırmazlık yolları ve panel/rakor ayarları (V2.9) ve muafiyetler; muaf bulgu açık sayılmaz. Ölçü ya da gereksinim isteyen düzeltmeler (fiş ölçüsü ve panel deliği verisi `portEdit`, panel elemanı `panelAdd`, malzeme, sabitleme tipi) ve sızdırmazlık yolu (`portSeal`; yol bir ürün kararıdır) kullanıcıya kalır. Raporun alt satırı korunan sızdırmazlık yollarını port adlarıyla yazar.
 
 Kulak sayısı (`mountCount`) ve montaj vidası (`mountSize`) o anki seçimden başlar; aday tasarımda `null`, seçimin korunması demektir. İkisi de ancak bir uyarının düzeltmesiyle değişir; yeni bir boyutlandırma sezgisi yoktur:
 
@@ -477,7 +484,9 @@ Tablo [K5] ✓, 25,4 mm başına ~1° [K5] ✓, 50,8 mm üstünde 3° [K6] ✓, 
 | Kural | Değer | Kaynak | Ikra |
 |---|---|---|---|
 | PCB–iç duvar | ≥ 0,5 mm + süreç payı; kart yalnız duvarla konumlanıyorsa (FDM) 1,5–2,0 mm | [M20] ○, [F6] ○ | `pcb_clearance_xy` (PETG 0,5; ABS enj. 0,4; 6061 0,3 mm); köşe radyüsü için tasarım içinde artırılır (GEN-CORNER-CLEARANCE) |
-| Port açıklığı | yuvarlakta çapa +0,2–0,3 mm; dikdörtgende yan başına ~1 mm, karşı fişe göre | [M20] ○, [F10] ○ | `cutout_clearance_xy`; karşı fiş zarfı henüz denetlenmiyor |
+| Port açıklığı | yuvarlakta çapa +0,2–0,3 mm; dikdörtgende yan başına ~1 mm, karşı fişe göre | [M20] ○, [F10] ○ | `cutout_clearance_xy`; ön yüz dış yüzeyden 1,5 mm'den derindeyse karşı fiş zarfına göre (V2.9, §9.2 IP portları) |
+| Karşı fiş zarfı | USB Type-C fiş gövdesi (overmold) en çok 12,35 × 6,5 mm | [M36] ○ | `web/rules/plugs.json` (yalnızca kaynaklı tipler); kullanıcının fiş ölçüsü önce gelir; yoksa IP'de PORT-PLUG |
+| Fişin yetişmesi | fiş gövdesi en çok 5 mm derinde kavranabilir | yok (V) | `reach_max`; PORT-PLUG-REACH |
 | PCB altı | en uzun alt çıkıntı + ≥ 1 mm + tolerans | [M25] ○ | GEN-STANDOFF-BELOW: pay 0,2 mm'nin altında hata (STEP'ten ölçülen geometrik çakışma); GEN-STANDOFF-GAP: `under_board_clearance` 1 mm'ye kadar bilgi (düşük güven); ikisi de otomatik `standoffHeight` artışı |
 
 ### 9.2 IP ve conta
@@ -503,10 +512,53 @@ Tablo [K5] ✓, 25,4 mm başına ~1° [K5] ✓, 50,8 mm üstünde 3° [K6] ✓, 
 - *Tolerans:* iç çap ISO 3601-1 B sınıfına göre ±(0,009 · ID^0,95 + 0,11) mm [M33]. Kaynağın formülünde üs 0,93 yazar, kendi tablosu 0,95'i verir; geniş olan 0,95 kullanılır.
 - *Seçim:* kesit başına listeden, toleransın büyük ucunda bile gerilmesi ≥ 0 (D/(ID + t) − 1 ≥ 0) ve anma gerilmesi ≤ %5 olan en büyük iç çap. Halka iç duvarı sarar, gevşemez; gerilme genelde %1–2,5'te kalır. Gerilmenin kesiti inceltmesi hesaba katılmaz (gerilme küçük tutulur). Uygun ölçü yoksa kordon yolu kalır ve IP-ORING uyarı verir (ölçü tablosuna ölçü eklemek ya da kutu ölçüsünü değiştirmek önerilir).
 - *Enjeksiyon:* kanal yan yüzleri gövdenin çıkma açısını aldığından katı modelde kanal orta çizgisi dışa kayar: kayma = (iç derinlik + dış yükseklik) · tan(açı) / 2, yani iç ve dış duvarın ağızdaki kaymalarının ortalaması. Seçim bu "oturma" kanalına göre yapılır (`sealing.seat`); yoksa derin kutuda halka %5'in üstünde gerilirdi.
-- *Örnek kart, IP65:* P = 238,98 mm, D = 76,07 mm. 76 × 1,5 toleransın büyük ucunda −%0,8 ile gevşek kalacağından elenir; **75 × 1,5** seçilir (anma %1,4, toleransla %0,6–2,3).
+- *Örnek kart, IP65:* P = 238,98 mm, D = 76,07 mm. 76 × 1,5 toleransın büyük ucunda −%0,8 ile gevşek kalacağından elenir; **75 × 1,5** seçilir (anma %1,4, toleransla %0,6–2,3). V2.9'da SMA ve klemens kutunun içine alındığından (aşağıda, IP portları) kavite büyür: P = 253,98 mm, D = 80,84 mm, **80 × 1,5** (anma %1,1, toleransla %0,2–1,9).
 - *Malzeme* [M32], tercih sırasıyla: NBR 70 (−34…100 °C; ozona, UV'ye ve hava koşullarına dayanıksız), EPDM 70 (−57…150 °C; ozona ve hava koşullarına dayanıklı; madeni yağ ve yakıtla uyumsuz, montajda silikon gres), VMQ 70 (−54…204 °C; yalnız statik conta, yırtılma dayanımı düşük). Dış ortama dayanıksızlar elenir, en yüksek çalışma sıcaklığı üst sınırı aşmamalıdır, kalanlardan ilki seçilir; hiçbiri uymazsa üst sınırı en yüksek olan seçilir ve IP-ORING-MAT uyarı verir. Ortam kartlarında conta yalnız "Dış mekân" (IP65, IP66) ve "Su geçirmez" (IP67) ile geldiğinden contalı kutu dış ortam sayılır; varsayılan **EPDM 70**'tir.
 - *Gösterim:* malzeme listesinde "1 × O-ring 75 × 1,5 EPDM 70 — duvar üstü kanalda, iç duvara %1,4 gerili"; gövde paftası notunda ölçü, malzeme, sıkışma ve gerilme. 3B'de kanal tabanına oturan halka (NBR ve EPDM siyah, VMQ kiremit kırmızısı), Patlat'ta kart vidalarından sonra ve kapaktan önce kendi katmanı. Montaj STEP'inde aynı halka kanalda, ölçüsü ve malzemesiyle adlı ayrı katıdır (kesit dairesi kanal orta çizgisi boyunca süpürülür). Montaj paftasının patlatılmış görünüşünde halka kapak kaydırmasının yarısı kadar kalkar ve gövdeyle kapağın arasında görünür; parça listesinde ayrı satırdır, balon halkayı gösterir, not kaydırmayı yazar.
 - *Ölçü listesi* kurum varsayılanıdır (1,5 / 2 / 2,5 / 3 mm kesit; iç çap 50 mm'ye kadar 0,5, üstünde 1 mm adım) ve tedarikçi stoğuyla doğrulanmalıdır. Örneğin 75 × 1,5 NBR 70 bir dağıtıcıda listelidir [M34]; aynı ölçünün EPDM 70'i tedarikçiyle doğrulanmalıdır.
+
+**IP portları (V2.9).** Duvardaki her açıklık contanın atlattığı bir su yoludur. V2.8'e kadar IP'de port açıklığı pencere olarak açılıyor ve IP-OPEN-PORT yalnızca "konnektörler IP sınıflı panel tipi olmalı ya da port contası / kablo rakoru kullanılmalı" uyarısını veriyordu. Örnek kartta konnektörler kanal etinin ve köşe payının arkasında, fişin yetişemeyeceği derinlikte (USB-C 11,1 mm) kalıyordu. V2.9'da her portun bir **sızdırmazlık yolu** vardır ve sistem o yolu tasarlar: geometri, parçalar, kontroller, çıktılar (`web/js/ipport.js`).
+
+| Yol | Varsayılan (bileşen adından) | Duvarda | Eklenen |
+|---|---|---|---|
+| Panel parçası (IP67) | SMA, RP-SMA; BNC, M12 (kütüphanede parçası yok) | açıklık yok, konnektör kutunun içinde | IP67 panel parçası; kenar SMA'da hazır kablo takımı [M35] |
+| Kablo rakoru | klemens, Phoenix, JST, Molex, XT30/XT60 | açıklık yok, konnektör kutunun içinde | M12 rakor (XT'de M16) [M22] |
+| Vidalı kapak | diğer konnektörler (USB, Ethernet, HDMI, DC jak, SD/SIM, D-sub, buton) ve elle eklenen portlar | fiş zarfına göre açıklık | O-ring'li vidalı port kapağı |
+| Açık | yalnızca kullanıcı seçerse | açıklık | yok; IP-PORT-SEAL hatası |
+
+- *Seçim:* Gelişmiş görünümde port listesinin "Sızdırmazlık" seçimi (varsayılan işaretli), Temel görünümde kontrol listesinde port başına bir satır ("Değiştir"). Seçim portta saklanır (`portOverrides.seal`, proje dosyasında). Yol bir ürün kararıdır: Anında tasarım değiştirmez (§6.10). Kapatılmış port yol gerektirmez. Duvarı geçen konnektör açıklıksız yolda kalırsa PORT-CROSS-CLOSED hatası verilir.
+- *Panel ve rakor:* Kart konnektörüne açıklık açılmaz. Konnektör iç duvar düzlemini geçiyorsa kavite onu içine alacak kadar büyür ("İçeri al" düzeni; kart dik iner). Parça kullanıcının panel listesine yazılmaz, her hesapta porttan türetilir ve listede "otomatik (port)" etiketiyle görünür. Tercih edilen yer konnektörün duvar boyunca orta noktası ve yüksekliğidir; orası doluysa en yakın boş yer seçilir (PNL-* denetimleri aynen geçerlidir). Kenar SMA için malzeme listesinde tek satır vardır: "SMA erkek – IP67 SMA dişi panel kablosu". Boyu, parça ile konnektör arası mesafe + 25 mm bükme payından (V) büyük ilk standart boydur (50, 100, 150, 200, 300 mm). Takımın kesim ölçüsü çizimden doğrulanana kadar SMA panel tipinin değerleri kullanılır (D 6,5 / 6,1, SW 7,94, en kalın panel 2,7 mm; fazla et içten lambayla inceltilir). Panel ucu içten takılır, somunu dıştan sıkılır. Kütüphanede karşılığı olmayan panel yolunda (BNC, M12) port ayarına panel deliği verisi girilene kadar IP-PORT-PANEL hata verir. Konum ve rakor boyutu port ayarından değişir.
+- *Kapaklı açıklık:* Konnektör ön yüzünün dış yüzeye uzaklığı (`recess`) 1,5 mm'yi aşmıyorsa açıklık konnektör kesitinden açılır.
+  - Aşıyorsa açıklık karşı fişin gövdesine göre açılır: max(kesit, zarf) + `cutout_clearance_xy`. Zarfın uzun kenarı kesitin uzun kenarına paraleldir.
+  - Zarf önce kullanıcının fiş ölçüsünden, yoksa `web/rules/plugs.json` tablosundan gelir. Tabloda yalnızca kaynaklı tipler bulunur (USB-C 12,35 × 6,5 mm [M36]). Zarf bilinmiyorsa PORT-PLUG hata verir ve "Fiş ölçüsü gir" önerilir; IP dışında PORT-RECESS uyarısı "Fiş zarfına göre büyüt"ü önerir.
+  - Fiş gövdesinin kavranabileceği derinlik 5 mm kabul edilir (`reach_max`, V). Aşılırsa PORT-PLUG-REACH verilir (IP'de hata) ve köşe payı ekseni ya da başka yol önerilir.
+  - FDM'de 10 mm'den geniş kapaklı açıklığın üst köşeleri 45° pahlanır. Düz köprü 10 mm kalır (FDM-BRIDGE'in önerisi); açıklık kapağın altında kaldığı için biçimi görünmez.
+- *Kapak:* Duvarın dış yüzüne oturan düz, köşeleri yuvarlatılmış plakadır.
+  - Kalınlık T = max(kutu kapağı kalınlığı; kanal derinliği + kapak sürecinin en az eti). Malzeme ve süreç kutu kapağınınkidir.
+  - O-ring kanalı kapağın iç yüzündedir; gövdede yalnızca düz oturma yüzü ve iki delik kalır. Kanal kesiti kutunun IP seviyesindekiyle aynıdır.
+  - Kanalın iç duvarı açıklığı en az yan pay (`land`), vida deliklerini en az 0,5 × d kadar etle sarar ([M37], V). İç köşe radyüsü ≥ 3 × kesittir [M1].
+  - O-ring iç duvar çevresinden V2.8 kuralıyla seçilir: iç duvara oturur, en çok %5 gerilir, dış basınçta doğru taraftır [M31]. Halka iç duvarı sardığı için kapak ters tutulsa da düşmez. Uygun ölçü yoksa kordon kalır ve IP-COVER-ORING uyarı verir.
+  - Enjeksiyonda dış yüz çıkma açısıyla eğik olduğundan, yan maça kapak bölgesinde dikey bir oturma cebi açar.
+- *Vidalar:* İki vida halkanın içinde, açıklığın iki yanındadır; sığmazsa üstte ve altta denenir.
+  - Vida tipi kutu kapağının vidasıdır (metrik ve kombi değilse; değilse ISO 7045). Boyut, bağlantısı ete sığıyorsa kutu kapağının boyutudur, değilse sığan en büyük boyut (en küçüğü M2). Isıyla gömülen burcun boyu ≤ et, CNC'de diş ≥ 1,5 d; vida ucu iç yüzü geçmez.
+  - Her vida başının altına sızdırmazlık pulu konur. Havşa başlıda pul yoktur, havşaya sıvı sızdırmazlık sürülür.
+- *Yerleşim:* Kapak duvar yüzünde kalır: dikey kenarlardan dış köşe radyüsü + 0,5 mm, tabandan ve duvar üst kenarından 0,5 mm içeride.
+  - Delikler kanal etine, öteki açıklıklara, panel parçalarına ve kapaklara girmez; burç ve vida ucu karta çarpmaz. Kulak çakışma denetimi kapaklı portta kapağın kenarlarını kullanır.
+  - Aynı duvarda binen ya da aralarında 2 mm'den az kalan kapaklar birleşir. Conta boyunca vida aralığı `max_clamp_pitch`'i aşarsa ara vida eklenir.
+  - Yerleşmeyen kapak üretilmez; IP-COVER-FIT hata verir ve uygulanabiliyorsa üst boşluk önerilir.
+- *Çıktılar:*
+  - 3B: kapak, O-ring'i, vidalar ve pullar. Patlat'ta kapak duvar normali boyunca dışa gider, halka yarı yolda kalır.
+  - STEP: "Port kapağı N — <portlar>" ayrı gövdedir. Montaj STEP'inde halka, vida, pul ve burçlar da bulunur. FDM'de STL ZIP'inde kapak STL'i baskı yönündedir.
+  - Teknik resim: "Port kapakları" paftası. Her kapak için dış yüz görünüşü, vidalardan geçen kesit ve kanal detayı (ISO 5455 10:1 / 5:1 / 2:1) çizilir; O-ring serbest hâlde, sıkışma yazıyla verilir. Kapak başına not: O-ring, vida, pul, malzeme, radyüsler.
+  - Montaj paftası ve malzeme listesi: kapak, O-ring, vida, burç ve pul satırları.
+- *Kurallar:* IP-OPEN-PORT kalktı. Yeni kurallar IP-PORT-SEAL, IP-PORT-PANEL, PORT-PLUG, PORT-PLUG-REACH, IP-COVER-FIT ve IP-COVER-ORING; kural sayısı 144 (§6.1).
+- *Örnek kart, FDM PETG, IP65, Anında tasarımdan sonra:* Hata 0, uyarı 1; katı model kurulur.
+  - USB-C vidalı kapaklıdır. Ön yüz 3,94 mm içeridedir; köşe payı Y ekseninde (X'te 11,1 mm olurdu). Açıklık 13,21 × 7,36 mm ve pahlıdır. Kapak 32,9 × 16,5 × 4 mm; kanal 1,75 × 1,2 mm; O-ring 21,5 × 1,5 EPDM 70 (%2,2 gerili, %20 sıkışır); 2 × ISO 7045 M3 × 8, RX-M3Sx4.0 burç, sızdırmazlık pulu.
+  - SMA panel parçası yolundadır: IP67 SMA kablo takımı, içte 50 mm. Klemens rakor yolundadır: M12 rakor (kablo Ø3,5–7 mm).
+  - Kalan uyarı PORT-INSERT'tir. USB-C kart kenarından 1,2 mm taşar, kart–duvar boşluğu 1,14 mm'dir; ön yüz iç duvar düzlemini 0,06 mm geçer.
+    - Çentik IP'de conta kanalını keser.
+    - İçeri alma kaviteyi kart boşluğu kadar büyütür; fişin derinliği 5,14 mm'ye çıkar (> 5 mm, PORT-PLUG-REACH hatası). Arama bu yüzden içeri almayı seçmez.
+    - Kart 0,06 mm kaydırılarak takılabilir; karşı yanda 1,14 mm boşluk vardır. Ancak bu takma yolu modelde doğrulanmaz (§11).
 
 ### 9.3 Havalandırma ve yoğuşma
 
@@ -610,6 +662,7 @@ Ikra'nın RF kuralları yalnızca geometrik ön koşulları denetler; kutunun an
 | Katalog yakınsama denetimi | Her hatanın düzeltmesi olduğu ve zıt yönlü düzeltme bulunmadığı yüklemede denetlenmiyor. | Statik katalog denetimi [A7]. |
 | Katı model oluşturma | Başlamış bir oluşturma iptal edilemez; yalnızca en son değişiklik sıraya alınır. | Çekirdeğin kesilebilir çalıştırılması. |
 | Geçmeli kapak | Yalnızca kapakta konsol kol ve gövde duvarında pencere var. Takma ve sökme kuvveti Bayer formülüyle bulunan üst tahmindir: veri sayfasındaki çekme modülü sekant modülden büyüktür, sürtünme katsayısı tablo aralığıdır ve tabloda olmayan plastiklerde vekil satır kullanılır. Sürünme, yorulma ve sıcaklık ile nemin uzamaya ve modüle etkisi hesaplanmıyor. Kalıpta geçiş penceresi modele çizilmiyor, yalnızca bilgi olarak yazılıyor. Bazı malzeme değerleri doğrulanmadı ([D4]–[D6], [D19]). | İzokron gerilme–uzama eğrisinden sekant modül; sıcaklık ve neme göre modül; gövde duvarında kol; geçiş penceresi geometrisi; ilk parça testi. |
+| IP portları (V2.9) | Fiş zarfı tablosunda yalnızca USB-C [M36]. Erişim derinliği 5 mm ve kablo bükme payı 25 mm varsayımdır. IP67 SMA kablo takımının kesim ölçüsü çizimden doğrulanmadı (SMA panel tipinin değerleri). Kart yukarıdan dik iner; eğik ya da kaydırarak takma doğrulanmaz, bu yüzden iç duvarı az geçen kapaklı konnektörde PORT-INSERT uyarısı kalır (örnek kart IP65'te 0,06 mm). İçeri almada konnektörün önünde kart boşluğu kadar yer kalır; fiş derinliği bu kadar artar. Kapak düz dikdörtgen plakadır, kavisli yüze ya da köşeye oturmaz. | Fiş zarfı tablosunun genişletilmesi (RJ45, HDMI, DC jak, D-sub); takma yolu doğrulaması (kaydırma payı karşı yandaki boşluktan küçükse geçer); içeri alınan kapaklı konnektörün önünde yalnızca takma payı; kablo takımı çiziminden kesim ölçüsü. |
 | Anında tasarım | Yalnızca ön inceleme bulguları; uyarılar eşit ağırlıklı; hamleler yalnızca bulguların düzeltme seçeneklerinden; karar bedelleri ve en az delik sayısı proje varsayımı; budama sezgisel. | Kural önceliğine göre uyarı ağırlığı; katı model sonrası bulguların aramaya alınması; aralayıcı malzemesi gibi yeni seçenekler. |
 | Titreşim, DFA | Yok. | Steinberg yaklaşımı [M23]; parça sayısı ve tek yönlü montaj [A28, M24]. |
 
@@ -620,6 +673,14 @@ Ikra'nın raporu ve DFM paftası yalnızca şunu söyler: **"Tasarım niyeti bel
 Kurallar yayımlanmış kılavuzların tipik değerleridir; üretici (baskı servisi, atölye, kalıpçı) kendi sınırlarını uygular ve nihai karar üreticinin DFM incelemesi ile prototip testleriyle verilir. Otomatik uyarı parçanın yapılamayacağının kanıtı değildir [A14]; geçen bir denetim de kusursuzluk güvencesi vermez. Kozmetik yüz, yolluk girişi (gate) ya da ayırma çizgisi gibi seçimler mühendis incelemesine bırakılır; sürümden önce son katı model ayrıca incelenmelidir [A19].
 
 ## 13. Sürüm geçmişi
+
+- **V2.9 (Aralık 2026):** IP portları (§9.2).
+  - IP seçildiğinde her portun bir sızdırmazlık yolu vardır: IP67 panel parçası, kablo rakoru, O-ring'li vidalı kapak ya da açık. Varsayılan bileşen adından gelir (SMA → panel, klemens ve kablo konnektörleri → rakor, diğerleri → kapak). Seçim Gelişmiş'te port listesinden, Temel'de kontrol listesinin port satırından değişir; arama yolu değiştirmez.
+  - Panel ve rakor yolunda kart konnektörüne açıklık açılmaz. Konnektör kutunun içine alınır; duvara IP67 SMA kablo takımı ya da M12 rakor otomatik eklenir (panel listesinde "otomatik (port)").
+  - Kapak yolunda ön yüzü 1,5 mm'den derin konnektörün açıklığı karşı fiş gövdesine göre açılır (USB-C 12,35 × 6,5 mm, USB-IF; `web/rules/plugs.json`). FDM'de geniş açıklığın üstü pahlanır. Açıklığı duvarın dış yüzüne oturan, iç yüzünde O-ring kanalı olan ve halkanın içinden iki vidayla (sızdırmazlık pullu) bağlanan düz bir kapak kapatır.
+  - Kapak 3B'de, Patlat'ta, STEP'te (ayrı gövde), montaj STEP'inde, FDM STL ZIP'inde, yeni "Port kapakları" paftasında (dış yüz, kesit, kanal detayı), montaj paftasında ve malzeme listesinde görünür.
+  - IP-OPEN-PORT kalktı. Yeni kurallar IP-PORT-SEAL, IP-PORT-PANEL, PORT-PLUG, PORT-PLUG-REACH, IP-COVER-FIT, IP-COVER-ORING; kural sayısı 144.
+  - Örnek kart FDM PETG IP65'te Anında tasarımdan sonra 0 hata, 1 uyarı (PORT-INSERT, §9.2). V2.8'de aynı kart IP65'te 7 uyarı veriyordu.
 
 - **V2.8 (Aralık 2026):** O-ring (§9.2).
   - IP65, IP66 ve IP67'de kanala "Ø1,5 kordon, uçlar yapıştırılarak halka yapılır" yerine standart metrik O-ring seçilir: kanal iç duvar çevresinden, ISO 3601-1 B iç çap toleransıyla, gevşemeyen ve en çok %5 gerilen en büyük iç çap. Örnek kart IP65'te 75 × 1,5 EPDM 70 (%1,4 gerilme).

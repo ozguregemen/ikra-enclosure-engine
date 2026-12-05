@@ -513,6 +513,8 @@ function ring(rIn, rOut, z, mat, flip = false) {
  * dikdörtgen (oring.js oringRing; kanal iç duvarını sarar). Kesit orta çizgi boyunca süpürülür: köşeler 10 parçalı yay,
  * düz kenarlar tek parça, kesit 16 parçalı (üst, alt ve yan uçlar örnekte: sınır kutusu tam ölçüdür). Ağ halka merkezine
  * göre kurulur; konumu (cx, cy, z). materialId 'vmq' silikon rengi, diğerleri siyah kauçuk.
+ * plane { axis, n } (port kapağı): halka duvar düzleminde, axis eksenine dik; L duvar boyunca (axis 0'da Y, 1'de X), W düşeyde;
+ * konumun axis bileşeni n. Ağ yerel XY'de kurulup dönüşle (eksen değiştirme, yönü korur) duvar düzlemine çevrilir.
  */
 export function buildOring(o, mats) {
   const R = o.cs / 2;
@@ -534,6 +536,13 @@ export function buildOring(o, mats) {
   const n = path.length;
   const pos = new Float32Array(n * SEG * 3);
   const nor = new Float32Array(n * SEG * 3);
+  // Yerel (x, y, z) → dünya: XY'de aynı; duvar düzleminde axis 0: (z, x, y), axis 1: (x, −z, y) (ikisi de dönüş)
+  const axis = o.plane ? o.plane.axis : null;
+  const put = (arr, k, x, y, z) => {
+    if (axis === 0) { arr[k] = z; arr[k + 1] = x; arr[k + 2] = y; }
+    else if (axis === 1) { arr[k] = x; arr[k + 1] = -z; arr[k + 2] = y; }
+    else { arr[k] = x; arr[k + 1] = y; arr[k + 2] = z; }
+  };
   for (let i = 0; i < n; i++) {
     const [px, py, nx, ny] = path[i];
     for (let j = 0; j < SEG; j++) {
@@ -541,12 +550,8 @@ export function buildOring(o, mats) {
       const c = Math.cos(t);
       const s = Math.sin(t);
       const k = (i * SEG + j) * 3;
-      nor[k] = c * nx;
-      nor[k + 1] = c * ny;
-      nor[k + 2] = s;
-      pos[k] = px + R * nor[k];
-      pos[k + 1] = py + R * nor[k + 1];
-      pos[k + 2] = R * s;
+      put(nor, k, c * nx, c * ny, s);
+      put(pos, k, px + R * c * nx, py + R * c * ny, R * s);
     }
   }
   // Dış yüze bakan üçgenler: orta çizgi yönü × kesit yönü dışa bakar
@@ -567,7 +572,9 @@ export function buildOring(o, mats) {
   geometry.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   geometry.setIndex(idx);
   const mesh = new THREE.Mesh(geometry, o.materialId === 'vmq' ? mats.silicone : mats.rubber);
-  mesh.position.set(o.cx, o.cy, o.z);
+  const at = [o.cx, o.cy, o.z];
+  if (axis === 0 || axis === 1) at[axis] = o.plane.n;
+  mesh.position.set(...at);
   return mesh;
 }
 

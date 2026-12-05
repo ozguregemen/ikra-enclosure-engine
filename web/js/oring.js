@@ -100,6 +100,31 @@ export function sealRingOf(d) {
   return { ...oringRing({ center: d.geometry.center, groove, cavTop: d.z.cavTop, cs: o.cs }), materialId: o.materialId };
 }
 
+/**
+ * Port kapaklarının O-ring halkaları (3B görünüm ve montaj aynı halkayı kullanır), d.geometry.covers sırasıyla. Halka kapağın
+ * iç yüzündeki kanalda, duvar düzlemindedir: oringRing kuralıyla kanalın iç duvarını sarar (L, W duvar boyunca ve düşeyde),
+ * tüp merkezi oturma düzleminden dışa (kanal derinliği − cs/2). Kapak başına { id, face, cx, cy, z (dünya merkezi), L, W, r,
+ * cs, materialId, plane: { axis (duvar normali ekseni), n (tüp merkezinin o eksendeki koordinatı) } }; kordon yedek yolunda null.
+ */
+export function coverRingsOf(d) {
+  const sc = d?.sealing?.covers || [];
+  return (d?.geometry?.covers || []).map((cv) => {
+    const s = sc.find((c) => c.id === cv.id);
+    const o = s?.oring;
+    const g = s?.groove;
+    if (!o || !g) return null;
+    const n = cv.seat + cv.dir * (g.depth - o.cs / 2);
+    const c = [0, 0, g.zc];
+    c[cv.along] = g.ac;
+    c[cv.axis] = n;
+    return {
+      id: cv.id, face: cv.face, cx: c[0], cy: c[1], z: c[2],
+      L: g.L - g.width + o.cs, W: g.W - g.width + o.cs, r: Math.max(g.r - g.width / 2, 0) + o.cs / 2, cs: o.cs,
+      materialId: o.materialId, plane: { axis: cv.axis, n },
+    };
+  });
+}
+
 /** 3B halka: orta çizgisi kanal iç duvarından cs/2 dışarıda (iç duvarı sarar), tüp merkezi kanal tabanının cs/2 üstünde */
 export function oringRing({ center, groove, cavTop, cs }) {
   const d = groove.width / 2;

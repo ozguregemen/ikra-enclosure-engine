@@ -3,6 +3,7 @@
 // cevap satırları (kart sığıyor mu, toleranslar, montaj yerleri). Saf modül: DOM'a dokunmaz; design-ui.js kullanır,
 // web/test/catalog.html sınar.
 import { RULES } from './dfm/catalog.js';
+import { SEAL_PATH_LABEL } from './ipport.js';
 import { ctrlCat, worstOf } from './steps.js';
 
 /** "Kart sığıyor mu" cevabını belirleyen kurallar (açık bulgularının en kötü düzeyi cevabın düzeyidir) */
@@ -75,7 +76,7 @@ const nf = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 2 });
 const f = (v) => nf.format(v);
 const levelOf = (w) => (w === 'error' || w === 'warn' ? w : 'ok');
 
-/** İlk üç sorunun cevap satırları: kart, tol, montaj */
+/** İlk üç sorunun cevap satırları (kart, tol, montaj) ve IP seçiliyken port başına sızdırmazlık satırları */
 function answerRows(findings, design, mount, materialLabel) {
   const open = findings.filter((fd) => !fd.waived);
   const fit = new Set(FIT_RULES);
@@ -107,7 +108,38 @@ function answerRows(findings, design, mount, materialLabel) {
       action: 'show-mount',
     };
   }
-  return [kart, tol, montaj];
+  return [kart, tol, montaj, ...portRows(open, design)];
+}
+
+// Port satırının düzeyini belirleyen bulgular: portun sızdırmazlık yolu, karşı fişin erişimi ve port kapağı
+const PORT_RULE_RE = /^(IP-PORT-|PORT-PLUG|IP-COVER-)/;
+
+/**
+ * IP seçiliyken açık port başına sızdırmazlık yolu satırı (Spec §4.1; Gelişmiş görünümde port listesindeki seçim).
+ * Düzey o parçaya ait açık yol, fiş ve kapak bulgularının en kötüsü; metin yolun parçası (kapak, panel parçası, rakor).
+ */
+function portRows(open, design) {
+  const s = design.sealing;
+  if (!s?.ports?.length) return [];
+  const items = design.panel?.items || [];
+  return s.ports.map((pt) => {
+    const mine = open.filter((fd) => fd.focus?.partId === pt.partId && (PORT_RULE_RE.test(fd.rule || '') || fd.part === 'cover'));
+    let text;
+    if (pt.path === 'cover') {
+      const cv = (s.covers || []).find((c) => (c.ports || []).includes(pt.key));
+      const fz = cv?.fastener;
+      text = !cv ? 'Kapak yerleştirilemedi.'
+        : `${cv.oring ? "O-ring'li" : 'Kordon contalı'} vidalı kapak${fz?.size ? `, ${(cv.screws || []).length} × ${fz.size}` : ''}.`;
+    } else if (pt.path === 'panel' || pt.path === 'gland') {
+      const it = items.find((x) => x.autoPort && x.portKey === pt.key);
+      text = !it ? (pt.path === 'panel' ? 'Kütüphanede IP67 panel parçası yok; panel deliği verisi girilmeli.' : 'Kablo rakoru yerleştirilemedi.')
+        : it.kind === 'gland' ? `${it.size} kablo rakoru${it.pd?.clamp ? ` (kablo Ø${f(it.pd.clamp[0])}–${f(it.pd.clamp[1])} mm)` : ''}.`
+          : `${it.title}${it.pigtail ? `; içte ${f(it.pigtail)} mm kablo` : ''}.`;
+    } else {
+      text = 'Açıklık açık kalır; kutu bu portta sızdırmaz değil.';
+    }
+    return { kind: 'answer', id: `port:${pt.key}`, level: levelOf(worstOf(mine)), title: `${pt.name}: ${SEAL_PATH_LABEL[pt.path] || pt.path}`, text, action: `port:${pt.key}` };
+  });
 }
 
 /**

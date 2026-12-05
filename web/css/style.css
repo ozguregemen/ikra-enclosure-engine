@@ -772,6 +772,8 @@ html[data-step="kart"] .box-only { display: none; }
 .port-row .port-size { font-family: var(--mono); font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; }
 .port-row .port-meta { grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; font-size: var(--fs-xs); color: var(--text-2); flex-wrap: wrap; }
 .port-row .port-acts { margin-left: auto; display: inline-flex; gap: 10px; }
+.port-row .port-seal { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--text-2); }
+.port-row .port-seal select { min-width: 0; max-width: 100%; }
 .port-row .port-edit { grid-column: 1 / -1; display: grid; gap: 6px; padding-top: 6px; border-top: 1px dashed var(--border-subtle); }
 .port-edit-info { line-height: 1.35; }
 .port-edit-msg:empty { display: none; }
