@@ -193,41 +193,109 @@ if (G) {
       JSON.stringify(t));
   }
 
-  // 7. Eksen üçlüsü (js/axis-triad.js; görüntüleyicinin sol alt köşesinde, 72 px kutu)
-  if (T) {
+  // 7. Eksen üçlüsü (js/axis-triad.js; görüntüleyicinin sol alt köşesinde, 96 px kutu, küpün ışığıyla gölgeli oklar)
+  if (T && typeof T.triadArrows !== 'function') check('üçlü: triadArrows ve axisTone var', false, Object.keys(T).join(', '));
+  if (T && typeof T.triadArrows === 'function') {
     const ax = (list, k) => list.find((e) => e.axis === k);
-    const f = T.triadAxes(basisOf(FRONT));
-    const x = ax(f, 'x');
-    const y = ax(f, 'y');
-    const z = ax(f, 'z');
-    const frontOk = x && y && z
-      && near(x.x1, 36) && near(x.y1, 36) && near(x.x2 - x.x1, 22) && near(x.y2 - x.y1, 0) && !x.behind && !x.dot
-      && near(z.x2 - z.x1, 0) && near(z.y2 - z.y1, -22) && !z.behind && !z.dot
-      && y.dot && y.behind && near(y.lx, 47) && near(y.ly, 25)
-      && near(x.lx, 66) && near(x.ly, 36) && near(z.lx, 36) && near(z.ly, 6);
-    const iso = T.triadAxes(basisOf(G.ISO_DIR));
-    const isoOk = iso.length === 3 && ax(iso, 'y').behind && !ax(iso, 'x').behind && !ax(iso, 'z').behind && iso[0].axis === 'y';
-    check('üçlü: önden X sağa 22 px, Z yukarı 22 px, Y nokta ve arkada; harfler 8 px ötede; iso\'da yalnız Y arkada ve önce çizilir',
-      frontOk && isoOk, JSON.stringify({ front: f, iso: iso.map((e) => [e.axis, e.behind]) }));
-
-    // Küreye düzgün dağılmış 200 yön (Fibonacci küresi): kol uçları kutuda, harfler kenardan en az 6 px içeride
-    const S = T.TRIAD_SIZE;
-    const golden = Math.PI * (3 - Math.sqrt(5));
-    const inBox = (px, py, m) => px >= m - 1e-9 && px <= S - m + 1e-9 && py >= m - 1e-9 && py <= S - m + 1e-9;
-    const bad = [];
-    for (let i = 0; i < 200; i++) {
-      const zz = 1 - (2 * i + 1) / 200;
-      const s = Math.sqrt(1 - zz * zz);
-      const list = T.triadAxes(basisOf([s * Math.cos(i * golden), s * Math.sin(i * golden), zz]));
-      if (list.length !== 3) bad.push(`${i}: ${list.length} eksen`);
-      for (const e of list) {
-        if (!inBox(e.x2, e.y2, 0) || !inBox(e.lx, e.ly, 6)) {
-          bad.push(`${i} ${e.axis}: uç (${e.x2.toFixed(2)}, ${e.y2.toFixed(2)}), harf (${e.lx.toFixed(2)}, ${e.ly.toFixed(2)})`);
+    const brief = (list) => JSON.stringify(list.map((a) => [a.axis, a.tip && fmt(a.tip), a.label && fmt(a.label), a.end, a.behind]));
+    {
+      const f = T.triadArrows(basisOf(FRONT));
+      const x = ax(f, 'x');
+      const y = ax(f, 'y');
+      const z = ax(f, 'z');
+      const ok = f.length === 3 && f[0].axis === 'y' && x && y && z
+        && nearArr(x.tip, [80, 48]) && nearArr(x.label, [90, 48]) && x.end === null && !x.behind
+        && nearArr(z.tip, [48, 16]) && nearArr(z.label, [48, 6]) && z.end === null && !z.behind
+        && y.end === 'away' && y.behind && nearArr(y.label, [62, 34]) && !y.shaft && !y.cone && !y.base && !y.wedges;
+      check('üçlü: önden X ucu (80, 48), harfi (90, 48); Z ucu (48, 16), harfi (48, 6); Y içeri uçtan, arkada, harfi (62, 34), ilk sırada',
+        ok, brief(f));
+    }
+    {
+      const iso = T.triadArrows(basisOf(G.ISO_DIR));
+      const ok = iso.map((a) => a.axis).join('') === 'yzx' && iso.every((a) => a.end === null)
+        && ax(iso, 'y').behind && !ax(iso, 'z').behind && !ax(iso, 'x').behind
+        && !!ax(iso, 'y').base && !ax(iso, 'z').base && !ax(iso, 'x').base;
+      check('üçlü: iso\'da sıra y, z, x; yalnız Y arkada ve koni tabanı var; uçtan eksen yok', ok,
+        JSON.stringify(iso.map((a) => [a.axis, Math.round(a.depth * 1e4) / 1e4, a.behind, !!a.base, a.end])));
+    }
+    {
+      const top = T.triadArrows(basisOf(TOP));
+      const z = ax(top, 'z');
+      const x = ax(top, 'x');
+      const w = (z && z.wedges) || [];
+      const hi = w.indexOf(Math.max(...w));
+      const ok = z && x && z.end === 'toward' && w.length === 12 && w.every(Number.isFinite) && hi === 8
+        && nearArr(z.label, [62, 34]) && !z.shaft && !z.cone && nearArr(x.tip, [80, 48]) && x.end === null;
+      check('üçlü: üstten Z sana uçtan (12 dilim, en aydınlığı sol üstteki 8. dilim), harfi (62, 34); X ucu (80, 48)', ok,
+        `${brief(top)}, dilimler ${fmt(w)}`);
+    }
+    {
+      const f = T.triadArrows(basisOf(FRONT));
+      const z = ax(f, 'z').shaft;
+      const x = ax(f, 'x').shaft;
+      const ok = z && x && z.grad[0] < z.grad[2] && near(z.grad[1], z.grad[3]) && z.k.length === 9 && z.k[0] > z.k[8]
+        && near(x.grad[0], x.grad[2]) && x.grad[1] < x.grad[3] && x.k.length === 9 && x.k[0] > x.k[8];
+      check('üçlü: ışık sol üstten: önden Z gövdesinde geçiş soldan sağa, k[0] > k[8]; X gövdesinde yukarıdan aşağı, k[0] > k[8]', ok,
+        JSON.stringify({ z: z && [fmt(z.grad), fmt(z.k)], x: x && [fmt(x.grad), fmt(x.k)] }));
+    }
+    {
+      // Z eksenine 11,4° (ekranda kol 0,198 × 32 px, uçtan) ve 11,7° (0,203, koni) eğik iki yön: koni ucu ve tabanı sıçramaz.
+      // Koni geçişinin orta noktası taban merkezidir (grad = taban merkezi ∓ ekranda dik yön × taban yarıçapı).
+      const tilt = (th) => [Math.sin(deg(th)), 0, Math.cos(deg(th))];
+      const below = ax(T.triadArrows(basisOf(tilt(11.4))), 'z');
+      const above = ax(T.triadArrows(basisOf(tilt(11.7))), 'z');
+      const g = above && above.cone && above.cone.grad;
+      const bc = g ? [(g[0] + g[2]) / 2, (g[1] + g[3]) / 2] : null;
+      const dist = (p, q) => (p && q ? Math.hypot(p[0] - q[0], p[1] - q[1]) : Infinity);
+      const ok = below && above && below.end === 'toward' && above.end === null && Array.isArray(below.hub)
+        && dist(below.hub, bc) < 0.5 && dist(below.tip, above.tip) < 0.5 && dist(below.hub, [48, 48]) > 3;
+      check('üçlü: uçtan görünüm eşiğinde koni kaymaz: sana bakan uçta dilimlerin tabanı (hub) eşiğin hemen üstündeki koni tabanından, tepesi ok ucundan en çok 0,5 px uzakta',
+        ok, JSON.stringify({ hub: below && below.hub && fmt(below.hub), bc: bc && fmt(bc), tips: [below && fmt(below.tip), above && fmt(above.tip)] }));
+    }
+    {
+      const t = [1, 0.55, 0, -0.45, -1].map((k) => T.axisTone(k));
+      const want = [{ tone: 'lit', pct: 30 }, { tone: 'lit', pct: 0 }, { tone: 'shade', pct: 28 }, { tone: 'shade', pct: 50 }, { tone: 'shade', pct: 50 }];
+      check('üçlü: ton: k = 1 → lit 30; 0,55 → lit 0; 0 → shade 28; −0,45 ve −1 → shade 50',
+        JSON.stringify(t) === JSON.stringify(want), JSON.stringify(t));
+    }
+    {
+      // Küreye düzgün dağılmış 200 yön ve her eksenin iki ucunda, uçtan görünüm eşiğinin (ekranda 0,2 kol ≈ 11,5°) çevresinde 72 yön
+      const dirs = [];
+      const golden = Math.PI * (3 - Math.sqrt(5));
+      for (let i = 0; i < 200; i++) {
+        const zz = 1 - (2 * i + 1) / 200;
+        const s = Math.sqrt(1 - zz * zz);
+        dirs.push([s * Math.cos(i * golden), s * Math.sin(i * golden), zz]);
+      }
+      const E = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+      for (let a = 0; a < 3; a++) {
+        const e = E[a];
+        const p = E[(a + 1) % 3];
+        const q = E[(a + 2) % 3];
+        for (const sg of [1, -1]) for (const th of [10.5, 11.4, 11.7, 13]) for (const ph of [0, 120, 240]) {
+          const st = Math.sin(deg(th));
+          const ct = Math.cos(deg(th));
+          dirs.push([0, 1, 2].map((i) => sg * ct * e[i] + st * (Math.cos(deg(ph)) * p[i] + Math.sin(deg(ph)) * q[i])));
         }
       }
+      const inBox = ([px, py], m) => px >= m - 1e-9 && px <= 96 - m + 1e-9 && py >= m - 1e-9 && py <= 96 - m + 1e-9;
+      const finite = (o) => (typeof o === 'number' ? Number.isFinite(o)
+        : typeof o === 'string' ? !/NaN|Infinity/.test(o)
+          : Array.isArray(o) ? o.every(finite)
+            : o && typeof o === 'object' ? Object.values(o).every(finite) : true);
+      const bad = [];
+      dirs.forEach((dir, i) => {
+        const list = T.triadArrows(basisOf(dir));
+        if (list.length !== 3) bad.push(`${i}: ${list.length} eksen`);
+        for (const e of list) {
+          if (!inBox(e.tip, 0) || !inBox(e.label, 6)) bad.push(`${i} ${e.axis}: uç ${fmt(e.tip)}, harf ${fmt(e.label)}`);
+          if (!finite(e)) bad.push(`${i} ${e.axis}: sonlu değil`);
+          if (!e.end && !(e.shaft && e.cone)) bad.push(`${i} ${e.axis}: gövde ya da koni yok`);
+        }
+      });
+      check('üçlü: 200 yönde ve uçtan görünüm eşiğinin çevresindeki 72 yönde uçlar ve harfler 96 px kutuda, harfler kenardan en az 6 px içeride, yollarda yalnız sonlu sayılar',
+        dirs.length === 272 && !bad.length, bad.slice(0, 4).join('; ') || `${dirs.length} yön`);
     }
-    check('üçlü: 200 yönde kol uçları 72 px kutuda, harfler kenardan en az 6 px içeride',
-      S === 72 && !bad.length, bad.slice(0, 4).join('; ') || `kutu ${S} px, 200 yön`);
   }
 
   // 8. Gölge
@@ -550,9 +618,15 @@ if (G && T) {
   if (triad) check('dom: üçlü SVG kuruldu', !!tsvg, tHost.innerHTML.slice(0, 120));
   if (triad && tsvg) {
     const axisG = (k) => tsvg.querySelector(`.at-axis[data-axis="${k}"]`);
-    const num = (el, a) => Number(el?.getAttribute(a));
+    const labelOf = (k) => tsvg.querySelector(`.at-label[data-axis="${k}"]`);
+    /** Öğe ve SVG'ye kadar üstleri gizli değilse görünür */
+    const shown = (el) => {
+      if (!el) return false;
+      for (let n = el; n && n !== tsvg; n = n.parentNode) if (getComputedStyle(n).display === 'none') return false;
+      return true;
+    };
     {
-      // Yapıcı bir kez çizer; önden: X sağa, Z yukarı, Y ekrana dik (nokta, arkada, önce çizilir)
+      // Yapıcı bir kez çizer; önden: X sağa, Z yukarı, Y ekrana dik ve içeri (halka, arkada)
       const r = tsvg.getBoundingClientRect();
       const under = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       const probe = document.createElement('span');
@@ -560,44 +634,70 @@ if (G && T) {
       document.body.append(probe);
       const wantX = getComputedStyle(probe).color;
       probe.remove();
-      const xl = axisG('x')?.querySelector('line');
-      const zl = axisG('z')?.querySelector('line');
-      const yg = axisG('y');
-      const geom = !!(xl && zl && yg)
-        && num(xl, 'x1') === 36 && num(xl, 'y1') === 36 && num(xl, 'x2') === 58 && num(xl, 'y2') === 36
-        && num(zl, 'x2') === 36 && num(zl, 'y2') === 14
-        && yg.classList.contains('dot') && yg.classList.contains('behind') && num(yg.querySelector('circle'), 'r') === 3.5
-        && getComputedStyle(yg.querySelector('circle')).display !== 'none' && getComputedStyle(yg.querySelector('line')).display === 'none';
+      const inLayer = (cls) => [...tsvg.querySelectorAll(`.${cls} > .at-axis`)].map((g) => g.dataset.axis).sort().join('');
+      const lab = (k) => [Number(labelOf(k)?.getAttribute('x')), Number(labelOf(k)?.getAttribute('y'))];
+      const y = axisG('y');
       const st = {
         size: `${r.width}x${r.height}`, viewBox: tsvg.getAttribute('viewBox'), aria: tsvg.getAttribute('aria-hidden'),
         pe: getComputedStyle(tHost).pointerEvents, under: under ? (tHost.contains(under) ? 'üçlü' : under.tagName) : 'yok',
-        axes: [...tsvg.querySelectorAll('.at-axis')].map((g) => g.dataset.axis).join(''),
-        xStroke: xl ? getComputedStyle(xl).stroke : '', wantX, geom,
+        layers: [...tsvg.children].filter((c) => c.tagName !== 'defs').map((c) => c.getAttribute('class')).join(' '),
+        back: inLayer('at-back'), front: inLayer('at-front'), labels: ['x', 'z', 'y'].map(lab),
+        ring: shown(y?.querySelector('.at-ring')), yShaft: shown(y?.querySelector('.at-shaft')), yCone: shown(y?.querySelector('.at-cone')),
+        xColor: axisG('x') ? getComputedStyle(axisG('x')).color : '', wantX,
       };
-      check('dom: üçlü kendi kabında: 72 px SVG, aria-hidden, fareyi engellemez; önden X sağa 22, Z yukarı 22, Y nokta ve önce; X rengi --axis-x',
-        st.size === '72x72' && st.viewBox === '0 0 72 72' && st.aria === 'true' && st.pe === 'none' && st.under !== 'üçlü'
-          && st.axes === 'yxz' && geom && st.xStroke === wantX && wantX !== 'rgb(0, 0, 0)',
+      check('dom: üçlü kendi kabında: 96 px SVG, aria-hidden, fareyi engellemez; önden katmanlar arka (y), küre, ön (x z), harfler; harfler (90, 48), (48, 6), (62, 34); Y halkası görünür, gövdesi gizli; X rengi --axis-x',
+        st.size === '96x96' && st.viewBox === '0 0 96 96' && st.aria === 'true' && st.pe === 'none' && st.under !== 'üçlü'
+          && st.layers === 'at-back at-sphere at-front at-labels' && st.back === 'y' && st.front === 'xz'
+          && JSON.stringify(st.labels) === '[[90,48],[48,6],[62,34]]'
+          && st.ring && !st.yShaft && !st.yCone && st.xColor === wantX && wantX !== 'rgb(0, 0, 0)',
         JSON.stringify(st));
     }
     {
-      // Görünüm çubuğu en geniş hâlinde (Gelişmiş, 492 px) 680 px'ten dar görüntüleyicide sol alt köşeye değer
+      // Geçiş durakları belirteçlere bağlı: değişken değişince durak rengi yeniden çizim olmadan değişir (tema geçişi)
+      tcam.quaternion = camQ(G.ISO_DIR);
+      triad.render();
+      const xStop = axisG('x')?.querySelector('linearGradient stop');
+      const yStop = axisG('y')?.querySelector('linearGradient stop');
+      const col = (el) => (el ? getComputedStyle(el).stopColor : '');
+      const before = [col(xStop), col(yStop)];
+      tHost.style.setProperty('--axis-x', 'rgb(0, 0, 255)');
+      tHost.style.setProperty('--viewer-bg', 'rgb(255, 0, 0)');
+      const after = [col(xStop), col(yStop)];
+      tHost.style.removeProperty('--axis-x');
+      tHost.style.removeProperty('--viewer-bg');
+      const restored = [col(xStop), col(yStop)];
+      // Sayfada ikinci bir üçlü: geçiş kimlikleri birincininkilerle çakışmamalı
+      const host2 = document.createElement('div');
+      document.body.append(host2);
+      new T.AxisTriad(host2, { quaternion: camQ(FRONT) });
+      const ids = [...document.querySelectorAll('[id]')].map((e) => e.id);
+      host2.remove();
+      const gradIds = [...tsvg.querySelectorAll('linearGradient, radialGradient')].map((e) => e.id);
+      const ok = !!(before[0] && before[1]) && after[0] !== before[0] && after[1] !== before[1]
+        && JSON.stringify(restored) === JSON.stringify(before)
+        && ids.length === new Set(ids).size && gradIds.length === 7 && gradIds.every(Boolean);
+      check('dom: geçiş durakları belirteçlere bağlı: --axis-x ve --viewer-bg değişince X ve arkadaki Y durak rengi yeniden çizim olmadan değişir; sayfada iki üçlü olsa da kimlikler tek',
+        ok, JSON.stringify({ before, after, restored, gradIds }));
+    }
+    {
+      // Görünüm çubuğu en geniş hâlinde (Gelişmiş, 492 px) 728 px'ten dar görüntüleyicide sol alt köşedeki 96 px'lik üçlüye değer
       const gaps = () => {
         const h = tHost.getBoundingClientRect();
         const s = tsvg.getBoundingClientRect();
         return [Math.round(s.left - h.left), Math.round(h.bottom - s.bottom)];
       };
-      tHost.style.width = '700px';
+      tHost.style.width = '728px';
       const wide = gaps();
-      tHost.style.width = '679px';
+      tHost.style.width = '727px';
       const narrow = gaps();
       tHost.style.width = '';
-      check('dom: üçlü sol altta 12 px boşlukla durur; kap 680 px\'ten darsa görünüm çubuğunun üstüne çıkar (alt boşluk 56 px)',
-        JSON.stringify(wide) === '[12,12]' && JSON.stringify(narrow) === '[12,56]', `700 px ${JSON.stringify(wide)}, 679 px ${JSON.stringify(narrow)}`);
+      check('dom: üçlü sol altta 12 px boşlukla durur; kap 728 px\'ten darsa görünüm çubuğunun üstüne çıkar (alt boşluk 56 px)',
+        JSON.stringify(wide) === '[12,12]' && JSON.stringify(narrow) === '[12,56]', `728 px ${JSON.stringify(wide)}, 727 px ${JSON.stringify(narrow)}`);
 
       // Çubuk sığmayınca masaüstü tarayıcıda yatay kaydırma çubuğu çıkar ve çubuk uzar (35 → 51 px): üçlü çubuğun gerçek
       // yüksekliği kadar çıkar. Çubuk gizliyse (Temel, Kart adımı) köşesine döner. Boyut gözlemcisi bir sonraki karede çalışır.
       const frames = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
-      tHost.style.width = '679px';
+      tHost.style.width = '727px';
       fakeDock.style.height = '51px';
       await frames();
       const tall = gaps();
@@ -614,20 +714,90 @@ if (G && T) {
         `51 px ${JSON.stringify(tall)}, gizli ${JSON.stringify(hidden)}, 36 px ${JSON.stringify(back)}`);
     }
     {
-      const xl = axisG('x').querySelector('line');
-      const before = xl.getAttribute('x2');
-      xl.setAttribute('x2', 'ISARET');
+      tcam.quaternion = camQ(FRONT);
       triad.render();
-      const kept = xl.getAttribute('x2') === 'ISARET';
-      xl.setAttribute('x2', before);
+      const xs = axisG('x')?.querySelector('.at-shaft');
+      if (!xs) {
+        check('dom: aynı kamerada yollara dokunmaz; iso\'ya dönünce güncellenir: Y arkada, solar, tabanı görünür', false, 'X gövdesi (.at-shaft) yok');
+      } else {
+        const before = xs.getAttribute('d');
+        xs.setAttribute('d', 'ISARET');
+        triad.render();
+        const kept = xs.getAttribute('d') === 'ISARET';
+        xs.setAttribute('d', before);
+        tcam.quaternion = camQ(G.ISO_DIR);
+        triad.render();
+        const y = axisG('y');
+        const st = {
+          kept, changed: xs.getAttribute('d') !== before,
+          back: [...tsvg.querySelectorAll('.at-back > .at-axis')].map((g) => g.dataset.axis).join(''),
+          yClass: y.getAttribute('class'), fade: getComputedStyle(y).getPropertyValue('--at-fade').trim(),
+          base: shown(y.querySelector('.at-base')), shaft: shown(y.querySelector('.at-shaft')), ring: shown(y.querySelector('.at-ring')),
+        };
+        check('dom: aynı kamerada yollara dokunmaz; iso\'ya dönünce güncellenir: Y arkada, solar, tabanı görünür',
+          kept && st.changed && st.back === 'y' && y.classList.contains('behind') && st.fade === '30%' && st.base && st.shaft && !st.ring,
+          JSON.stringify(st));
+      }
+    }
+    {
+      // Üstten: Z sana uçtan bakar; 12 dilim ok ucunda birleşir, dolguları belirteçlerden (aydınlık ve gölgeli dilim farklı)
+      tcam.quaternion = camQ(TOP);
+      triad.render();
+      const z = axisG('z');
+      const wedges = [...(z?.querySelectorAll('.at-tip path') || [])];
+      const tip = T.triadArrows(G.basisFromQuaternion(camQ(TOP))).find((a) => a.axis === 'z').tip;
+      const apex = `M${Math.round(tip[0] * 100) / 100} ${Math.round(tip[1] * 100) / 100}L`;
+      const fills = wedges.map((p) => getComputedStyle(p).fill);
+      const st = {
+        n: wedges.length, tipShown: shown(z?.querySelector('.at-tip')), front: z?.parentNode?.getAttribute('class'),
+        hidden: ['.at-shaft', '.at-cone', '.at-base', '.at-ring'].filter((s) => shown(z?.querySelector(s))),
+        apex: wedges.every((p) => (p.getAttribute('d') || '').startsWith(apex)), lit: fills[8], shade: fills[2],
+      };
+      check('dom: üstten Z uçtan: 12 dilim görünür, gövde, koni, taban ve halka gizli; dilimler ok ucunda birleşir, aydınlık ve gölgeli dilim farklı renkte',
+        st.n === 12 && st.tipShown && st.front === 'at-front' && !st.hidden.length && st.apex
+          && !!st.lit && st.lit !== 'none' && st.lit !== st.shade,
+        JSON.stringify(st));
+    }
+    {
+      // Zorlanmış renkler (yüksek karşıtlık): style.css'teki @media (forced-colors: active) kuralları koşulsuz, sayfanın sonuna
+      // eklenir; sıra aynı kalır, kazananı özgüllük belirler. Oklar ve harfler CanvasText tonlarında (eksen renginde değil),
+      // küre Canvas dolgulu ve CanvasText çerçeveli olmalı.
       tcam.quaternion = camQ(G.ISO_DIR);
       triad.render();
-      const order = [...tsvg.querySelectorAll('.at-axis')].map((g) => g.dataset.axis).join('');
-      const yg = axisG('y');
-      const x2 = Number(xl.getAttribute('x2'));
-      check('dom: üçlü aynı kamerada özniteliklere dokunmaz; kamera dönünce güncellenir (iso: Y kesikli, arkada, önce çizilir)',
-        kept && Number.isFinite(x2) && x2 !== 58 && order[0] === 'y' && yg.classList.contains('behind') && !yg.classList.contains('dot'),
-        `işaret ${kept ? 'yerinde' : 'silindi'}, x2 ${xl.getAttribute('x2')}, sıra ${order}, y "${yg.getAttribute('class')}"`);
+      const rules = [...document.styleSheets].flatMap((s) => { try { return [...s.cssRules]; } catch { return []; } });
+      const fc = rules.find((r) => r.media && /forced-colors:\s*active/.test(r.media.mediaText));
+      const sys = (c) => {
+        const p = document.createElement('span');
+        p.style.color = c;
+        document.body.append(p);
+        const v = getComputedStyle(p).color;
+        p.remove();
+        return v;
+      };
+      const text = sys('CanvasText');
+      const canvas = sys('Canvas');
+      const style = document.createElement('style');
+      style.textContent = fc ? [...fc.cssRules].map((r) => r.cssText).join('\n') : '';
+      document.head.append(style);
+      /** "rgb(r, g, b)" ya da "color(srgb r g b)" → 0–255 kanallar; gri ise kanallar birbirine 2'den yakın */
+      const chans = (c) => {
+        const m = c.match(/color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)/);
+        if (m) return m.slice(1, 4).map((v) => Number(v) * 255);
+        return (c.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+      };
+      const grey = (c) => { const [r, g, b] = chans(c); return [r, g, b].every(Number.isFinite) && Math.max(r, g, b) - Math.min(r, g, b) < 2; };
+      const st = {
+        found: !!fc, text, canvas,
+        axes: ['x', 'y', 'z'].map((k) => getComputedStyle(axisG(k)).color),
+        labels: ['x', 'y', 'z'].map((k) => getComputedStyle(labelOf(k)).color),
+        stops: ['x', 'y', 'z'].map((k) => getComputedStyle(axisG(k).querySelector('linearGradient stop')).stopColor),
+        sphere: [getComputedStyle(tsvg.querySelector('.at-sphere')).fill, getComputedStyle(tsvg.querySelector('.at-sphere')).stroke],
+      };
+      style.remove();
+      check('dom: zorlanmış renklerde oklar ve harfler CanvasText tonlarında (eksen renginde değil), küre Canvas dolgulu ve CanvasText çerçeveli',
+        st.found && st.axes.every((c) => c === text) && st.labels.every((c) => c === text) && st.stops.every(grey)
+          && st.sphere[0] === canvas && st.sphere[1] === text,
+        JSON.stringify(st));
     }
   }
 }

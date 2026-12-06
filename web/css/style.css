@@ -51,6 +51,8 @@
   --axis-x: #e03131;          /* eksen renkleri iki temada aynı (zeminle ≥ 3:1) */
   --axis-y: #2b8a3e;
   --axis-z: #1c7ed6;
+  --axis-lit: #ffffff;        /* eksen üçlüsü: okların ışık alan yanı bu renge karışır (iki temada aynı) */
+  --axis-shade: #000000;      /* eksen üçlüsü: okların gölgedeki yanı */
   --shadow-1: 0 1px 2px rgba(16, 24, 40, .06);
   --shadow-2: 0 2px 4px rgba(16, 24, 40, .06), 0 8px 20px rgba(16, 24, 40, .10);
   --shadow-3: 0 4px 8px rgba(16, 24, 40, .10), 0 20px 48px rgba(16, 24, 40, .22);
@@ -1096,27 +1098,39 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 1; }
 /* Temel'de gösterilecek düğme yokken (1. adım, kutu henüz yok) boş çubuk çizilmez */
 :root[data-mode="basic"][data-step="kart"] .view-dock,
 :root[data-mode="basic"] .view-dock:has(> #enc-toggles.hidden) { display: none; }
-/* Eksen üçlüsü (axis-triad.js): görüntüleyiciyi kaplayan saydam, tıklanmayan katmanın sol alt köşesinde 72 px'lik SVG.
+/* Eksen üçlüsü (axis-triad.js): görüntüleyiciyi kaplayan saydam, tıklanmayan katmanın sol alt köşesinde 96 px'lik SVG.
    Katman genişlik sorgusunun kabıdır. Kap .viewer-wrap olmaz: onun içindeki sabit konumlu bırakma katmanı (.drop-overlay)
    kapsamaya girerse pencere yerine yalnız görüntüleyiciyi kaplayabilir. Görünüm çubuğu en geniş hâlinde (Gelişmiş, 492 px,
-   ortalı) 680 px'ten dar görüntüleyicide üçlüye değer; orada üçlü çubuğun üstüne çıkar. Ne kadar çıkacağını
-   axis-triad.js çubuğun gerçek yüksekliğinden yazar (--triad-lift = yükseklik + 8): sığmayan çubukta yatay kaydırma
-   çubuğu belirir ve çubuk uzar, gizli çubukta üçlü köşesinde kalır. Değişken yoksa: düğme 28 + iç boşluk ve çerçeve 8 +
-   aralık 8, yani alttan 56 px. */
+   ortalı) 728 px'ten dar görüntüleyicide üçlüye değer (492 + iki yanda 12 + 96 + 8 = 724, 4 px pay); orada üçlü çubuğun
+   üstüne çıkar. Ne kadar çıkacağını axis-triad.js çubuğun gerçek yüksekliğinden yazar (--triad-lift = yükseklik + 8):
+   sığmayan çubukta yatay kaydırma çubuğu belirir ve çubuk uzar, gizli çubukta üçlü köşesinde kalır. Değişken yoksa:
+   düğme 28 + iç boşluk ve çerçeve 8 + aralık 8, yani alttan 56 px. */
 .axis-triad { position: absolute; inset: 0; z-index: 4; pointer-events: none; container: axis-triad / inline-size; }
 .axis-triad-svg { position: absolute; left: var(--sp-3); bottom: var(--sp-3); display: block; overflow: visible; }
-@container axis-triad (max-width: 679px) {
+@container axis-triad (max-width: 727px) {
   .axis-triad-svg { bottom: calc(var(--sp-3) + var(--triad-lift, calc(var(--h-sm) + 8px + var(--sp-2)))); }
 }
-.at-axis[data-axis="x"] { color: var(--axis-x); }
-.at-axis[data-axis="y"] { color: var(--axis-y); }
-.at-axis[data-axis="z"] { color: var(--axis-z); }
-.at-axis line { stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
-.at-axis.behind line { stroke-dasharray: 3.5 2.5; stroke-linecap: butt; }
-.at-axis circle, .at-axis text { fill: currentColor; }
+/* Oklar: eksen rengi currentColor. Durak, taban ve dilim renklerini axis-triad.js --at-c'ye color-mix olarak yazar
+   (eksen rengi --axis-lit / --axis-shade ile karışır, --at-fade kadar --viewer-bg'ye solar). Arkaya bakan eksen (.behind)
+   kesik çizgi yerine zemine %30 solar: saydamlık değil renk karışımı, parçalar birbirinin içinden görünmez (V). */
+.at-axis { --at-fade: 0%; }
+.at-axis.behind { --at-fade: 30%; }
+.at-axis[data-axis="x"], .at-label[data-axis="x"] { color: var(--axis-x); }
+.at-axis[data-axis="y"], .at-label[data-axis="y"] { color: var(--axis-y); }
+.at-axis[data-axis="z"], .at-label[data-axis="z"] { color: var(--axis-z); }
+.at-axis stop { stop-color: var(--at-c); }
+.at-base { fill: var(--at-c); }
+/* Dilim aralarında saç teli boşluk kalmasın: dilim kendi renginde ince çerçeveli */
+.at-tip path { fill: var(--at-c); stroke: var(--at-c); stroke-width: .3; stroke-linejoin: round; }
+.at-ring { fill: none; stroke: currentColor; stroke-width: 1.8; }
+/* Ortadaki küre küpün malzemesinden */
+.at-sphere { stroke: var(--cube-border); stroke-width: .8; }
+.at-sphere-lit { stop-color: var(--cube-face-lit); }
+.at-sphere-mid { stop-color: var(--cube-face); }
+.at-sphere-shade { stop-color: var(--cube-face-shade); }
 /* Harfin görüntüleyici zemini renginde halesi: model harfin altına düşse de okunur */
-.at-axis text {
-  font: 700 12px var(--sans); text-anchor: middle; dominant-baseline: central;
+.at-label {
+  fill: currentColor; font: 700 12px var(--sans); text-anchor: middle; dominant-baseline: central;
   paint-order: stroke; stroke: var(--viewer-bg); stroke-width: 3px; stroke-linejoin: round;
 }
 .empty-state {
@@ -1403,6 +1417,10 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 1; }
   .vc-arrow-tri { fill: ButtonText; stroke: ButtonText; }
   .viewcube-svg:not(.dragging) .vc-arrow:is(:hover, .is-pressed) .vc-arrow-hit { fill: transparent; stroke: Highlight; }
   .viewcube-svg:not(.dragging) .vc-arrow:is(:hover, .is-pressed) .vc-arrow-tri { fill: Highlight; stroke: Highlight; }
-  .at-axis { color: CanvasText; }
-  .at-axis text { stroke: Canvas; }
+  /* Eksen üçlüsü: oklar CanvasText tonlarında (solma gerçek zemine, Canvas'a), küre Canvas dolgulu ve CanvasText çerçeveli.
+     Seçici, eksen rengini veren [data-axis] kuralı kadar özgül olmalı; yoksa oklar eksen renginde kalır. */
+  .axis-triad { --viewer-bg: Canvas; }
+  .at-axis[data-axis], .at-label[data-axis] { color: CanvasText; }
+  .at-label { stroke: Canvas; }
+  .at-sphere { fill: Canvas; stroke: CanvasText; }
 }
