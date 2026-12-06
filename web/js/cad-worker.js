@@ -370,6 +370,8 @@ function legacyLid(g, outline = g.outer) {
   for (const bar of g.lipBars) {
     lid = lid.fuse(makeBox(bar.min, bar.max));
   }
+  // V2.12 çentik dolgu dili: kapaktan inip üstten açık port çentiğini doldurur (notchtab.js)
+  for (const t of g.notchTabs || []) lid = lid.fuse(makeBox(t.min, t.max));
   // Geçmeli kapak: kanca kolları (işlemsiz: keskin kök, çıkma açısız)
   for (const a of g.snapArms || []) lid = lid.fuse(armSolid(a, g, { ri: 0, ro: 0, dr: 0 }));
   const tubes = g.lidTubes || [];
@@ -896,6 +898,25 @@ function presserSolid(pr, draftDeg) {
   const g = (pr.max[2] - pr.min[2]) * tanD(draftDeg);
   const rect = (e) => draw([pr.min[0] - e, pr.min[1] - e]).lineTo([pr.max[0] + e, pr.min[1] - e]).lineTo([pr.max[0] + e, pr.max[1] + e]).lineTo([pr.min[0] - e, pr.max[1] + e]).close();
   return rect(0).sketchOnPlane('XY', pr.min[2]).loftWith(rect(g).sketchOnPlane('XY', pr.max[2]), { ruled: true });
+}
+
+/**
+ * Çentik dolgu dili (V2.12, enjeksiyon kapağı) için presserSolid uç kutusu. Kök (cavTop) gövdenin ağızdaki ölçüsünden
+ * kurulur: açılı çentik ağızda (cavTop − zNotch)·tan(gövde açısı) kadar geniştir (eksi kapak boşluğu korunur), dış yüz
+ * gövdenin büyüyen dış hattında, iç yüz büyüyen cep kadar dışa kayar (kapak diline gömülü kalır). Uç her yanda
+ * h·tan(deg) içeri alınır; deg ≥ gövde açısı olduğundan dil hiçbir yükseklikte çentik yanına ya da dış duvarın dışına taşmaz.
+ */
+function tabTip(t, g, st, deg) {
+  const tb = st.baseDraft ? tanD(st.baseDraft) : 0;
+  const s = (t.max[2] - t.min[2]) * tanD(deg);
+  const outerGrow = (st.rim.L - g.outer.L) / 2;
+  const min = [...t.min];
+  const max = [...t.max];
+  const w = (g.cavTop - t.zNotch) * tb; // açılı çentik ağızda bu kadar geniş
+  min[t.along] -= w; max[t.along] += w;
+  if (t.dir > 0) { max[t.axis] += outerGrow; min[t.axis] += st.pocketGrow; } else { min[t.axis] -= outerGrow; max[t.axis] -= st.pocketGrow; }
+  for (const k of [t.along, t.axis]) { min[k] += s; max[k] -= s; }
+  return { min, max };
 }
 
 /**
@@ -1711,6 +1732,17 @@ function buildLidTreated(g, T, rep, st) {
       return L.lipDraftDeg > 0 ? lipEndsDrafted(s, bar, g, L.lipDraftDeg) : s;
     }) : { shape: null, err: '' };
     adds.push({ key: 'lip', feature: 'kapak dili', shape: m.shape, err: m.err, plain, treats });
+  }
+  // Çentik dolgu dili (V2.12, notchtab.js): kapaktan inip üstten açık port çentiğini doldurur. Enjeksiyon kapağında yan
+  // yüzler çıkma açılı (en az gövde çentiğinin açısı, kapak INJ-DRAFT limits.tab); diğer süreçlerde düz blok
+  const tabDeg = L.process === 'injection' ? Math.max(st.baseDraft || 0, L.tabDraftDeg || 0) : 0;
+  for (const t of g.notchTabs || []) {
+    const plain = () => makeBox(t.min, t.max);
+    if (tabDeg > 0) {
+      const m = tryMake(() => presserSolid(tabTip(t, g, st, tabDeg), tabDeg));
+      adds.push({ key: 'tab', feature: 'çentik dolgu dili', shape: m.shape, err: m.err, plain,
+        treats: [{ key: 'tab.draft', feature: 'çentik dolgu dili yüzleri çıkma açısı', kind: 'draft', size: tabDeg, rule: 'INJ-DRAFT', note: 'kökte gövde çentiği eksi kapak boşluğu, uca doğru incelir' }] });
+    } else adds.push({ key: 'tab', feature: 'çentik dolgu dili', shape: null, plain, treats: [] });
   }
   // Geçmeli kapak kanca kolları: iki yüzde kök radyüsü (tasarımın R'si; Bayer ≥ 0,38 mm, Hubs ≥ 0,5·h). Enjeksiyonda dış
   // yüz ve uç yüzler çıkma açılı; gövde cebi açılıysa kol, kanca yüksekliğindeki cep büyümesi kadar duvara kaydırılır.

@@ -297,6 +297,8 @@ function partPolicy(process, rules, ctx) {
     // Enjeksiyon: kart kenarı desteği (gövde) ve kart baskı dili (kapak) çekme yönüne paralel yüzlerinin açısı, °
     padDraftDeg: 0,
     presserDraftDeg: 0,
+    // V2.12: kapaktan inen çentik dolgu dilinin yan yüzleri (yalnız enjeksiyon kapağında; notchtab.js), °
+    tabDraftDeg: 0,
     cutoutBreak: 0,
     grooveBottomR: 0,
     grooveEdgeBreak: 0,
@@ -357,7 +359,7 @@ function partPolicy(process, rules, ctx) {
       draftDeg: 'INJ-DRAFT', floorFillet: 'GEO-FILLET-INNER', outerBottomFillet: 'GEO-FILLET-OUTER', rimOuterBreak: 'INJ-DRAFT',
       rimLeadIn: 'GEO-LEADIN', lipTipChamfer: 'GEO-LEADIN', lipRootFillet: 'GEO-FILLET-INNER', lipDraftDeg: 'INJ-DRAFT',
       bossRootFillet: 'GEO-BOSS', bossTipChamfer: 'GEO-BOSS', bossDraftDeg: 'GEO-BOSS', tubeRootFillet: 'GEO-BOSS', outerTopFillet: 'GEO-FILLET-OUTER',
-      holeEntry: 'GEO-HOLE-ENTRY', concaveMinR: 'GEO-CORNER-CONCAVE', latchRootR: 'GEO-FILLET-INNER',
+      holeEntry: 'GEO-HOLE-ENTRY', concaveMinR: 'GEO-CORNER-CONCAVE', latchRootR: 'GEO-FILLET-INNER', tabDraftDeg: 'INJ-DRAFT',
     };
   } else if (process === 'cnc') {
     P.outerEdgeBreak = CNC_EDGE_BREAK;
@@ -422,7 +424,8 @@ export function treatmentFor(design, rules, lidRules = rules) {
   const base = partPolicy(rules.process, rules, ctxB);
   // Kapak: plaka yan yüzü + dil + boru boyu + geçme kancası kolu en derin özelliktir
   const tubeH = Math.max(0, ...(g.lidTubes || []).map((t) => Math.abs(t.z1 - t.z0)));
-  const tubeLen = Math.max(tubeH, ...(g.lipBars || []).map((b) => b.max[2] - b.min[2]), ...(g.snapArms || []).map((a) => a.zRoot - a.zTip));
+  const tabH = Math.max(0, ...(g.notchTabs || []).map((b) => b.max[2] - b.min[2])); // V2.12 çentik dolgu dilleri
+  const tubeLen = Math.max(tubeH, tabH, ...(g.lipBars || []).map((b) => b.max[2] - b.min[2]), ...(g.snapArms || []).map((a) => a.zRoot - a.zTip));
   const lid = partPolicy(lr.process, lr, { ...ctxB, wall: lidT, depth: lidT + tubeLen, toolD: toolOf(g.lidToolDiameter) ?? (lr.process === rules.process && lr.id === rules.id ? ctxB.toolD : null) });
   if (lid.process === 'injection') {
     lid.pull = [0, 0, -1];
@@ -433,9 +436,12 @@ export function treatmentFor(design, rules, lidRules = rules) {
     // Kart baskı dilleri plakadan kartın üstüne iner: boru gibi kendi boyuyla (design.js kapak INJ-DRAFT limits.presser)
     const presserH = Math.max(0, ...(g.edgePressers || []).map((q) => g.cavTop - q.min[2]));
     if (presserH > 0) lid.presserDraftDeg = lidTubeDraft(lidT, presserH, lr.draft_angle_min);
+    // Çentik dolgu dilleri de plakadan aşağı iner: en uzun dilin boyuyla (design.js kapak INJ-DRAFT limits.tab)
+    if (tabH > 0) lid.tabDraftDeg = lidTubeDraft(lidT, tabH, lr.draft_angle_min);
   }
   // Gövdeye özgü olmayan alanlar kapakta kullanılmaz (ve tersi): rapor sade kalsın
   base.lipTipChamfer = 0; base.lipRootFillet = 0; base.lipDraftDeg = 0; base.tubeRootFillet = 0; base.outerTopFillet = 0; base.presserDraftDeg = 0;
+  base.tabDraftDeg = 0;
   lid.rimLeadIn = 0; lid.floorFillet = 0; lid.outerBottomFillet = 0; lid.rimOuterBreak = 0; lid.nutDogbone = 0; lid.cutoutBreak = 0; lid.padDraftDeg = 0;
   lid.limited = [];
   if (lid.process === 'fdm') lid.bossRootFillet = 0; // kapakta boss yok; boru kökü tubeRootFillet
@@ -462,7 +468,7 @@ export function treatmentFor(design, rules, lidRules = rules) {
   if (g.din) {
     clip = partPolicy(rules.process, rules, { ...ctxB, depth: 10 });
     clip.pull = null;
-    clip.draftDeg = 0; clip.bossDraftDeg = 0; clip.padDraftDeg = 0; clip.presserDraftDeg = 0; // klips enjeksiyonda zaten yan maça ister (mount.js uyarısı): açı uygulanmaz
+    clip.draftDeg = 0; clip.bossDraftDeg = 0; clip.padDraftDeg = 0; clip.presserDraftDeg = 0; clip.tabDraftDeg = 0; // klips enjeksiyonda zaten yan maça ister (mount.js uyarısı): açı uygulanmaz
     clip.floorFillet = 0; clip.rimLeadIn = 0; clip.rimOuterBreak = 0; clip.outerBottomFillet = 0; clip.lipTipChamfer = 0;
     clip.lipRootFillet = 0; clip.lipDraftDeg = 0; clip.tubeRootFillet = 0; clip.outerTopFillet = 0; clip.cutoutBreak = 0;
     clip.limited = [];

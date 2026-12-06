@@ -73,7 +73,7 @@ Bir kaynağın bazı maddeleri doğrulanıp bazıları doğrulanmamışsa ayrın
 - **[C4]** Xometry — *CNC Machining Design Guide* (PDF). <https://xometry.pro/wp-content/uploads/2023/07/TR-EN-CNC-Machining-Design-Guide.pdf>
   Kullanım: iç köşe 1,3 × takım yarıçapı; 1:4 ideal, 1:8 mümkün; cep ≤ 4 × genişlik; taban radyüsü; standart matkap; kör delik + %25; kenar mesafesi; kılavuz altında ≥ 0,5 d. Durum: doğrulandı.
 - **[C5]** Xometry — *CNC Machining: Optimizing Internal Corner Radii*. <https://www.xometry.com/resources/machining/cnc-machining-optimizing-internal-corner-radii/>
-  Kullanım: köşe radyüsünü takım yarıçapından biraz büyük seçme. Durum: doğrulandı.
+  Kullanım: köşe radyüsünü takım yarıçapından biraz büyük seçme. V2.12'de CNC kapakta kapak dili çentik dolgu dilinin iki yanında freze çapı + 0,2 mm açılır: dikey iç köşe en az takım yarıçapıyla kalır, keskin işlenemez (LID-NOTCH-TAB). Durum: doğrulandı.
 - **[C6]** Xometry — *CNC Machining Thin Walls*. <https://www.xometry.com/resources/machining/cnc-machining-thin-walls/>
   Kullanım: duvar yükseklik/kalınlık ≤ 10:1. Durum: doğrulandı.
 - **[C7]** Xometry — *The machining costs you should consider when designing with chamfers and fillets*. <https://www.xometry.com/blog/the-machining-costs-you-should-consider-when-designing-with-chamfers-and-fillets>
@@ -120,7 +120,7 @@ Bir kaynağın bazı maddeleri doğrulanıp bazıları doğrulanmamışsa ayrın
 ## Enjeksiyon kalıplama
 
 - **[K1]** Protolabs — *Injection Molding Wall Thickness Guidelines*. <https://www.protolabs.com/resources/design-tips/improving-part-design-with-uniform-wall-thickness/>
-  Kullanım: malzemeye göre nominal et aralığı; ince etin komşunun %40–60'ı olması. Durum: doğrulandı; istisna listesi ve ±%10 düzgünlük hedefi düzeltildi (bu kaynakta yok).
+  Kullanım: malzemeye göre nominal et aralığı; ince etin komşunun %40–60'ı olması. V2.12'den beri enjeksiyon kapağında kapak dili çentik dolgu dilinin arkasında kesilir: dil ile dolgu dilinin birleşimi bu sınırı aşan kalın kesit olurdu (LID-NOTCH-TAB). Durum: doğrulandı; istisna listesi ve ±%10 düzgünlük hedefi düzeltildi (bu kaynakta yok).
 - **[K2]** Protolabs — *Design Stronger Molded Parts with Ribs, Gussets, and Durable Materials*. <https://www.protolabs.com/resources/design-tips/design-stronger-molded-parts/>
   Kullanım: boyuta göre nominal et; 1,5–2,5 mm kararlı aralık; ≥ 3,8 mm çöküntü; nervür ≤ 0,6 t. Durum: doğrulandı.
 - **[K3]** Protolabs — *Injection Molding Basics*. <https://www.protolabs.com/resources/design-tips/injection-molding-basics/>
@@ -128,7 +128,7 @@ Bir kaynağın bazı maddeleri doğrulanıp bazıları doğrulanmamışsa ayrın
 - **[K4]** Protolabs — *Plastic Boss Design on Molded Parts*. <https://www.protolabs.com/resources/design-tips/plastic-boss-design-on-molded-parts/>
   Kullanım: boss eti nominal etin %40–60'ı (INJ-BOSS-WALL). Durum: doğrulandı.
 - **[K5]** Protolabs — *Draft Angle Guidelines for Injection Molding*. <https://protolabs.com/resources/design-tips/improving-part-moldability-with-draft/>
-  Kullanım: en az 0,5°, 1–2° iyi, 25,4 mm başına ~1°; derinlik ve ete göre çıkma açısı tablosu (INJ-DRAFT, `treat.js injectionDraft`). Durum: doğrulandı.
+  Kullanım: en az 0,5°, 1–2° iyi, 25,4 mm başına ~1°; derinlik ve ete göre çıkma açısı tablosu (INJ-DRAFT, `treat.js injectionDraft`; V2.12'de çentik dolgu dili de kapak borusu formülüyle, `lidTubeDraft`). Durum: doğrulandı.
 - **[K6]** Protolabs — *Designing for Mouldability, Volume 1* (PDF). <https://www.protolabs.com/media/949709/dfm1-english.pdf>
   Kullanım: derin duvarda çıkma açısı (50–101 mm'de 3° ya da 3 mm et; `injectionDraft`'ta 50,8 mm üstü 3°), çekirdek–kavitede ≥ 2°; sürgülü kapamada 3°; yan maça (INJ-SIDE-ACTION, MNT-DIN-PROCESS). Durum: doğrulandı (kapama 3° maddesi dahil; yan maça, tolerans ve yolluk maddeleri kontrol edilmedi).
 - **[K7]** Protolabs — *Cutting corners on injection molded parts*. <https://www.protolabs.com/resources/design-tips/cutting-corners-on-injection-molded-parts/>

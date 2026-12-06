@@ -40,6 +40,7 @@ import { pickLength, plugEnvelope, plugAdjust, roofOpening, panelTypeFor, SEAL_P
 import { OPPOSITE_SIDE, slideFree } from './insertpath.js';
 import { clampPitchMax, lidModulus, planEdgeSpots, thermalRise, areaForRise } from './ipcalc.js';
 import { runDesignLoop } from './dfm/loop.js';
+import { planNotchTabs, trimLipBehindTabs, TAB_MIN } from './notchtab.js';
 import { injectionDraft, lidTubeDraft, concaveMinR, cncToolDiameter, validToolDiameter, stdCutterAtMost, nutDogboneR, nutMaxTool, NUT_RELIEF_MIN,
   cncCornerLimits, cncCutoutR, cncDepthMachinable, stdCutterForDepth, STD_CUTTERS, CNC_DEPTH_RATIO_MAX, CNC_SMALL_TOOL, CNC_SMALL_TOOL_DEPTH } from './treat.js';
 
@@ -1028,7 +1029,8 @@ export function computeDesign(analysis, rules, params, options = {}) {
     const pu = portUsage(pt0.key, pt0.name, pt0.partId);
     const enabled = pu ? pu.usage !== 'none' : ov.enabled ?? (pt0.crossing || pt0.pulledIn || pt0.connectorLike || !!pt0.manual || !!pt0.enclosedPort);
     // Takma yolu (PORT-INSERT): kart kutuya yukarıdan indirilir. İç duvar düzlemini geçen parça kapalı pencereden geçemez,
-    // pencerenin üstündeki duvara çarpar; kullanıcı stil seçmediyse açıklık üstten açık çentik olur (kapak üstünü kapatır).
+    // pencerenin üstündeki duvara çarpar; kullanıcı stil seçmediyse açıklık üstten açık çentik olur (kapaktan inen dolgu dili
+    // kapatır, V2.12 notchtab.js).
     // IP'de çentik conta kanalını keseceği için pencere kalır ve takma yolu incelemede raporlanır.
     const crossOpen = enabled && pt0.crossing && !seal;
     let style = ov.style || (crossOpen ? 'notch' : defaultStyle);
@@ -1107,6 +1109,9 @@ export function computeDesign(analysis, rules, params, options = {}) {
   });
   // Açıklığı açılan portlar (açık ve cut !== false): kesimler, açıklık kuralları, panel ve sabitleme yerleşimi bunları görür
   const openPorts = ports.filter((pt) => pt.enabled && pt.cut !== false);
+  // Çentik dolgu dili (V2.12, notchtab.js): IP'siz tasarımda üstten açık çentiğin açıklık üstündeki kısmını kapaktan inen
+  // dil doldurur; genişlik çentik − 2·fit, dış yüz dış duvarda, alt kenar açıklığın üstü (komşu açıklık varsa onun üstü)
+  const { tabs: notchTabs, skipped: notchTabSkipped } = planNotchTabs(ports, { fit, cavTop, cutoutClearanceZ: rules.cutout_clearance_z, seal: !!seal });
   // IP portları (V2.11): kullanımı none dışında olan ya da konnektör adlı/aileli portlar. Kullanılmayan konnektör de
   // listelenir (kullanıcı kullanımı değiştirebilsin); duvara yakın ama port olmayan parça (LED, kondansatör) kullanılmıyorsa
   // listelenmez. Sızdırmazlık raporu, kontrol listesi ve IP-PORT-USAGE bunları görür
@@ -1289,6 +1294,18 @@ export function computeDesign(analysis, rules, params, options = {}) {
     } else {
       lipRemoved.push({ side: s.side, who: best.who, allowed: best.allowed, path: best.who === pathWho && !!pathWho });
     }
+  }
+  // V2.12: kapak dili çentik dolgu diliyle birleşir (FDM'de olduğu gibi kalır). Enjeksiyonda dil, dolgu dilinin arkasında
+  // kesilir: birleşim komşu etin %40–60'ını aşan kalın kesit olurdu (K1); uçlarda lipT kadar bindirme kalır. CNC'de dil ile
+  // dolgu dili arasındaki dikey iç köşe keskin işlenemez (freze yarıçapı kalır, gövdedeki çentik kenarına çarpar): dil,
+  // dolgu dilinin iki yanında kapak frezesi çapı + 0,2 mm açılır (geçme kancası kolu gibi, snap.js gapL). Dokunulmayan
+  // çubuk aynı nesne olarak döner.
+  let lipCutBehindTabs = null; // 'injection' | 'cnc' | null: kapak dili gerçekten kesildiyse süreç
+  const tabLipOverlap = lr.process === 'injection' ? lipT : lr.process === 'cnc' ? -(toolL + 0.2) : null;
+  if (tabLipOverlap !== null && notchTabs.length) {
+    const trimmed = trimLipBehindTabs(lipBars, notchTabs, { overlap: tabLipOverlap, minLen: LIP_MIN_LENGTH });
+    if (trimmed.length !== lipBars.length || trimmed.some((b, i) => b !== lipBars[i])) lipCutBehindTabs = lr.process;
+    lipBars.splice(0, lipBars.length, ...trimmed);
   }
 
   // --- Bağlantı (M2): montaj deliklerinden standoff, kapak borusu ve vidalar ---
@@ -2620,7 +2637,8 @@ export function computeDesign(analysis, rules, params, options = {}) {
   const lidOwn = mixedLid;
   const lidMeta = (m = {}) => ({ ...m, part: 'lid' });
   // Kapak plakasından aşağı inen en uzun özellik (dil ya da vida borusu)
-  const lidFeatH = Math.max(0, ...lidTubes.map((t) => t.length || 0), ...lipBars.map((l) => l.depth || 0), ...(snap ? snap.arms.map((a) => a.zRoot - a.zTip) : []));
+  const lidFeatH = Math.max(0, ...lidTubes.map((t) => t.length || 0), ...lipBars.map((l) => l.depth || 0), ...(snap ? snap.arms.map((a) => a.zRoot - a.zTip) : []),
+    ...notchTabs.map((t) => t.h));
   const WARP_MATERIALS = ['abs', 'asa', 'pc', 'pa12'];
   if (proc === 'fdm') {
     const nz = rules.process_params.nozzle_diameter;
@@ -2807,14 +2825,19 @@ export function computeDesign(analysis, rules, params, options = {}) {
     // Geçme kancası kolları da plakadan aşağı iner: aynı formül, kol + kanca boyuyla (snap.js armDraftDeg)
     const snapH = snap ? Math.max(0, ...snap.arms.map((a) => a.zRoot - a.zTip)) : 0;
     const snapLimit = snapH > 0 ? lidTubeDraft(lidT, snapH, lrules.draft_angle_min) : null;
+    // V2.12: çentik dolgu dilleri de plakadan aşağı iner: aynı formül, en uzun dilin boyuyla (treat.js tabDraftDeg)
+    const tabH = Math.max(0, ...notchTabs.map((t) => t.h));
+    const tabLimit = tabH > 0 ? lidTubeDraft(lidT, tabH, lrules.draft_angle_min) : null;
     const parts = [`plaka yan yüzüne en az ${f(plateLimit)}°`];
     if (lipLimit !== null) parts.push(`${f(lipH)} mm boyundaki dile (uç yüzleri dahil) en az ${f(lipLimit)}°`);
     if (tubeLimit !== null) parts.push(`${f(tubeH)} mm boyundaki vida borularına en az ${f(tubeLimit)}°`);
     if (presserLimit !== null) parts.push(`${f(presserH)} mm boyundaki kart baskı dillerine en az ${f(presserLimit)}°`);
     if (snapLimit !== null) parts.push(`${f(snapH)} mm boyundaki geçme kancası kollarına (uç yüzleri dahil) en az ${f(snapLimit)}°`);
+    if (tabLimit !== null) parts.push(`${f(tabH)} mm boyundaki çentik dolgu dillerine en az ${f(tabLimit)}°`);
     add('info', `${label ? `Kapak (${label})` : 'Kapak'} kalıp çıkma açısı: ${parts.join(', ')} draft uygulanmalı; katı modelde uygulandığı oluşturma sonrası doğrulanır.${tubeH > 0 ? ' Vida geçiş delikleri düz (açısız) maça pimiyle açılır.' : ''}`,
-      null, null, 'INJ-DRAFT', lidMeta({ limit: Math.max(plateLimit, lipLimit ?? 0, tubeLimit ?? 0, presserLimit ?? 0, snapLimit ?? 0),
-        limits: { plate: plateLimit, lip: lipLimit, tube: tubeLimit, ...(presserLimit !== null ? { presser: presserLimit } : {}), ...(snapLimit !== null ? { snap: snapLimit } : {}) }, op: '>=', unit: '°' }));
+      null, null, 'INJ-DRAFT', lidMeta({ limit: Math.max(plateLimit, lipLimit ?? 0, tubeLimit ?? 0, presserLimit ?? 0, snapLimit ?? 0, tabLimit ?? 0),
+        limits: { plate: plateLimit, lip: lipLimit, tube: tubeLimit, ...(presserLimit !== null ? { presser: presserLimit } : {}), ...(snapLimit !== null ? { snap: snapLimit } : {}),
+          ...(tabLimit !== null ? { tab: tabLimit } : {}) }, op: '>=', unit: '°' }));
   };
   const nf4 = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 4 });
   if (proc === 'injection') {
@@ -3063,6 +3086,9 @@ export function computeDesign(analysis, rules, params, options = {}) {
   let sideMachining = false;
   // IP'de duvarı geçen ama duvarı kapalı portun düzeltmesi: dışarıdan servis (O-ring'li kapaklı açıklık)
   const accessFix = (pt) => ({ key: 'portUsage', value: `${pt.key}|access`, label: USAGE_LABEL.access });
+  // Çentiğin üstünü ne kapatır (V2.12): dolgu dili eklendiyse o, eklenmediyse (kalan boşluk < TAB_MIN) yalnız kapak
+  const tabbed = new Set(notchTabs.map((t) => t.key));
+  const capText = (pt) => (tabbed.has(pt.key) ? 'açıklığın üstünü kapaktan inen dolgu dili kapatır' : 'kapak üstünü kapatır');
   for (const pt of ports) {
     const focus = { partId: pt.partId };
     if (!pt.enabled) {
@@ -3082,7 +3108,7 @@ export function computeDesign(analysis, rules, params, options = {}) {
       continue;
     }
     if (pt.insertNotch) {
-      add('info', `${pt.name} ${pt.side} duvarını ${f(pt.protrude)} mm geçiyor: kart yukarıdan indirilirken kapalı pencerenin üst kenarına çarpacağı için açıklık üstten açık (çentik) yapıldı; kapak üstünü kapatır.`,
+      add('info', `${pt.name} ${pt.side} duvarını ${f(pt.protrude)} mm geçiyor: kart yukarıdan indirilirken kapalı pencerenin üst kenarına çarpacağı için açıklık üstten açık (çentik) yapıldı; ${capText(pt)}.`,
         null, focus, 'PORT-INSERT', { measured: num(pt.protrude), unit: 'mm' });
     } else if (pt.crossing && pt.style === 'window') {
       const others = insertSides.filter((s) => s !== pt.side);
@@ -3119,7 +3145,7 @@ export function computeDesign(analysis, rules, params, options = {}) {
       pt.adj && (pt.adj.plugW > 0 || pt.adj.plugH > 0) ? `fiş gövdesi ${f(pt.plug.a1 - pt.plug.a0)} × ${f(pt.plug.z1 - pt.plug.z0)} mm` : null].filter(Boolean).join(', ');
     add('ok', `${pt.name}: ${pt.side} duvarında ${styleText(pt.style)} açıklık ${f(pt.openWidth)} × ${f(pt.openHeight)} mm${adjText ? ` (${adjText})` : ''}.`, null, focus, 'PORT-OPEN');
     if (pt.autoNotch) {
-      add('info', `${pt.name}: açıklığın üstünde yalnızca ${f(Math.max(pt.bridge, 0))} mm duvar kalacağı için açıklık üst kenara kadar uzatıldı; kapak üstünü kapatır.`, null, focus, 'PORT-AUTO-NOTCH',
+      add('info', `${pt.name}: açıklığın üstünde yalnızca ${f(Math.max(pt.bridge, 0))} mm duvar kalacağı için açıklık üst kenara kadar uzatıldı; ${capText(pt)}.`, null, focus, 'PORT-AUTO-NOTCH',
         { measured: num(Math.max(pt.bridge, 0)), limit: num(minBridge), op: '>=', unit: 'mm' });
     }
     if (pt.clippedBottom) add('warn', `${pt.name}: açıklık tabana kadar inemeyeceği için alt kısmı kırpıldı.`, null, focus, 'PORT-CLIPPED');
@@ -3280,6 +3306,20 @@ export function computeDesign(analysis, rules, params, options = {}) {
   }
 
   cat = 'kapak';
+  // Çentik dolgu dili (V2.12): dil eklenen çentikler ve (kalan boşluk ya da genişlik TAB_MIN'den az) eklenmeyenler
+  if (notchTabs.length || notchTabSkipped.length) {
+    const skipTxt = notchTabSkipped.length
+      ? `${notchTabSkipped.map((s) => s.name).join(', ')}: çentikte kalan boşluk ya da dil genişliği ${f(TAB_MIN)} mm'den az, dil eklenmedi.` : '';
+    const tabTxt = notchTabs.map((t) => `${t.name} (${t.side}, ${f(t.h)} mm${t.raisedBy ? `, ${t.raisedBy} açıklığının üstünde` : ''})`).join(', ');
+    const text = notchTabs.length
+      ? `${notchTabs.length} port çentiği kapaktan inen dolgu diliyle kapanır: ${tabTxt}. Dil çentik yanlarında ${f(fit)} mm pay bırakır.` +
+        `${lipCutBehindTabs === 'injection' ? ' Kapak dili dolgu dillerinin arkasında kesildi (kalın kesit olmasın).' : ''}` +
+        `${lipCutBehindTabs === 'cnc' ? ` Kapak dili dolgu dillerinin iki yanında Ø${f(toolL)} freze çapı + 0,2 mm açıldı: dil ile dolgu dili arasındaki dikey iç köşe keskin işlenemez.` : ''}` +
+        `${skipTxt ? ` ${skipTxt}` : ''}`
+      : skipTxt;
+    add('info', text, null, null, 'LID-NOTCH-TAB',
+      { part: 'lid', ...(notchTabs.length ? { measured: num(Math.max(...notchTabs.map((t) => t.h))), unit: 'mm' } : {}) });
+  }
   for (const r of lipRemoved) {
     add('info', r.path ? `Kapak dili ${r.side} kenarında kaldırıldı: ${r.who} dile sığmıyor (geri çekilmiş konnektörün önü açık kalmalı).`
       : `Kapak dili ${r.side} kenarında kaldırıldı: altında yüksek bileşen var${r.who ? ` (${r.who})` : ''}.`, null, r.who && !r.path ? partIdByName(r.who) : null, 'LID-LIP-REMOVED', { part: 'lid' });
@@ -3728,6 +3768,8 @@ export function computeDesign(analysis, rules, params, options = {}) {
       lidT,
       zTop,
       lipBars: lipBars.map((l) => ({ min: l.min, max: l.max })),
+      // Çentik dolgu dili (V2.12): anma kutusu; enjeksiyonda katı model açıyı zNotch (çentik altı) ve yönle kurar
+      notchTabs: notchTabs.map((t) => ({ min: t.min, max: t.max, axis: t.axis, along: t.along, dir: t.dir, zNotch: t.zNotch })),
       standoffs: standoffs.map((s) => ({
         x: s.x, y: s.y, od: s.od, holeD: s.holeD, depth: s.depth, z0: s.z0, z1: s.z1, countersink: s.countersink,
         integral: s.integral !== false, nutPocket: s.nutPocket || null, bottomCountersink: s.bottomCountersink || null,
@@ -3790,6 +3832,7 @@ export function computeDesign(analysis, rules, params, options = {}) {
     ports,
     portCandidates,
     lipBars,
+    notchTabs,
     lipRemoved,
     lipSplit,
     mountHoles,

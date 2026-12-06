@@ -12,7 +12,7 @@ import { createDesignUI } from './design-ui.js';
 import { readUiMode, writeUiMode, UI_MODES } from './ui-mode.js';
 import { STEPS, STEP_LABELS, stepOfStage, stepStatus, boardFacts } from './steps.js';
 
-const APP_VERSION = '0.32.0 (V2.11)';
+const APP_VERSION = '0.33.0 (V2.12)';
 
 const LARGE_FILE_MB = 50;
 

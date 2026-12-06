@@ -3635,6 +3635,8 @@ export function createDesignUI({ viewer, ui }) {
       // Bölünmüş kenar (geri çekilmiş port önünde) birden çok çubuktur: kenar sayısı tekil kenarlardan
       ['Kapak dili', `${new Set(d.lipBars.map((l) => l.side)).size} / 4 kenar`, [d.lipRemoved.length ? `kaldırılan: ${d.lipRemoved.map((x) => x.side).join(', ')}` : '',
         (d.lipSplit || []).length ? `port önünde kesilen: ${d.lipSplit.map((x) => x.side).join(', ')}` : ''].filter(Boolean).join(' · ') || 'tüm kenarlarda'],
+      // V2.12: port çentiğini kapaktan inen dolgu dili kapatır (notchtab.js)
+      ...((d.notchTabs || []).length ? [['Çentik dolgu dili', `${d.notchTabs.length} dil`, d.notchTabs.map((t) => `${t.name} ${f2(t.h)} mm`).join(' · ')]] : []),
       ['Bağlantı', `${d.screws.length} vida`, d.standoffs.length ? `${d.standoffs.length} standoff · ${d.lidTubes.length} kapak borusu` : 'montaj deliği yok'],
       ['Port açıklığı', `${d.geometry.cutouts.length}`, ports.length ? ports.map((p) => `${p.side} ${p.style === 'notch' ? 'çentik' : 'pencere'}`).join(' · ') : 'yok'],
       ['Panel elemanı', `${(d.panel?.items || []).length}`, (d.panel?.items || []).length ? d.panel.items.map((it) => it.title).slice(0, 3).join(' · ') : 'yok'],
@@ -4302,6 +4304,7 @@ export function createDesignUI({ viewer, ui }) {
       cavity: { L: d.cavity.L, W: d.cavity.W, H: d.cavity.H, ...(Object.keys(d.cavity.insertRoom || {}).length ? { insertRoom: d.cavity.insertRoom } : {}), ...(Object.keys(d.cavity.sideRoom || {}).length ? { sideRoom: d.cavity.sideRoom } : {}) },
       z: d.z,
       lipBars: d.lipBars.map((l) => ({ side: l.side, depth: l.depth })),
+      notchTabs: (d.notchTabs || []).map((t) => ({ name: t.name, side: t.side, h: t.h, w: t.w })),
       ports: d.ports.map((p) => ({
         name: p.name, side: p.side, crossing: p.crossing, enabled: p.enabled, style: p.style,
         openWidth: p.openWidth, openHeight: p.openHeight, recess: p.recess,

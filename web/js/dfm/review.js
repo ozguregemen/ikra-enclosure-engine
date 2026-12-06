@@ -211,7 +211,7 @@ const INFO_KINDS = new Set(['info', 'sharp', 'embed', 'offset']);
 const DRAFT_KEYS = { 'draft.outer': 'dış duvar', 'draft.pocket': 'cep (iç duvar)', 'pad.draft': 'kart destekleri' };
 /** Kapağın INJ-DRAFT değerlendirmesinde satır adları (kapakta kind 'draft' ve size > 0 olan tüm satırlar değerlendirilir) */
 const LID_DRAFT_KEYS = { 'draft.plate': 'plaka yan yüzü', 'lip.draft': 'dil', 'lip.end.draft': 'dil uç yüzleri', 'tube.draft': 'vida boruları',
-  'presser.draft': 'kart baskı dilleri', 'snap.draft': 'geçme kancası kolları' };
+  'presser.draft': 'kart baskı dilleri', 'snap.draft': 'geçme kancası kolları', 'tab.draft': 'çentik dolgu dilleri' };
 /** Ön incelemede sınır bulunamazsa: IM-10 (Protolabs) olağan en az çıkma açısı; injectionDraft'ın tabanı da 1° */
 export const DRAFT_FALLBACK = 1;
 /** Kapak dili en az çıkma açısı (IM-24/IM-39), ön incelemede lipLimit yoksa */
@@ -284,7 +284,10 @@ export function reviewBuild(design, treatReport, opts = {}) {
   // Parçanın işleme derinliği (freze önerisinin CNC-POCKET-DEPTH hata sınırını aşmaması için): gövdede kavite derinliği,
   // kapakta plakadan inen en uzun dil/boru; bilinmiyorsa 0 (kısıt yok)
   const depthOf = (part) => {
-    if (part === 'lid') return Math.max(0, ...(g.lidTubes || []).map((x) => Math.abs((x.z1 ?? 0) - (x.z0 ?? 0))), ...(g.lipBars || []).map((b) => (b.max?.[2] ?? 0) - (b.min?.[2] ?? 0)));
+    if (part === 'lid') {
+      return Math.max(0, ...(g.lidTubes || []).map((x) => Math.abs((x.z1 ?? 0) - (x.z0 ?? 0))), ...(g.lipBars || []).map((b) => (b.max?.[2] ?? 0) - (b.min?.[2] ?? 0)),
+        ...(g.notchTabs || []).map((b) => (b.max?.[2] ?? 0) - (b.min?.[2] ?? 0)));
+    }
     const d = (numOrNull(g.cavTop) ?? 0) - (numOrNull(g.z0) ?? 0) - (numOrNull(g.floor) ?? 0);
     return Number.isFinite(d) && d > 0 ? d : 0;
   };
@@ -411,8 +414,9 @@ export function reviewBuild(design, treatReport, opts = {}) {
     const tubeLim = optL ?? numOrNull(lc?.limits?.tube) ?? featLim;
     const presserLim = optL ?? numOrNull(lc?.limits?.presser) ?? tubeLim; // kart baskı dili boru gibi plakadan iner
     const snapLim = optL ?? numOrNull(lc?.limits?.snap) ?? tubeLim; // geçme kancası kolu da boru gibi plakadan iner
+    const tabLim = optL ?? numOrNull(lc?.limits?.tab) ?? tubeLim; // çentik dolgu dili de boru gibi plakadan iner (V2.12)
     const limitOf = (t) => (t.key === 'draft.plate' ? plateLim : t.key === 'lip.draft' || t.key === 'lip.end.draft' ? lipLim : t.key === 'tube.draft' ? tubeLim
-      : t.key === 'presser.draft' ? presserLim : t.key === 'snap.draft' ? snapLim : featLim);
+      : t.key === 'presser.draft' ? presserLim : t.key === 'snap.draft' ? snapLim : t.key === 'tab.draft' ? tabLim : featLim);
     out.push(draftFinding({ part: 'lid', prefix: 'Kapak kalıp çıkma açısı', surfaces: 'kapak yan yüzleri, dil ve vida boruları',
       rows: (list || []).filter(isLidDraft), limitOf, nameOf: (t) => LID_DRAFT_KEYS[t.key] || String(t.feature || 'yüzey'),
       mainLimit: featLim, fallback, perRow: true }));

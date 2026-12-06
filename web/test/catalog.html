@@ -36,6 +36,7 @@ import { RULES, ruleInfo, CATEGORIES, LEVELS, PROCESSES, TREAT_RULE_IDS } from '
 import { findingsFromChecks, reviewBuild, summarize, fingerprint, mergeBuildFindings, staleWaivers } from '../js/dfm/review.js';
 import { runDesignLoop, baseParams, AUTO_KEYS } from '../js/dfm/loop.js';
 import { defaultParams, libraryTypes, usesTapOverrun, hexCornerFit, computeDesign, paramHint, portAdjust, RF_LID_ORDER } from '../js/design.js';
+import { planNotchTabs, trimLipBehindTabs } from '../js/notchtab.js';
 import { treatmentFor, nutMaxTool, nutDogboneR, cncToolDiameter, concaveMinR, lidTubeDraft, stdCutterAtMost, bossRoot, cncDepthMachinable, stdCutterForDepth, cncCornerLimits, STD_CUTTERS } from '../js/treat.js';
 import * as fitsMod from '../js/fits.js';
 import { SNAP_STRAIN, SNAP_FALLBACK, snapAllow, armStrain, armLength, SNAP_FRICTION, SNAP_FRICTION_ROW, snapFriction, armForce, snapForce } from '../js/snap.js';
@@ -1747,6 +1748,107 @@ for (const [rid, extra] of cases) {
   check('v272: "Kart sığıyor" cevabı takma yolunu da sayar (PORT-INSERT, PORT-CROSS-CLOSED)',
     FIT_RULES.includes('PORT-INSERT') && FIT_RULES.includes('PORT-CROSS-CLOSED') && kartOf(I2)?.level === 'error' && kartOf(I1)?.level === 'warn' && kartOf(I0)?.level !== 'error',
     `${kartOf(I0)?.title} / ${kartOf(I1)?.title} / ${kartOf(I2)?.title}`);
+
+  // ---------- V2.12 Çentik dolgu dili: tasarım ----------
+  const tabOf = (L, n) => (L.design.notchTabs || []).find((t) => t.name === n);
+  const ntOf = (L) => L.findings.filter((fd) => fd.rule === 'LID-NOTCH-TAB');
+  const tabsOk = (L) => (L.design.notchTabs || []).every((t) => {
+    const pt = portBy(L, t.name); const fit = L.design.params.fit;
+    return pt && pt.style === 'notch' && Math.abs(t.min[t.along] - (pt.a0 + fit)) < 1e-6 && Math.abs(t.max[t.along] - (pt.a1 - fit)) < 1e-6 &&
+      t.min[2] >= pt.pathTop - 1e-6 && Math.abs(t.max[2] - L.design.z.cavTop) < 1e-6 && Math.abs(t.zNotch - pt.zLo) < 1e-6;
+  });
+  check('v212: FDM\'de iki takma çentiği (SMA +X, USB-C −Y) kapaktan inen dolgu diliyle kapanır; duvara ulaşmayan pencere dil almaz',
+    (I0.design.notchTabs || []).length === 2 && !!tabOf(I0, SMA.name) && !!tabOf(I0, USBC.name) && !tabOf(I0, NEAR.name) && tabsOk(I0) &&
+    Math.abs(tabOf(I0, SMA.name)?.min[2] - sma0.pathTop) < 1e-6 && (I0.design.geometry.notchTabs || []).length === 2, JSON.stringify(I0.design.notchTabs));
+  check('v212: LID-NOTCH-TAB dilleri adlarıyla sayar; PORT-INSERT metni dolgu dilini anar',
+    ntOf(I0).length === 1 && ntOf(I0)[0].level === 'info' && ntOf(I0)[0].text.includes(SMA.name) && ntOf(I0)[0].text.includes(USBC.name) &&
+    insOf(I0).length === 2 && insOf(I0).every((fd) => /dolgu dili/.test(fd.text)), ntOf(I0).map((fd) => fd.text).join(' | ') + ' || ' + insOf(I0).map((fd) => fd.text).join(' | '));
+  check('v212: kullanıcı pencere seçerse o porta dil yok; çentik seçerse var',
+    !tabOf(I1, SMA.name) && !!tabOf(I1, USBC.name) && !!tabOf(I3, SMA.name) && !!tabOf(I3, USBC.name) && tabsOk(I1) && tabsOk(I3), JSON.stringify(I1.design.notchTabs));
+  check('v212: IP67\'de çentik yok, dolgu dili ve LID-NOTCH-TAB çıkmaz', Array.isArray(I4.design.notchTabs) && I4.design.notchTabs.length === 0 && ntOf(I4).length === 0);
+  const TALLJ = { name: 'Tall_Jack_Edge', box: { min: [20, -3, 1.6], max: [28, 6, 14.2] } };
+  const I5 = runDesignLoop({ ...withPorts([CAP, TALLJ]), maxAbove: { value: 12.6, partId: 2, name: TALLJ.name } }, petg, { userParams: { topClearance: 1 } }, opts());
+  const tj = portBy(I5, TALLJ.name);
+  check('v212: kalan boşluk 1 mm\'den azsa dil yok, LID-NOTCH-TAB bunu söyler',
+    tj?.style === 'notch' && I5.design.z.cavTop - tj.pathTop < 1 && !tabOf(I5, TALLJ.name) && ntOf(I5).some((fd) => fd.text.includes(TALLJ.name) && /1 mm'den az/.test(fd.text)),
+    `${tj?.style} ${I5.design.z.cavTop} ${tj?.pathTop} || ${ntOf(I5).map((fd) => fd.text).join(' | ')}`);
+  // Köşe vidalı kapak: kapakta vida borusu yok, plakadan inen en uzun özellik dolgu dili (vidalı kapakta 12,9 mm'lik borular baskın)
+  const C0 = runDesignLoop(anI, await rulesFor('cnc/al6061'), { userParams: {} }, opts({ lidMode: 'corner' }));
+  const cMax = Math.max(...(C0.design.notchTabs || []).map((t) => t.h));
+  const cTool = C0.design.geometry.lidToolDiameter ?? C0.design.geometry.toolDiameter;
+  const cDepth = C0.design.checks.find((c) => c.rule === 'CNC-POCKET-DEPTH' && c.part === 'lid');
+  check('v212: CNC kapak işleme derinliği dolgu dilini sayar', (C0.design.notchTabs || []).length > 0 && cMax > 3 && !!cDepth && Math.abs(cDepth.measured - cMax / cTool) < 0.01,
+    `${cMax} / Ø${cTool}: ${cDepth?.text}`);
+  // Enjeksiyon: kapak dili dolgu dilinin arkasında kesilir (kalın kesit olmasın, K1); dil kapak boruları gibi çıkma açısı alır
+  const absR = await rulesFor('injection/abs');
+  const J0 = runDesignLoop(anI, absR, { userParams: {} }, opts());
+  const behind = (L) => L.design.notchTabs.filter((t) => L.design.lipBars.some((b) => b.side === t.side &&
+    b.min[t.along] < t.max[t.along] - L.design.params.lipT - 1e-6 && b.max[t.along] > t.min[t.along] + L.design.params.lipT + 1e-6));
+  const lidDraftOf = (L) => L.design.checks.find((c) => c.rule === 'INJ-DRAFT' && c.part === 'lid');
+  const jMax = Math.max(...J0.design.notchTabs.map((t) => t.h));
+  check('v212: enjeksiyonda her port çentik ve dolgu dili alır; kapak dili dillerin arkasında kesilir; FDM\'de kesilmez',
+    J0.design.notchTabs.length === 3 && behind(J0).length === 0 && behind(I0).some((t) => t.name === SMA.name),
+    JSON.stringify({ tabs: J0.design.notchTabs.map((t) => [t.name, t.min[t.along], t.max[t.along]]), lips: J0.design.lipBars.map((b) => [b.side, b.min, b.max]) }));
+  check('v212: kapak INJ-DRAFT dolgu dili sınırını taşır (limits.tab = lidTubeDraft)',
+    Math.abs(lidDraftOf(J0)?.limits?.tab - lidTubeDraft(J0.design.params.lidT, jMax, absR.draft_angle_min)) < 1e-9, JSON.stringify(lidDraftOf(J0)?.limits));
+  const lrowT = (key, size) => ({ part: 'lid', key, feature: key, kind: 'draft', size, applied: size, unit: '°', ok: true, limited: false, count: 1, rule: 'INJ-DRAFT', note: '' });
+  const jTr = treatmentFor(J0.design, absR);
+  const tabLim = lidDraftOf(J0)?.limits?.tab;
+  const post = (deg) => reviewBuild(J0.design, [lrowT('draft.plate', jTr.lid.draftDeg), lrowT('lip.draft', jTr.lid.lipDraftDeg), lrowT('tab.draft', deg)]).filter((fd) => fd.rule === 'INJ-DRAFT' && fd.part === 'lid');
+  check('v212: katı model sonrası kapak INJ-DRAFT dolgu dili satırını kendi sınırıyla değerlendirir',
+    Number.isFinite(tabLim) && post(tabLim)[0]?.level === 'ok' && post(tabLim - 0.5)[0]?.level !== 'ok' && /çentik dolgu dilleri/.test(post(tabLim - 0.5)[0]?.text || ''),
+    `${tabLim} → ${post(Number.isFinite(tabLim) ? tabLim - 0.5 : 0)[0]?.text}`);
+  const M0 = runDesignLoop(anI, petg, { userParams: {} }, opts({ lidRules: absR }));
+  const mTr = treatmentFor(M0.design, petg, absR);
+  check('v212: FDM gövde + enjeksiyon kapakta dil kapağın kendi açısını alır; gövde politikasında 0',
+    M0.design.notchTabs.length === 2 && mTr.lid.tabDraftDeg === lidTubeDraft(M0.design.params.lidT, Math.max(...M0.design.notchTabs.map((t) => t.h)), absR.draft_angle_min) &&
+    mTr.base.tabDraftDeg === 0 && treatmentFor(I0.design, petg).lid.tabDraftDeg === 0, JSON.stringify({ lid: mTr.lid.tabDraftDeg, base: mTr.base.tabDraftDeg }));
+  // CNC kapak: dil ile dolgu dili arasındaki dikey iç köşe keskin işlenemez (freze yarıçapı kalır, gövdedeki çentik kenarına
+  // çarpar); kapak dili dolgu dilinin iki yanında freze çapı + 0,2 mm açılır (geçme kancası kolu gibi). FDM'de dil kesilmez.
+  const C1 = runDesignLoop(anI, await rulesFor('cnc/al6061'), { userParams: {} }, opts());
+  const c1Tool = C1.design.geometry.lidToolDiameter ?? C1.design.geometry.toolDiameter;
+  const near1 = (L, gap) => L.design.notchTabs.filter((t) => L.design.lipBars.some((b) => b.side === t.side &&
+    b.min[t.along] < t.max[t.along] + gap - 1e-6 && b.max[t.along] > t.min[t.along] - gap + 1e-6));
+  const c1Sma = tabOf(C1, SMA.name);
+  check('v212: CNC kapakta kapak dili dolgu dilinin iki yanında freze çapı + 0,2 mm açılır; aynı kenarda dil parçaları kalır',
+    !!c1Sma && near1(C1, c1Tool + 0.2).length === 0 && C1.design.lipBars.some((b) => b.side === c1Sma.side) && near1(I0, 0).some((t) => t.name === SMA.name) &&
+    ntOf(C1).some((fd) => /freze/.test(fd.text)),
+    JSON.stringify({ tool: c1Tool, tabs: C1.design.notchTabs.map((t) => [t.name, t.side, t.min[t.along], t.max[t.along]]), lips: C1.design.lipBars.map((b) => [b.side, b.min, b.max]), nt: ntOf(C1).map((fd) => fd.text) }));
+}
+
+// ---------- V2.12 Çentik dolgu dili (notchtab.js) ----------
+{
+  const near = (a, b, e = 1e-6) => Math.abs(a - b) <= e;
+  const P = (o) => ({ enabled: true, cut: true, style: 'notch', side: '+X', axis: 0, along: 1, dir: 1, inner: 90, outerPlane: 92,
+    a0: 20, a1: 30, zLo: 2, pathTop: 9, zHi: 21, roof: 0, z1: 8, name: 'J1', key: '1|+X', partId: 1, ...o });
+  const base = { fit: 0.2, cavTop: 20, cutoutClearanceZ: 0.5 };
+  const t1 = planNotchTabs([P()], base).tabs[0];
+  check('v212: dolgu dili çentik − 2·boşluk genişlikte, açıklık üstünden kapağa, dış yüz dış duvarda, içte boşluk + 0,3 mm',
+    !!t1 && near(t1.min[1], 20.2) && near(t1.max[1], 29.8) && near(t1.min[2], 9) && near(t1.max[2], 20) && near(t1.h, 11) && near(t1.w, 9.6) &&
+    near(t1.max[0], 92) && near(t1.min[0], 89.5) && t1.zNotch === 2 && t1.raisedBy === null, JSON.stringify(t1));
+  const t2 = planNotchTabs([P({ side: '-X', dir: -1, inner: 10, outerPlane: 8 })], base).tabs[0];
+  check('v212: −X duvarında dil dış düzlemden iç düzlemin 0,5 mm içine', !!t2 && near(t2.min[0], 8) && near(t2.max[0], 10.5), JSON.stringify(t2));
+  check('v212: pencere, kapalı port, açıklıksız port ve IP tasarımı dil almaz',
+    [P({ style: 'window' }), P({ enabled: false }), P({ cut: false })].every((q) => planNotchTabs([q], base).tabs.length === 0) &&
+    planNotchTabs([P()], { ...base, seal: true }).tabs.length === 0);
+  const r3 = planNotchTabs([P({ pathTop: 19.2 }), P({ name: 'J9', key: '9|-Y', side: '-Y', a0: 50, a1: 51.2 })], base);
+  check('v212: kalan boşluk ya da dil genişliği 1 mm\'den azsa dil yok, atlananlarda listelenir',
+    r3.tabs.length === 0 && r3.skipped.length === 2 && near(r3.skipped.find((s) => s.name === 'J1')?.h, 0.8) && near(r3.skipped.find((s) => s.name === 'J9')?.w, 0.8), JSON.stringify(r3));
+  const r4 = planNotchTabs([P(), P({ name: 'J2', key: '2|+X', a0: 29, a1: 40, pathTop: 13 }),
+    P({ name: 'W', key: '3|+X', style: 'window', a0: 21, a1: 24, zHi: 10, roof: 1.5 }), P({ name: 'Y', key: '4|-Y', side: '-Y', pathTop: 18 })], base);
+  const j1 = r4.tabs.find((t) => t.name === 'J1');
+  const j2 = r4.tabs.find((t) => t.name === 'J2');
+  check('v212: aynı duvarda aralığı dile giren açıklık dilin altını yükseltir (çentik pathTop, pencere zHi + roof); başka duvar etkilemez',
+    !!j1 && !!j2 && near(j1.min[2], 13) && j1.raisedBy === 'J2' && near(j2.min[2], 13) && j2.raisedBy === null, JSON.stringify(r4.tabs));
+  const bar = { side: '+X', min: [89.3, 5, 17], max: [89.8, 45, 20], depth: 3 };
+  const tab = { side: '+X', along: 1, min: [89.5, 20.2, 9], max: [92, 29.8, 20] };
+  const tr = trimLipBehindTabs([bar], [tab], { overlap: 1.2, minLen: 4 });
+  check('v212: kapak dili dolgu dilinin arkasında kesilir, uçlarda 1,2 mm bindirme kalır',
+    tr.length === 2 && near(tr[0].min[1], 5) && near(tr[0].max[1], 21.4) && near(tr[1].min[1], 28.6) && near(tr[1].max[1], 45) &&
+    tr.every((b) => b.depth === 3 && b.side === '+X' && near(b.min[0], 89.3) && near(b.max[2], 20)), JSON.stringify(tr));
+  check('v212: kesimden kalan 4 mm\'den kısa parça atılır; başka kenardaki dil değişmez',
+    trimLipBehindTabs([{ ...bar, min: [89.3, 18, 17], max: [89.8, 24, 20] }], [tab], { overlap: 1.2, minLen: 4 }).length === 0 &&
+    trimLipBehindTabs([{ ...bar, side: '-X' }], [tab], { overlap: 1.2, minLen: 4 }).length === 1);
 }
 
 // ---------- V2.6 Patlatma (explode.js): katman yığını, montaj sırası, çakışmasız ayrılma ----------
@@ -2665,7 +2767,7 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     check('v210: N3 aynı yönde iki port: adlar virgülle, "pencerelerine"', typeof n3 === 'string' && n3.includes('itilerek A, B pencerelerine oturtulur;'), n3);
 
     // Tasarım (design.js): kaydırma yolunun sınanması, kavite uzatma, mesajlar ve düzeltmeler
-    check('v210: katalogda PORT-INSERT-SLIDE bilgi kuralı; toplam 148 kural (V2.11: IP-PLUG-ZONE, IP-THERMAL)', RULES['PORT-INSERT-SLIDE']?.level === 'info' && ids.length === 148, `${ids.length} kural`);
+    check('v210: katalogda PORT-INSERT-SLIDE bilgi kuralı; toplam 149 kural (V2.11: IP-PLUG-ZONE, IP-THERMAL; V2.12: LID-NOTCH-TAB)', RULES['PORT-INSERT-SLIDE']?.level === 'info' && RULES['LID-NOTCH-TAB']?.level === 'info' && ids.length === 149, `${ids.length} kural`);
     const usb12 = { name: 'USB_C_Receptacle', box: usbX(-1.2), edges: [{ side: '-X', kind: 'overhang', value: 1.2 }] };
     const ant = partsDef[3]; // Module_PCB_Antenna: +X'te 8 mm taşar, kendiliğinden içeri alınır
     const insText = (L, key = K) => `${geo(L, portOf(L, key))} · ins ${JSON.stringify(portOf(L, key)?.insert)} · ` +
