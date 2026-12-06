@@ -172,37 +172,3 @@ export function labelTransform(faceName, basis) {
     opacity: Math.min(1, Math.max(0, t)),
   };
 }
-
-const TRIAD_ORIGIN = [13, 97];
-const TRIAD_ARM = 10;
-const TRIAD_LABEL_GAP = 6;
-const TRIAD_DOT_MIN = 2.5;
-const TRIAD_DOT_LABEL = [8, -8];
-const TRIAD_BEHIND = -0.15;
-const TRIAD_AXES = [['x', [1, 0, 0]], ['y', [0, 1, 0]], ['z', [0, 0, 1]]];
-
-/**
- * Ekrana sabit eksen üçlüsü (başlangıç 13, 97; kol 10 px). İz düşümü 2,5 px'ten kısa eksen nokta olur (harfi +8, −8);
- * arkaya bakan eksen (e·d < −0,15) kesikli çizilir. Dizi arkadan öne sıralıdır (e·d artan).
- */
-export function triadAxes({ r, u, d }) {
-  const [x1, y1] = TRIAD_ORIGIN;
-  return TRIAD_AXES
-    .map(([axis, e]) => ({ axis, e, depth: dot(e, d) }))
-    .sort((a, b) => a.depth - b.depth)
-    .map(({ axis, e, depth }) => {
-      const sx = TRIAD_ARM * dot(e, r);
-      const sy = -TRIAD_ARM * dot(e, u);
-      const len = Math.hypot(sx, sy);
-      const isDot = len < TRIAD_DOT_MIN;
-      const x2 = x1 + sx;
-      const y2 = y1 + sy;
-      return {
-        axis, x1, y1, x2, y2,
-        lx: isDot ? x1 + TRIAD_DOT_LABEL[0] : x2 + (sx / len) * TRIAD_LABEL_GAP,
-        ly: isDot ? y1 + TRIAD_DOT_LABEL[1] : y2 + (sy / len) * TRIAD_LABEL_GAP,
-        behind: depth < TRIAD_BEHIND,
-        dot: isDot,
-      };
-    });
-}

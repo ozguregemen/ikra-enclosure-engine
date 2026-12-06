@@ -6,7 +6,7 @@
  */
 import {
   cubeFacets, basisFromQuaternion, project, visibleFacets, convexHull, shadeK, shadeMix, viewName,
-  arrowTargets, labelTransform, triadAxes, FACE_NAMES, CENTER,
+  arrowTargets, labelTransform, FACE_NAMES, CENTER,
 } from './viewcube-geom.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -48,7 +48,6 @@ export class ViewCube {
     this.basis = null;
     this.currentView = undefined;
     this.arrowDir = {};
-    this.triadOrder = '';
 
     this.facets = cubeFacets();
     // Siluet için 24 köşe noktası (her nokta birkaç yüzeyde tekrar eder)
@@ -60,18 +59,8 @@ export class ViewCube {
     svgEl('title', {}, svg).textContent = 'Tıkla: o yönden bak · Sürükle: döndür';
     this.svg = svg;
 
-    // Çizim sırası: yüzeyler, siluet, yazılar, oklar, eksen üçlüsü
-    const facetG = svgEl('g', { class: 'vc-facets' }, svg);
-    this.facetEls = new Map(this.facets.map((f) => [f.key, svgEl('polygon', { class: 'vc-facet', 'data-dir': f.key, 'data-kind': f.kind }, facetG)]));
-    this.outline = svgEl('polygon', { class: 'vc-outline', 'pointer-events': 'none' }, svg);
-
-    const labelG = svgEl('g', { class: 'vc-labels', 'pointer-events': 'none' }, svg);
-    this.labelEls = new Map(Object.entries(FACE_LABELS).map(([face, text]) => {
-      const t = svgEl('text', { class: 'vc-label', 'data-face': face }, labelG);
-      t.textContent = text;
-      return [face, t];
-    }));
-
+    // Çizim sırası: oklar, yüzeyler, siluet, yazılar. Oklar küpün altındadır: ok alanı küpün çizildiği
+    // yere taşarsa (ekran yukarısı dönmüş üst görünümde köşe oka yaklaşır) tıklama görünen yüzeye gider.
     this.arrowG = svgEl('g', { class: 'vc-arrows', 'aria-hidden': 'true', display: 'none' }, svg);
     this.arrowTitles = {};
     for (const [name, [ox, oy]] of Object.entries(ARROWS)) {
@@ -90,16 +79,16 @@ export class ViewCube {
       svgEl('polygon', { class: 'vc-arrow-tri', points: ptsAttr(tri) }, g);
     }
 
-    this.triadG = svgEl('g', { class: 'vc-triad', 'aria-hidden': 'true', 'pointer-events': 'none' }, svg);
-    this.axisEls = {};
-    for (const axis of ['x', 'y', 'z']) {
-      const g = svgEl('g', { class: 'vc-axis', 'data-axis': axis }, this.triadG);
-      const line = svgEl('line', {}, g);
-      const dot = svgEl('circle', { r: 2.6, display: 'none' }, g);
-      const text = svgEl('text', {}, g);
-      text.textContent = axis.toUpperCase();
-      this.axisEls[axis] = { g, line, dot, text };
-    }
+    const facetG = svgEl('g', { class: 'vc-facets' }, svg);
+    this.facetEls = new Map(this.facets.map((f) => [f.key, svgEl('polygon', { class: 'vc-facet', 'data-dir': f.key, 'data-kind': f.kind }, facetG)]));
+    this.outline = svgEl('polygon', { class: 'vc-outline', 'pointer-events': 'none' }, svg);
+
+    const labelG = svgEl('g', { class: 'vc-labels', 'pointer-events': 'none' }, svg);
+    this.labelEls = new Map(Object.entries(FACE_LABELS).map(([face, text]) => {
+      const t = svgEl('text', { class: 'vc-label', 'data-face': face }, labelG);
+      t.textContent = text;
+      return [face, t];
+    }));
 
     container.prepend(svg);
     this.setupPointer();
@@ -144,7 +133,6 @@ export class ViewCube {
     }
 
     this.renderArrows(view, basis);
-    this.renderTriad(basis);
 
     if (view !== this.currentView) {
       this.currentView = view;
@@ -164,36 +152,6 @@ export class ViewCube {
       if (this.arrowDir[name]?.join(',') === key) continue;
       this.arrowDir[name] = targets[name];
       this.arrowTitles[name].textContent = `${FACE_TITLES[KEY_TO_FACE[key]]} görünüme geç`;
-    }
-  }
-
-  /** Ekrana sabit eksen üçlüsü; arkaya bakan eksen kesikli, ekrana dik eksen nokta. Arkadakiler önce çizilir. */
-  renderTriad(basis) {
-    const axes = triadAxes(basis);
-    for (const a of axes) {
-      const { line, dot, text, g } = this.axisEls[a.axis];
-      g.classList.toggle('behind', a.behind);
-      g.classList.toggle('dot', a.dot);
-      if (a.dot) {
-        line.setAttribute('display', 'none');
-        dot.removeAttribute('display');
-        dot.setAttribute('cx', r2(a.x1));
-        dot.setAttribute('cy', r2(a.y1));
-      } else {
-        dot.setAttribute('display', 'none');
-        line.removeAttribute('display');
-        line.setAttribute('x1', r2(a.x1));
-        line.setAttribute('y1', r2(a.y1));
-        line.setAttribute('x2', r2(a.x2));
-        line.setAttribute('y2', r2(a.y2));
-      }
-      text.setAttribute('x', r2(a.lx));
-      text.setAttribute('y', r2(a.ly));
-    }
-    const order = axes.map((a) => a.axis).join('');
-    if (order !== this.triadOrder) {
-      this.triadOrder = order;
-      for (const a of axes) this.triadG.appendChild(this.axisEls[a.axis].g);
     }
   }
 
@@ -235,15 +193,25 @@ export class ViewCube {
       el.classList.remove('dragging');
     };
 
+    // Basış birincil işaretçinindir (fare, ilk parmak, kalem); öbür parmakların olayları yok sayılır. Yeni birincil
+    // basış, pointerup'ı hiç gelmemiş eski basışı devralır.
     el.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || !e.isPrimary) return;
+      if (press) endDrag();
       press = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, id: e.pointerId, moved: false, target: e.target };
       light(this.hitOf(e.target));
       try { el.setPointerCapture(e.pointerId); } catch { /* sentetik olaylarda yakalama olmayabilir */ }
     });
 
     el.addEventListener('pointermove', (e) => {
-      if (!press) return;
+      if (!press || e.pointerId !== press.id) return;
+      if (!(e.buttons & 1)) {
+        // Ana tuş bırakılmış ama pointerup gelmemiş (tuş pencerenin dışında bırakıldı ya da başka tuşla değiştirildi):
+        // basış askıda kalıp tuşsuz hareketle döndürmesin
+        try { el.releasePointerCapture(press.id); } catch { /* yakalama yoksa */ }
+        endDrag();
+        return;
+      }
       const dx = e.clientX - press.lastX;
       const dy = e.clientY - press.lastY;
       press.lastX = e.clientX;
@@ -263,7 +231,7 @@ export class ViewCube {
     });
 
     el.addEventListener('pointerup', (e) => {
-      if (!press) return;
+      if (!press || e.pointerId !== press.id) return;
       const { moved, target, id } = press;
       try { el.releasePointerCapture(id); } catch { /* yok say */ }
       endDrag();
@@ -272,6 +240,13 @@ export class ViewCube {
       if (dir) this.onSelect(dir);
     });
 
-    el.addEventListener('pointercancel', endDrag);
+    el.addEventListener('pointercancel', (e) => {
+      if (press && e.pointerId === press.id) endDrag();
+    });
+    // Küp yakalamayı yitirirse (başka eleman yakaladı, tarayıcı bıraktı) basış biter. Yalnız küpün kendi kaybı sayılır:
+    // dokunmada tarayıcı önce basılan yüzeyi örtük yakalar, küp devralınca yüzeyin kaybı buraya kabarcıklanır.
+    el.addEventListener('lostpointercapture', (e) => {
+      if (e.target === el && press && e.pointerId === press.id) endDrag();
+    });
   }
 }

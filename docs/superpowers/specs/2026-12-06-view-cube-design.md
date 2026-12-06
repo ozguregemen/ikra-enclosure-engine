@@ -108,7 +108,7 @@ Bugünkü küpte (`web/js/viewcube.js`, three.js ile ayrı bir WebGL tuvali) öl
   küçük kaydırmasını da kapsar. Hizalı yüzün yazısı `--accent` olur.
 - **Fare vurgusu:** CSS `:hover` ile. Dolgu, %38 `--accent` karışımı olur; çizgi `--accent` renginde 1,2 px. Sürükleme
   sırasında vurgu yoktur. Bugünkü yuvarlak zemin vurgusu (fareyle üstüne gelince ve sürüklerken) korunur.
-- **Eksen üçlüsü:**
+- **Eksen üçlüsü** (V2.16.1'de küpten ayrılıp görüntüleyicinin sol alt köşesine taşındı; belgenin sonundaki bölüme bakın):
   - Konum ekrana sabittir: başlangıç (13, 97) px; kollar 10 px; harfler kol ucunun 6 px ötesinde.
   - Renkler iki temada aynı: X `--axis-x` #e03131, Y `--axis-y` #2b8a3e, Z `--axis-z` #1c7ed6.
   - Y için bugünkü #2f9e44 açık zeminde 2,9:1 kalıyordu; yeni ton 3,7:1 verir.
@@ -253,3 +253,57 @@ Bugünkü küpte (`web/js/viewcube.js`, three.js ile ayrı bir WebGL tuvali) öl
     yüzey. Sürükleme başlayınca vurgu kalkar. Dokunmatik ekranda da basılan yüzey görünür olur.
 - **Gözlem:** Claude önizleme bölmesi animasyon karelerini yaklaşık 1 saniye bekletebiliyor; kamera geçişi orada tek
   adımda biter. Görüntüleyicinin animasyon kodu değişmedi.
+
+## Düzeltmeler (V2.16.1)
+
+- **Askıda kalan basış:** fare tuşu pencerenin dışında bırakılıp tarayıcı bırakışı iletmezse basış bitmiyor, tuşsuz
+  hareket küpü döndürüyordu. Artık ana tuşu basılı olmayan ilk hareket ya da küpün işaretçi yakalamasını yitirmesi
+  basışı bitirir. Yalnız küpün kendi yakalama kaybı sayılır: dokunmada tarayıcı basılan yüzeyi örtük yakalar, küp
+  yakalamayı devralınca yüzeyin kaybı küpe kabarcıklanır; bu basışı bitirmez.
+- **Okların tıklama alanı:** oklar 24 × 24 alanlarıyla küpün üstünde çiziliyordu ve yüze hizalıyken alan küpe biniyordu:
+  düz görünümde kenar şeridinin dış 2 px'i, ekran yukarısı dönmüş üst görünümde köşe yönünde 9 px'e kadar. Oklar artık
+  küpün altında çizilir; küpün çizildiği yere tıklanınca görünen yüzey seçilir. Okların yeri ve görünüşü değişmedi.
+- **İki parmak:** basış son dokunan parmağa geçiyordu; öbür parmağın hareketi onun konumuna göre ölçülüyor, ilk parmağın
+  1 px kıpırdaması kamerayı ön görünümden fırlatıyordu (önizlemede görüldü). Artık basış birincil işaretçinindir (fare,
+  ilk parmak, kalem); öbür parmakların basma, kıpırdama, iptal ve kalkması yok sayılır. Yeni birincil basış, pointerup'ı
+  hiç gelmemiş eski basışı devralır; küp böylece hiçbir durumda tepkisiz kalmaz.
+- **Testler:** `web/test/viewcube.html` 28/28 (11 geometri, 17 DOM). Dokunma korumasının testi, koruma kaldırılınca
+  kaldı. Önizlemede ön görünümde kenar şeridinin dış pikselleri kenarı, okların ortası ve dışı oku seçti. Eksen üçlüsü
+  taşınınca 35/35 oldu (aşağıdaki bölüm).
+
+## Eksen üçlüsü ayrı köşede (V2.16.1, onaylandı 2026-12-07)
+
+- **Neden:** üçlü küpün 112 px'lik çerçevesinin sol alt kenarında, 10 px'lik kollarla küçük kaldı ve göze çarpmıyor
+  (kullanıcı geri bildirimi). İstek: küpün yanından alınıp sol alta ayrıca konması.
+- **Yer:** küpten tamamen çıkar; görüntüleyicinin sol alt köşesinde, köşeden 12 px (`--sp-3`) içeride durur.
+- **Boyut:** 72 × 72 px alan, başlangıç ortada (36, 36); kollar 22 px; harf merkezi kol ucunun 8 px ötesinde; harfler
+  12 px kalın. İz düşümü 5,5 px'ten kısa eksen nokta (yarıçap 3,5) olur, harfi başlangıcın (+11, −11) px yanındadır.
+- **Aynı kalanlar:** renkler `--axis-x/y/z`; kamerayla döner; arkaya bakan eksen (e·d < −0,15) kesikli; arkadakiler önce
+  çizilir.
+- **Okunurluk:** harflerin çevresinde `--viewer-bg` renginde 3 px'lik hale (model köşeye taşarsa okunsun); zemin plakası
+  yok.
+- **Etkileşim:** yok. Fareyi engellemez (`pointer-events: none`); ekran okuyucuya gizlidir (`aria-hidden`), yön bilgisi
+  küpte.
+- **Görünüm çubuğu:** altta ortalı çubuk Gelişmiş görünümde 492 px, Temel'de 234 px genişliğinde, 35 px yüksekliğinde.
+  Görüntüleyici 680 px'ten darsa (492 + iki yanda 12 + 72 + 8 px) çubuk sol alta ulaşır; o zaman üçlü çubuğun üstüne
+  çıkar (kapsayıcı sorgusu). Gelişmiş görünümde 1366 px'lik ekranda görüntüleyici 666 px'tir (ölçüldü), üçlü orada da
+  çubuğun üstündedir. Dar ekranda (< 768 px) küp gibi 0,8'e küçülür, köşeden 6 px içeride durur.
+- **Kod:** üçlü `js/axis-triad.js`'e taşınır: saf `triadAxes(basis)` ve `AxisTriad` sınıfı (kendi SVG'si; kamera
+  değişmediyse yeniden çizmez). Görüntüleyici her karede küple birlikte çizer. Küpten üçlü (`vc-triad`) kaldırılır.
+- **Uygulamada verilen iki karar (2026-12-07):**
+  - Sorgunun kabı `.viewer-wrap` değil, üçlünün kendi katmanıdır (`#axis-triad`: görüntüleyiciyi kaplar, saydam,
+    `pointer-events: none`). `.viewer-wrap`'in içinde sabit konumlu bırakma katmanı (`.drop-overlay`) var. Kapsayıcı
+    tanımı tarayıcıya göre yerleşim kapsaması da getirebilir; o zaman bu katman pencere yerine yalnız görüntüleyiciyi
+    kaplardı.
+  - Üçlünün ne kadar çıkacağı sabit 56 px değil, çubuğun gerçek yüksekliğidir: `AxisTriad` çubuğu boyut gözlemcisiyle
+    izler ve `--triad-lift` (yükseklik + 8 px) yazar. Önizlemede görüldü: 768 × 1024'te (Gelişmiş, Kutu adımı)
+    görüntüleyici 400 px'tir, çubuk sığmaz ve masaüstü tarayıcıda yatay kaydırma çubuğu çıkar; çubuk 35 px'ten 51 px'e
+    uzar ve sabit 56 px'lik üçlü onunla 6 px üst üste biniyordu. Aynısı 1200–1250 px'lik pencerede de olur. Çubuk
+    gizliyse (Temel, Kart adımı) üçlü köşesinde kalır. Değişken yoksa (gözlemci yok) 56 px geçerlidir.
+- **Doğrulama (2026-12-07):** `web/test/viewcube.html` 35/35 (12 geometri, 23 DOM). Kutu sınaması 200 yönde (Fibonacci
+  küresi) kol uçlarının 72 px kutuda, harflerin kenardan en az 6 px içeride kaldığını doğrular. Harf aralığı 9 px'e
+  çıkarılınca iki üçlü testi kaldı. Tıklanmazlık ve kapsayıcı sorgusu kaldırılınca iki yerleşim testi kaldı. Önizlemede
+  dokuz durumda üçlü görüntüleyicinin içinde kaldı ve çubukla kesişmedi; aradaki boşluk 8 px. Ölçülen görüntüleyici
+  genişlikleri: 1366 px'te Gelişmiş 666 px (üçlü çubuğun üstünde) ve Temel 986 px (köşede); 1220 px'te 520 px; 1024
+  px'te 656 px; 768 px'te 400 px (çubuk 51 px, üçlü 71 px'te); 375 px'te 375 px (0,8 boyut). 1024 px'te Temel, Kart
+  adımında çubuk gizli, üçlü köşede. Konsol temiz; açık ve koyu temada harfler haleyle okunur.

@@ -22,16 +22,22 @@
   .ok { color: var(--ok, #1a7f37); } .bad { color: var(--danger, #c62828); } .muted { color: var(--text-2); }
   code { font-size: 12px; }
   #cube-host { position: fixed; top: 16px; right: 16px; width: 112px; height: 112px; }
+  /* Üçlünün kabı uygulamada görüntüleyiciyi kaplar; burada küpün altında 160 px'lik bir kutu (genişliği testte değişir) */
+  #triad-host { position: fixed; inset: auto; top: 140px; right: 16px; width: 160px; height: 160px; }
+  /* Görünüm çubuğunun yerine geçen boş kutu: yüksekliği testte değişir (kaydırma çubuğu belirince uzayan çubuk) */
+  #fake-dock { position: fixed; left: 16px; bottom: 16px; width: 120px; height: 36px; box-sizing: border-box; }
 </style>
 </head>
 <body>
 <h1>Yön küpü: geometri ve davranış</h1>
-<p class="muted">Pahlı küpün yüzeyleri, iz düşümü, gölgesi, hizalı yüz algısı, yön okları, yazı matrisi ve eksen üçlüsü
-  <code>js/viewcube-geom.js</code> üzerinde sınanır. Kamera yönelimi three.js ile kurulur (Z yukarı, uygulamadaki gibi).
+<p class="muted">Pahlı küpün yüzeyleri, iz düşümü, gölgesi, hizalı yüz algısı, yön okları ve yazı matrisi
+  <code>js/viewcube-geom.js</code>, eksen üçlüsü <code>js/axis-triad.js</code> üzerinde sınanır. Kamera yönelimi three.js ile kurulur (Z yukarı, uygulamadaki gibi).
   Başsız çalıştırma: <code>tools/testpage.ps1 -Page test/viewcube.html</code>.</p>
 <div class="sum" id="sum">Çalışıyor…</div>
 <table><thead><tr><th>Sonuç</th><th>Test</th><th>Ayrıntı</th></tr></thead><tbody id="rows"></tbody></table>
 <div id="cube-host"></div>
+<div id="triad-host" class="axis-triad"></div>
+<div id="fake-dock"></div>
 <script type="module">
 import * as THREE from 'three';
 
@@ -84,6 +90,12 @@ try {
   G = await import('../js/viewcube-geom.js');
 } catch (e) {
   check('geometri modülü yüklendi', false, e.message || String(e));
+}
+let T = null;
+try {
+  T = await import('../js/axis-triad.js');
+} catch (e) {
+  check('üçlü modülü yüklendi', false, e.message || String(e));
 }
 
 if (G) {
@@ -181,22 +193,41 @@ if (G) {
       JSON.stringify(t));
   }
 
-  // 7. Eksen üçlüsü
-  {
+  // 7. Eksen üçlüsü (js/axis-triad.js; görüntüleyicinin sol alt köşesinde, 72 px kutu)
+  if (T) {
     const ax = (list, k) => list.find((e) => e.axis === k);
-    const f = G.triadAxes(basisOf(FRONT));
+    const f = T.triadAxes(basisOf(FRONT));
     const x = ax(f, 'x');
     const y = ax(f, 'y');
     const z = ax(f, 'z');
     const frontOk = x && y && z
-      && near(x.x1, 13) && near(x.y1, 97) && near(x.x2 - x.x1, 10) && near(x.y2 - x.y1, 0) && !x.behind && !x.dot
-      && near(z.x2 - z.x1, 0) && near(z.y2 - z.y1, -10) && !z.behind && !z.dot
-      && y.dot && y.behind && near(y.lx, 21) && near(y.ly, 89)
-      && near(x.lx, 29) && near(x.ly, 97) && near(z.lx, 13) && near(z.ly, 81);
-    const iso = G.triadAxes(basisOf(G.ISO_DIR));
+      && near(x.x1, 36) && near(x.y1, 36) && near(x.x2 - x.x1, 22) && near(x.y2 - x.y1, 0) && !x.behind && !x.dot
+      && near(z.x2 - z.x1, 0) && near(z.y2 - z.y1, -22) && !z.behind && !z.dot
+      && y.dot && y.behind && near(y.lx, 47) && near(y.ly, 25)
+      && near(x.lx, 66) && near(x.ly, 36) && near(z.lx, 36) && near(z.ly, 6);
+    const iso = T.triadAxes(basisOf(G.ISO_DIR));
     const isoOk = iso.length === 3 && ax(iso, 'y').behind && !ax(iso, 'x').behind && !ax(iso, 'z').behind && iso[0].axis === 'y';
-    check('üçlü: önden X sağa 10 px, Z yukarı 10 px, Y nokta ve arkada, harfler 6 px ötede; iso\'da yalnız Y arkada ve önce çizilir',
+    check('üçlü: önden X sağa 22 px, Z yukarı 22 px, Y nokta ve arkada; harfler 8 px ötede; iso\'da yalnız Y arkada ve önce çizilir',
       frontOk && isoOk, JSON.stringify({ front: f, iso: iso.map((e) => [e.axis, e.behind]) }));
+
+    // Küreye düzgün dağılmış 200 yön (Fibonacci küresi): kol uçları kutuda, harfler kenardan en az 6 px içeride
+    const S = T.TRIAD_SIZE;
+    const golden = Math.PI * (3 - Math.sqrt(5));
+    const inBox = (px, py, m) => px >= m - 1e-9 && px <= S - m + 1e-9 && py >= m - 1e-9 && py <= S - m + 1e-9;
+    const bad = [];
+    for (let i = 0; i < 200; i++) {
+      const zz = 1 - (2 * i + 1) / 200;
+      const s = Math.sqrt(1 - zz * zz);
+      const list = T.triadAxes(basisOf([s * Math.cos(i * golden), s * Math.sin(i * golden), zz]));
+      if (list.length !== 3) bad.push(`${i}: ${list.length} eksen`);
+      for (const e of list) {
+        if (!inBox(e.x2, e.y2, 0) || !inBox(e.lx, e.ly, 6)) {
+          bad.push(`${i} ${e.axis}: uç (${e.x2.toFixed(2)}, ${e.y2.toFixed(2)}), harf (${e.lx.toFixed(2)}, ${e.ly.toFixed(2)})`);
+        }
+      }
+    }
+    check('üçlü: 200 yönde kol uçları 72 px kutuda, harfler kenardan en az 6 px içeride',
+      S === 72 && !bad.length, bad.slice(0, 4).join('; ') || `kutu ${S} px, 200 yön`);
   }
 
   // 8. Gölge
@@ -267,9 +298,9 @@ if (G && VC) {
     const setView = (dir) => { cam.quaternion = camQ(dir); cube.render(); };
     const center = (el) => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
     const at = (x, y) => { const r = svg.getBoundingClientRect(); return [r.left + x, r.top + y]; }; // SVG px → ekran
-    const fire = (type, target, [x, y]) => target.dispatchEvent(new PointerEvent(type, {
+    const fire = (type, target, [x, y], extra = {}) => target.dispatchEvent(new PointerEvent(type, {
       bubbles: true, cancelable: true, composed: true, pointerId: 7, pointerType: 'mouse', isPrimary: true,
-      button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y,
+      button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y, ...extra,
     }));
     const click = (target, pt) => { fire('pointerdown', target, pt); fire('pointerup', target, pt); };
     const frontPoly = svg.querySelector('[data-dir="0,-1,0"]');
@@ -287,6 +318,8 @@ if (G && VC) {
           && tip === 'Tıkla: o yönden bak · Sürükle: döndür' && upTip === 'Üst görünüme geç',
         `yüzey ${facets.length}, görünür ${vis.length}, ok ${arrows().length}, ÖN "${label?.getAttribute('class')}", ad "${svg.getAttribute('aria-label')}", ipucu "${tip}", ok "${upTip}"`);
     }
+    check('dom: küpte eksen üçlüsü yok (görüntüleyicinin sol alt köşesine taşındı)', !svg.querySelector('.vc-triad, .vc-axis'),
+      `${svg.querySelectorAll('.vc-triad, .vc-axis').length} üçlü elemanı`);
     {
       const before = frontPoly.getAttribute('points');
       frontPoly.setAttribute('points', 'ISARET');
@@ -376,6 +409,225 @@ if (G && VC) {
       check('dom: basılıyken vurgu bırakınca seçilecek elemanda durur (küp dışında basılan yüzeyde); sürükleme başlayınca ve bırakınca kalkar',
         JSON.stringify(steps) === want && sel.length === 2 && nearArr(sel[0], [0, -s2, s2]) && nearArr(sel[1], [-s3, -s3, s3]),
         `vurgu ${JSON.stringify(steps)}, seçim ${JSON.stringify(sel)}`);
+    }
+    {
+      // Tuş pencerenin dışında bırakılıp pointerup kaçarsa basış askıda kalmasın: tuşsuz gelen ilk hareket basışı bitirir
+      setView(FRONT);
+      sel.length = 0;
+      orb.length = 0;
+      fire('pointerdown', frontPoly, at(56, 56));
+      fire('pointermove', svg, at(66, 56), { buttons: 0 });
+      fire('pointermove', svg, at(76, 56), { buttons: 0 });
+      const st = { orbit: orb.length, lit: svg.querySelectorAll('.is-pressed').length, dragging: svg.classList.contains('dragging') };
+      fire('pointerup', svg, at(76, 56));
+      check('dom: pointerup kaçınca tuşsuz gelen hareket basışı bitirir: döndürmez, seçmez, vurgu kalmaz',
+        st.orbit === 0 && st.lit === 0 && !st.dragging && sel.length === 0, `${JSON.stringify(st)}, seçim ${JSON.stringify(sel)}`);
+    }
+    {
+      // İşaretçi yakalaması elden giderse (başka eleman yakalar ya da tarayıcı bırakır) basış biter
+      sel.length = 0;
+      orb.length = 0;
+      fire('pointerdown', frontPoly, at(56, 56));
+      const litBefore = svg.querySelectorAll('.is-pressed').length;
+      fire('lostpointercapture', svg, at(56, 56));
+      const litAfter = svg.querySelectorAll('.is-pressed').length;
+      fire('pointermove', svg, at(66, 56));
+      fire('pointerup', svg, at(66, 56));
+      check('dom: işaretçi yakalaması kaybolunca basış biter: vurgu kalkar, sonraki hareket döndürmez, bırakış seçmez',
+        litBefore === 1 && litAfter === 0 && orb.length === 0 && sel.length === 0,
+        `vurgu ${litBefore}→${litAfter}, orbit ${JSON.stringify(orb)}, seçim ${JSON.stringify(sel)}`);
+    }
+    {
+      // Dokunmada tarayıcı basılan yüzeyi örtük yakalar; küp yakalamayı devralınca yüzey lostpointercapture alır ve olay
+      // küpe kabarcıklanır. Bu basışı bitirmemeli, yoksa dokunarak tıklama hiç seçmez.
+      sel.length = 0;
+      fire('pointerdown', frontPoly, at(56, 56));
+      fire('lostpointercapture', frontPoly, at(56, 56));
+      fire('pointerup', frontPoly, at(56, 56));
+      check('dom: yüzeyin kaybettiği örtük yakalama (dokunma) basışı bitirmez: tıklama ÖN\'ü seçer',
+        sel.length === 1 && nearArr(sel[0], [0, -1, 0]), `seçim ${JSON.stringify(sel)}`);
+    }
+    {
+      // Yüze hizalıyken okun tıklama alanı küpün çizildiği yerde yüzeye bırakır: ne görünüyorsa o seçilir.
+      // Ön görünüm ve ekran yukarısı 30° dönmüş üst görünüm (köşe oka en çok orada yaklaşır); siluete 1 px'ten yakın noktalar atlanır.
+      const sideDist = (p, poly) => { // dışbükey çokgende kenarlara en küçük işaretli uzaklık (içeride pozitif)
+        let area = 0;
+        for (let i = 0; i < poly.length; i++) { const a = poly[i]; const b = poly[(i + 1) % poly.length]; area += a[0] * b[1] - b[0] * a[1]; }
+        let m = Infinity;
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i];
+          const b = poly[(i + 1) % poly.length];
+          const ex = b[0] - a[0];
+          const ey = b[1] - a[1];
+          m = Math.min(m, Math.sign(area) * (ex * (p[1] - a[1]) - ey * (p[0] - a[0])) / Math.hypot(ex, ey));
+        }
+        return m;
+      };
+      const rolledTop = [0.002 * Math.sin(Math.PI / 6), -0.002 * Math.cos(Math.PI / 6), 1];
+      const wrong = [];
+      const counts = {};
+      for (const [name, dir] of [['ön', FRONT], ['dönük üst', rolledTop]]) {
+        setView(dir);
+        const poly = svg.querySelector('.vc-outline').getAttribute('points').trim().split(/\s+/).map((s) => s.split(',').map(Number));
+        counts[name] = { ok: arrows().length, iç: 0, dış: 0 };
+        for (const g of arrows()) {
+          const r = g.querySelector('.vc-arrow-hit');
+          const [x0, y0, w, rx] = ['x', 'y', 'width', 'rx'].map((k) => Number(r.getAttribute(k)));
+          const [cx, cy, half] = [x0 + w / 2, y0 + w / 2, w / 2 - rx];
+          // Yuvarlak köşeli ok alanının içine işaretli uzaklık (içeride pozitif)
+          const inArrow = (x, y) => {
+            const qx = Math.abs(x - cx) - half;
+            const qy = Math.abs(y - cy) - half;
+            return rx - Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) - Math.min(Math.max(qx, qy), 0);
+          };
+          for (let x = x0 + 1; x < x0 + w; x += 2) {
+            for (let y = y0 + 1; y < y0 + w; y += 2) {
+              const m = sideDist([x, y], poly);
+              if (Math.abs(m) < 1 || inArrow(x, y) < 1) continue;
+              const hit = document.elementFromPoint(...at(x, y))?.closest('[data-dir], [data-arrow]');
+              const got = hit?.dataset.dir ? 'yüzey' : hit?.dataset.arrow ? 'ok' : 'boş';
+              counts[name][m > 0 ? 'iç' : 'dış']++;
+              if (got !== (m > 0 ? 'yüzey' : 'ok')) wrong.push(`${name} ${g.dataset.arrow} (${x},${y}) ${got}`);
+            }
+          }
+        }
+      }
+      check('dom: hizalıyken ok alanı küpün çizildiği yerde yüzeye bırakır, dışında ok seçer (ön, 30° dönük üst)',
+        counts['ön'].ok === 4 && counts['dönük üst'].ok === 4 && counts['dönük üst'].iç > 0 && wrong.length === 0,
+        `${JSON.stringify(counts)}, yanlış ${wrong.length}: ${wrong.slice(0, 4).join('; ')}`);
+    }
+    {
+      // İki parmak: basış ilk (birincil) parmağındır; öbür parmakların basma, kıpırdama, iptal ve kalkması yok sayılır.
+      // Önceden basış son dokunan parmağa geçiyor, ilk parmağın 1 px kıpırdaması ona göre ölçülüp kamerayı fırlatıyordu.
+      setView(FRONT);
+      sel.length = 0;
+      orb.length = 0;
+      const touch = (type, id, pt) => fire(type, frontPoly, pt, { pointerId: id, pointerType: 'touch', isPrimary: id === 21 });
+      touch('pointerdown', 21, at(56, 56));
+      touch('pointerdown', 22, at(68, 56));
+      touch('pointerdown', 23, at(44, 60));
+      touch('pointermove', 21, at(57, 56));
+      touch('pointermove', 22, at(80, 56));
+      touch('pointercancel', 22, at(80, 56));
+      touch('pointerup', 23, at(44, 60));
+      const mid = { orbit: orb.length, sel: sel.length };
+      touch('pointerup', 21, at(57, 56));
+      check('dom: iki parmakta basış ilk parmağındır: öbür parmaklar yok sayılır, ilk parmağın tıklaması ÖN\'ü seçer',
+        mid.orbit === 0 && mid.sel === 0 && orb.length === 0 && sel.length === 1 && nearArr(sel[0], [0, -1, 0]),
+        `ara ${JSON.stringify(mid)}, orbit ${JSON.stringify(orb)}, seçim ${JSON.stringify(sel)}`);
+    }
+    {
+      // Askıda kalmış bir sürüklemenin üstüne (eski pointerup hiç gelmedi) yeni birincil basış gelirse basışı o devralır:
+      // sürükleme durumu temizlenir, vurgu yeni yüzeye geçer, bırakış onu seçer
+      setView(FRONT);
+      sel.length = 0;
+      const corner = svg.querySelector('[data-dir="-1,-1,1"]');
+      const t3 = 1 / Math.sqrt(3);
+      fire('pointerdown', frontPoly, at(56, 56));
+      fire('pointermove', frontPoly, at(66, 56));
+      fire('pointerdown', corner, at(30, 30));
+      const st = { dragging: svg.classList.contains('dragging'), lit: [...svg.querySelectorAll('.is-pressed')].map((n) => n.dataset.dir) };
+      fire('pointerup', corner, at(30, 30));
+      check('dom: yeni birincil basış askıda kalan sürüklemeyi devralır: sürükleme durumu temizlenir, bırakış köşeyi seçer',
+        !st.dragging && JSON.stringify(st.lit) === '["-1,-1,1"]' && sel.length === 1 && nearArr(sel[0], [-t3, -t3, t3]),
+        `${JSON.stringify(st)}, seçim ${JSON.stringify(sel)}`);
+    }
+  }
+}
+
+// DOM: eksen üçlüsü (AxisTriad) kendi kabında, sahte kamerayla
+if (G && T) {
+  const tHost = document.getElementById('triad-host');
+  const fakeDock = document.getElementById('fake-dock');
+  const tcam = { quaternion: camQ(FRONT) };
+  let triad = null;
+  try {
+    triad = new T.AxisTriad(tHost, tcam, { dock: fakeDock });
+  } catch (e) {
+    check('üçlü kuruldu', false, e.message || String(e));
+  }
+  const tsvg = tHost.querySelector('svg.axis-triad-svg');
+  if (triad) check('dom: üçlü SVG kuruldu', !!tsvg, tHost.innerHTML.slice(0, 120));
+  if (triad && tsvg) {
+    const axisG = (k) => tsvg.querySelector(`.at-axis[data-axis="${k}"]`);
+    const num = (el, a) => Number(el?.getAttribute(a));
+    {
+      // Yapıcı bir kez çizer; önden: X sağa, Z yukarı, Y ekrana dik (nokta, arkada, önce çizilir)
+      const r = tsvg.getBoundingClientRect();
+      const under = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--axis-x)';
+      document.body.append(probe);
+      const wantX = getComputedStyle(probe).color;
+      probe.remove();
+      const xl = axisG('x')?.querySelector('line');
+      const zl = axisG('z')?.querySelector('line');
+      const yg = axisG('y');
+      const geom = !!(xl && zl && yg)
+        && num(xl, 'x1') === 36 && num(xl, 'y1') === 36 && num(xl, 'x2') === 58 && num(xl, 'y2') === 36
+        && num(zl, 'x2') === 36 && num(zl, 'y2') === 14
+        && yg.classList.contains('dot') && yg.classList.contains('behind') && num(yg.querySelector('circle'), 'r') === 3.5
+        && getComputedStyle(yg.querySelector('circle')).display !== 'none' && getComputedStyle(yg.querySelector('line')).display === 'none';
+      const st = {
+        size: `${r.width}x${r.height}`, viewBox: tsvg.getAttribute('viewBox'), aria: tsvg.getAttribute('aria-hidden'),
+        pe: getComputedStyle(tHost).pointerEvents, under: under ? (tHost.contains(under) ? 'üçlü' : under.tagName) : 'yok',
+        axes: [...tsvg.querySelectorAll('.at-axis')].map((g) => g.dataset.axis).join(''),
+        xStroke: xl ? getComputedStyle(xl).stroke : '', wantX, geom,
+      };
+      check('dom: üçlü kendi kabında: 72 px SVG, aria-hidden, fareyi engellemez; önden X sağa 22, Z yukarı 22, Y nokta ve önce; X rengi --axis-x',
+        st.size === '72x72' && st.viewBox === '0 0 72 72' && st.aria === 'true' && st.pe === 'none' && st.under !== 'üçlü'
+          && st.axes === 'yxz' && geom && st.xStroke === wantX && wantX !== 'rgb(0, 0, 0)',
+        JSON.stringify(st));
+    }
+    {
+      // Görünüm çubuğu en geniş hâlinde (Gelişmiş, 492 px) 680 px'ten dar görüntüleyicide sol alt köşeye değer
+      const gaps = () => {
+        const h = tHost.getBoundingClientRect();
+        const s = tsvg.getBoundingClientRect();
+        return [Math.round(s.left - h.left), Math.round(h.bottom - s.bottom)];
+      };
+      tHost.style.width = '700px';
+      const wide = gaps();
+      tHost.style.width = '679px';
+      const narrow = gaps();
+      tHost.style.width = '';
+      check('dom: üçlü sol altta 12 px boşlukla durur; kap 680 px\'ten darsa görünüm çubuğunun üstüne çıkar (alt boşluk 56 px)',
+        JSON.stringify(wide) === '[12,12]' && JSON.stringify(narrow) === '[12,56]', `700 px ${JSON.stringify(wide)}, 679 px ${JSON.stringify(narrow)}`);
+
+      // Çubuk sığmayınca masaüstü tarayıcıda yatay kaydırma çubuğu çıkar ve çubuk uzar (35 → 51 px): üçlü çubuğun gerçek
+      // yüksekliği kadar çıkar. Çubuk gizliyse (Temel, Kart adımı) köşesine döner. Boyut gözlemcisi bir sonraki karede çalışır.
+      const frames = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+      tHost.style.width = '679px';
+      fakeDock.style.height = '51px';
+      await frames();
+      const tall = gaps();
+      fakeDock.style.display = 'none';
+      await frames();
+      const hidden = gaps();
+      fakeDock.style.height = '';
+      fakeDock.style.display = '';
+      await frames();
+      const back = gaps();
+      tHost.style.width = '';
+      check('dom: dar kapta üçlü çubuğun gerçek yüksekliği kadar çıkar: 51 px çubuk → alt boşluk 71 px; çubuk gizli → 12 px; 36 px → 56 px',
+        JSON.stringify(tall) === '[12,71]' && JSON.stringify(hidden) === '[12,12]' && JSON.stringify(back) === '[12,56]',
+        `51 px ${JSON.stringify(tall)}, gizli ${JSON.stringify(hidden)}, 36 px ${JSON.stringify(back)}`);
+    }
+    {
+      const xl = axisG('x').querySelector('line');
+      const before = xl.getAttribute('x2');
+      xl.setAttribute('x2', 'ISARET');
+      triad.render();
+      const kept = xl.getAttribute('x2') === 'ISARET';
+      xl.setAttribute('x2', before);
+      tcam.quaternion = camQ(G.ISO_DIR);
+      triad.render();
+      const order = [...tsvg.querySelectorAll('.at-axis')].map((g) => g.dataset.axis).join('');
+      const yg = axisG('y');
+      const x2 = Number(xl.getAttribute('x2'));
+      check('dom: üçlü aynı kamerada özniteliklere dokunmaz; kamera dönünce güncellenir (iso: Y kesikli, arkada, önce çizilir)',
+        kept && Number.isFinite(x2) && x2 !== 58 && order[0] === 'y' && yg.classList.contains('behind') && !yg.classList.contains('dot'),
+        `işaret ${kept ? 'yerinde' : 'silindi'}, x2 ${xl.getAttribute('x2')}, sıra ${order}, y "${yg.getAttribute('class')}"`);
     }
   }
 }

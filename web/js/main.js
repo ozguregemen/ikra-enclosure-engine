@@ -12,7 +12,7 @@ import { createDesignUI } from './design-ui.js';
 import { readUiMode, writeUiMode, UI_MODES } from './ui-mode.js';
 import { STEPS, STEP_LABELS, stepOfStage, stepStatus, boardFacts } from './steps.js';
 
-const APP_VERSION = '0.37.0 (V2.16)';
+const APP_VERSION = '0.37.1 (V2.16.1)';
 
 const LARGE_FILE_MB = 50;
 
@@ -143,6 +143,8 @@ $('#alert-close').addEventListener('click', () => ui.clearAlert());
 const viewer = new Viewer($('#viewer'), {
   onPick: (id) => { viewer.clearFocus(); selectPart(id, { scroll: true }); },
   cubeContainer: $('#viewcube'),
+  triadContainer: $('#axis-triad'),
+  viewDock: $('.view-dock'),
   // Kılavuzlar bağlama göre açılıp kapanır (kutu gösterilirken kapalı başlar): düğmenin durumu görünüme uyar
   onGuides: (on) => {
     const b = $('#guides-btn');

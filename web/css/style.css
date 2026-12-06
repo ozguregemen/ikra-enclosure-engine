@@ -1072,13 +1072,6 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 1; }
 .vc-arrow-tri { fill: var(--text-2); stroke: var(--text-2); stroke-width: 1.5; stroke-linejoin: round; }
 .viewcube-svg:not(.dragging) .vc-arrow:is(:hover, .is-pressed) .vc-arrow-hit { fill: color-mix(in srgb, var(--accent) 14%, transparent); }
 .viewcube-svg:not(.dragging) .vc-arrow:is(:hover, .is-pressed) .vc-arrow-tri { fill: var(--accent); stroke: var(--accent); }
-.vc-axis[data-axis="x"] { color: var(--axis-x); }
-.vc-axis[data-axis="y"] { color: var(--axis-y); }
-.vc-axis[data-axis="z"] { color: var(--axis-z); }
-.vc-axis line { stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-.vc-axis.behind line { stroke-dasharray: 2.5 2; stroke-linecap: butt; }
-.vc-axis circle, .vc-axis text { fill: currentColor; }
-.vc-axis text { font: 600 11px var(--sans); text-anchor: middle; dominant-baseline: central; }
 .viewcube-actions { display: flex; gap: 6px; }
 /* Görünümler menüsü küpün soluna, küple üst hizada açılır: aşağı açılsa kısa görünümde (yatay telefon) kırpılırdı */
 .viewcube .menu { position: static; }
@@ -1103,6 +1096,29 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 1; }
 /* Temel'de gösterilecek düğme yokken (1. adım, kutu henüz yok) boş çubuk çizilmez */
 :root[data-mode="basic"][data-step="kart"] .view-dock,
 :root[data-mode="basic"] .view-dock:has(> #enc-toggles.hidden) { display: none; }
+/* Eksen üçlüsü (axis-triad.js): görüntüleyiciyi kaplayan saydam, tıklanmayan katmanın sol alt köşesinde 72 px'lik SVG.
+   Katman genişlik sorgusunun kabıdır. Kap .viewer-wrap olmaz: onun içindeki sabit konumlu bırakma katmanı (.drop-overlay)
+   kapsamaya girerse pencere yerine yalnız görüntüleyiciyi kaplayabilir. Görünüm çubuğu en geniş hâlinde (Gelişmiş, 492 px,
+   ortalı) 680 px'ten dar görüntüleyicide üçlüye değer; orada üçlü çubuğun üstüne çıkar. Ne kadar çıkacağını
+   axis-triad.js çubuğun gerçek yüksekliğinden yazar (--triad-lift = yükseklik + 8): sığmayan çubukta yatay kaydırma
+   çubuğu belirir ve çubuk uzar, gizli çubukta üçlü köşesinde kalır. Değişken yoksa: düğme 28 + iç boşluk ve çerçeve 8 +
+   aralık 8, yani alttan 56 px. */
+.axis-triad { position: absolute; inset: 0; z-index: 4; pointer-events: none; container: axis-triad / inline-size; }
+.axis-triad-svg { position: absolute; left: var(--sp-3); bottom: var(--sp-3); display: block; overflow: visible; }
+@container axis-triad (max-width: 679px) {
+  .axis-triad-svg { bottom: calc(var(--sp-3) + var(--triad-lift, calc(var(--h-sm) + 8px + var(--sp-2)))); }
+}
+.at-axis[data-axis="x"] { color: var(--axis-x); }
+.at-axis[data-axis="y"] { color: var(--axis-y); }
+.at-axis[data-axis="z"] { color: var(--axis-z); }
+.at-axis line { stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
+.at-axis.behind line { stroke-dasharray: 3.5 2.5; stroke-linecap: butt; }
+.at-axis circle, .at-axis text { fill: currentColor; }
+/* Harfin görüntüleyici zemini renginde halesi: model harfin altına düşse de okunur */
+.at-axis text {
+  font: 700 12px var(--sans); text-anchor: middle; dominant-baseline: central;
+  paint-order: stroke; stroke: var(--viewer-bg); stroke-width: 3px; stroke-linejoin: round;
+}
 .empty-state {
   position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: var(--sp-2); padding: var(--sp-5); text-align: center; pointer-events: none;
@@ -1328,6 +1344,7 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 1; }
   .statusbar { position: sticky; bottom: 0; z-index: 25; flex-wrap: wrap; }
   .sb-msg { margin-left: 0; }
   .viewcube { transform: scale(.8); transform-origin: top right; top: 6px; right: 6px; }
+  .axis-triad-svg { left: 6px; transform: scale(.8); transform-origin: bottom left; }
   .viewcube .menu-pop { transform: scale(1.25); transform-origin: top right; } /* küp küçülse de menü tam boy */
   /* Yön küpü küçülür; durum etiketi sağda üstte, "son geçerli model" etiketi altında tam genişlikte */
   .viewer-top { top: 6px; left: 6px; right: 104px; grid-template-columns: minmax(0, 1fr); }
@@ -1386,5 +1403,6 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 1; }
   .vc-arrow-tri { fill: ButtonText; stroke: ButtonText; }
   .viewcube-svg:not(.dragging) .vc-arrow:is(:hover, .is-pressed) .vc-arrow-hit { fill: transparent; stroke: Highlight; }
   .viewcube-svg:not(.dragging) .vc-arrow:is(:hover, .is-pressed) .vc-arrow-tri { fill: Highlight; stroke: Highlight; }
-  .vc-axis { color: CanvasText; }
+  .at-axis { color: CanvasText; }
+  .at-axis text { stroke: Canvas; }
 }

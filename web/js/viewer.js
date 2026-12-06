@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { ViewCube } from './viewcube.js';
+import { AxisTriad } from './axis-triad.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildScrew, buildInsert, buildWasher, buildNut, buildStandoff, buildPanelPart, buildOring, createFastenerMaterials } from './fastener-meshes.js';
 import { explodeLayout } from './explode.js';
@@ -75,7 +76,7 @@ function cssVar(name) {
 }
 
 export class Viewer {
-  constructor(container, { onPick, cubeContainer, onGuides } = {}) {
+  constructor(container, { onPick, cubeContainer, triadContainer, viewDock, onGuides } = {}) {
     this.container = container;
     this.onPick = onPick || (() => {});
     // Kılavuzların görünürlüğü değişince (bağlam ya da düğme) çağrılır: Kılavuzlar düğmesinin durumu buna uyar
@@ -120,6 +121,9 @@ export class Viewer {
         (d) => this.orientTo(new THREE.Vector3(d[0], d[1], d[2]), { fit: false }),
         (dx, dy) => this.orbitBy(dx, dy))
       : null;
+    // Eksen üçlüsü (SVG, görüntüleyicinin sol alt köşesi): kameranın yönelimini gösterir, tıklanmaz. Dar görüntüleyicide
+    // görünüm çubuğunun (viewDock) üstüne çıkar.
+    this.triad = triadContainer ? new AxisTriad(triadContainer, this.camera, { dock: viewDock }) : null;
 
     this.modelGroup = new THREE.Group();
     this.guideGroup = new THREE.Group();
@@ -226,6 +230,7 @@ export class Viewer {
       this.renderPending = false;
       this.renderer.render(this.scene, this.camera);
       this.cube?.render();
+      this.triad?.render();
     });
   }
 
