@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Örnek kart testi</title>
+<style>
+  :root { --bg: #fff; --fg: #1d1f24; --muted: #667; --ok: #1a7f37; --bad: #c62828; --line: #dde; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #15171b; --fg: #e8e8ea; --muted: #99a; --ok: #4cc26b; --bad: #ff6b6b; --line: #333; } }
+  body { background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; margin: 16px; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  .sum { margin: 8px 0 16px; font-weight: 600; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: left; vertical-align: top; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .muted { color: var(--muted); }
+  code { font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>Örnek kartlar: biçim ve analiz girdileri</h1>
+<p class="muted">Her örnek STEP uygulamanın okuyucusuyla (<code>js/step-worker.js</code>) okunur ve uygulamadaki gibi analiz edilir.
+  Parça adları, parça başına ağ sayısı ve her ağın sınır kutusu V2.14 dosyalarından kaydedilen <code>sample-boxes.json</code> ile
+  karşılaştırılır; ayrıca her B-rep yüzünün üçgenlendiği, kart kenarındaki gövdelerin port kesitinin (<code>ports.js</code>) kutudaki
+  gibi tam kaldığı, kart dışındaki parçalarda ayrıntı olduğu ve dosya boyu sınanır.
+  Kayıt kipi: <code>?record=1</code>. Başsız çalıştırma: <code>tools/testpage.ps1 -Page test/samples.html</code>.</p>
+<div class="sum" id="sum">Çalışıyor…</div>
+<table><thead><tr><th>Sonuç</th><th>Test</th><th>Ayrıntı</th></tr></thead><tbody id="rows"></tbody></table>
+<script type="module">
+import { analyzeOriented } from '../js/orient.js';
+import { sectionBeyond } from '../js/ports.js';
+
+const IDS = ['ornek-kart', 'arduino-uno-r3', 'raspberry-pi-4b', 'esp32-devkitc', 'nucleo-64', 'pico-w', 'beaglebone-black',
+  'olimex-esp32-evb', 'jetson-nano'];
+const MAX_BYTES = 1048576; // 1 MB (uygulama KB'yi 1024'e böler)
+const TOL = 0.001; // mm
+const PLAIN_BOX_FACES = 6;
+// Port kesiti (ports.js): kart kenarına yakın ya da kenarı aşan gövdenin duvar düzleminin ötesindeki kesiti okunur. Yakın
+// sayılma: ön yüz anma düzleminden (kenar + PCB boşluğu) NEAR_GAP = 1 mm içeride; en küçük kural boşluğu 0,3 → kenardan
+// 0,7 mm. Pay ile 0,75. Kesit düzlemleri: ön yüzden 0,05 / 0,3 / 0,6 mm (yakın: 0,6) ve kenarı aşanda kenar + 0,3 / 0,4 /
+// 0,5 ile 0,5 mm adımlarla büyüyen kavite düzlemleri. Kutu biçiminde her kesit, ağ kutusunun tam kesitidir.
+const EDGE_WINDOW = 0.75;
+const SIDES = [
+  { axis: 0, along: 1, dir: 1, name: '+X' }, { axis: 0, along: 1, dir: -1, name: '-X' },
+  { axis: 1, along: 0, dir: 1, name: '+Y' }, { axis: 1, along: 0, dir: -1, name: '-Y' },
+];
+const recordMode = new URLSearchParams(location.search).has('record');
+
+const results = [];
+const check = (name, pass, detail = '') => results.push({ name, pass: !!pass, detail: String(detail).slice(0, 600) });
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const r4 = (v) => Math.round(v * 1e4) / 1e4;
+
+// Uygulamayla aynı okuyucu: STEP işçisi (occt-import-js) ve gövde adı kurtarma
+const worker = new Worker('../js/step-worker.js');
+const waiters = new Map();
+let seq = 0;
+worker.onmessage = (ev) => {
+  const m = ev.data;
+  const w = waiters.get(m.id);
+  if (!w) return;
+  if (m.type === 'result') { waiters.delete(m.id); w.resolve(m); }
+  else if (m.type === 'error') { waiters.delete(m.id); w.reject(new Error(m.message)); }
+};
+const readStep = (buffer) => new Promise((resolve, reject) => {
+  const id = ++seq;
+  waiters.set(id, { resolve, reject });
+  worker.postMessage({ id, buffer }, [buffer]);
+});
+
+async function readSample(id) {
+  const res = await fetch(`../samples/${id}.step`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`${id}.step okunamadı (${res.status})`);
+  const buffer = await res.arrayBuffer();
+  const bytes = buffer.byteLength;
+  const msg = await readStep(buffer);
+  const a = analyzeOriented(msg.root, msg.meshes);
+  const parts = a.parts.map((p) => ({
+    name: p.name,
+    board: !!p.isBoard,
+    meshes: p.meshIdx.map((mi) => ({
+      box: [...a.meshBoxes[mi].min, ...a.meshBoxes[mi].max].map(r4),
+      faces: (msg.meshes[mi].faces || []).length,
+    })),
+  }));
+  const untriangulated = [];
+  msg.meshes.forEach((m, mi) => {
+    const faces = m.faces || [];
+    if (!faces.length) untriangulated.push(`${m.name || mi}: yüz bilgisi yok`);
+    faces.forEach((f, k) => { if (!(f.last >= f.first)) untriangulated.push(`${m.name || mi} yüz ${k}`); });
+  });
+  const triangles = msg.meshes.reduce((s, m) => s + m.index.length / 3, 0);
+  return { id, bytes, parseMs: Math.round(msg.parseMs), triangles, parts, untriangulated, edge: edgeSections(a, a.meshes || msg.meshes) };
+}
+
+// Kenara yakın ya da kenarı aşan her ağ yönü için kesitler tam mı? Dönüş: farklı kesitler
+function edgeSections(a, meshes) {
+  const board = a.parts.find((p) => p.isBoard);
+  if (!board) return [{ hata: 'kart parçası yok' }];
+  const bb = a.meshBoxes[board.meshIdx[0]];
+  const bad = [];
+  for (const p of a.parts) {
+    if (p.isBoard) continue;
+    p.meshIdx.forEach((mi, j) => {
+      const b = a.meshBoxes[mi];
+      for (const s of SIDES) {
+        const front = s.dir > 0 ? b.max[s.axis] : b.min[s.axis];
+        const edge = s.dir > 0 ? bb.max[s.axis] : bb.min[s.axis];
+        const out = (front - edge) * s.dir; // > 0: kenarı aşar
+        if (out < -EDGE_WINDOW) continue;
+        const depth = b.max[s.axis] - b.min[s.axis];
+        const ds = out > 0 ? [0.05, 0.3, 0.6] : [0.6];
+        if (out > 0) {
+          const ks = [0.3, 0.4, 0.5];
+          for (let k = 1; k < out; k += 0.5) ks.push(k);
+          ks.forEach((k) => ds.push(out - k));
+        }
+        const want = [b.min[s.along], b.max[s.along], b.min[2], b.max[2]];
+        for (const d of ds) {
+          if (!(d >= 0.05 - 1e-9 && d <= depth - 0.05 + 1e-9)) continue;
+          const sec = sectionBeyond(meshes[mi], s.axis, front - s.dir * d, s.dir);
+          const got = [sec.min[s.along], sec.max[s.along], sec.min[2], sec.max[2]];
+          const worst = Math.max(...want.map((v, k) => Math.abs(v - got[k])));
+          if (!(worst <= TOL)) bad.push({ parça: p.name, ağ: j, yön: s.name, d: r4(d), eski: want.map(r4), yeni: got.map(r4) });
+        }
+      }
+    });
+  }
+  return bad;
+}
+
+function compare(cur, gold) {
+  const id = cur.id;
+  const namesNow = cur.parts.map((p) => p.name);
+  const namesOld = gold.parts.map((p) => p.name);
+  check(`${id}: parça adları ve sırası aynı`, JSON.stringify(namesNow) === JSON.stringify(namesOld),
+    JSON.stringify({ eski: namesOld, yeni: namesNow }));
+  const countsNow = cur.parts.map((p) => p.meshes.length);
+  const countsOld = gold.parts.map((p) => p.meshes.length);
+  check(`${id}: parça başına ağ sayısı aynı`, JSON.stringify(countsNow) === JSON.stringify(countsOld),
+    JSON.stringify({ eski: countsOld, yeni: countsNow }));
+  const diffs = [];
+  gold.parts.forEach((gp, i) => {
+    const cp = cur.parts[i];
+    gp.meshes.forEach((gm, j) => {
+      const cm = cp && cp.meshes[j];
+      const worst = cm ? Math.max(...gm.box.map((v, k) => Math.abs(v - cm.box[k]))) : Infinity;
+      if (!(worst <= TOL)) diffs.push({ parça: gp.name, ağ: j, eski: gm.box, yeni: cm ? cm.box : null });
+    });
+  });
+  check(`${id}: ağ sınır kutuları aynı (±0,001 mm)`, diffs.length === 0, JSON.stringify(diffs.slice(0, 5)));
+  check(`${id}: her B-rep yüzü üçgenlenmiş`, cur.untriangulated.length === 0, cur.untriangulated.slice(0, 8).join('; '));
+  check(`${id}: kenardaki gövdelerin port kesiti tam`, cur.edge.length === 0, JSON.stringify(cur.edge.slice(0, 5)));
+  const plain = cur.parts.filter((p) => !p.board && !p.meshes.some((m) => m.faces > PLAIN_BOX_FACES)).map((p) => p.name);
+  check(`${id}: kart dışındaki her parçada ayrıntı`, plain.length === 0, plain.length ? `ayrıntısız: ${plain.join(', ')}` : '');
+  check(`${id}: dosya en çok 1 MB`, cur.bytes <= MAX_BYTES, `${cur.bytes} bayt`);
+}
+
+const table = [];
+const record = [];
+let gold = null;
+if (!recordMode) {
+  try {
+    gold = await (await fetch('sample-boxes.json', { cache: 'no-store' })).json();
+  } catch (e) {
+    check('sample-boxes.json okundu', false, e.message);
+  }
+}
+for (const id of IDS) {
+  try {
+    const cur = await readSample(id);
+    table.push({ id, bytes: cur.bytes, parseMs: cur.parseMs, triangles: cur.triangles });
+    if (recordMode) {
+      record.push({ id, bytes: cur.bytes, parts: cur.parts.map((p) => ({ name: p.name, meshes: p.meshes })) });
+    } else if (gold) {
+      const g = gold.find((b) => b.id === id);
+      if (!g) check(`${id}: altın kayıt var`, false, 'sample-boxes.json içinde yok');
+      else compare(cur, g);
+    }
+  } catch (e) {
+    check(`${id}: okundu`, false, e.message || String(e));
+  }
+}
+worker.terminate();
+
+const failed = results.filter((r) => !r.pass);
+document.getElementById('sum').innerHTML = recordMode
+  ? `Kayıt kipi: ${record.length} kart, ${record.reduce((s, b) => s + b.parts.length, 0)} parça`
+  : failed.length
+    ? `<span class="bad">${failed.length} / ${results.length} test başarısız</span>`
+    : `<span class="ok">${results.length} testin tümü geçti</span>`;
+document.getElementById('rows').innerHTML = results.map((r) => `<tr><td class="${r.pass ? 'ok' : 'bad'}">${r.pass ? 'geçti' : 'KALDI'}</td><td>${esc(r.name)}</td><td class="muted">${esc(r.detail)}</td></tr>`).join('')
+  + table.map((t) => `<tr><td class="muted">bilgi</td><td>${esc(t.id)}</td><td class="muted">${t.bytes} bayt · ${t.parseMs} ms · ${t.triangles} üçgen</td></tr>`).join('');
+const out = { total: results.length, failed: failed.length, rules: 0, failures: failed, table };
+if (recordMode) out.record = record;
+console.log('IKRA-TEST-RESULT ' + JSON.stringify(out));
+console.log('IKRA-TEST-DONE');
+</script>
+<script>
+  window.addEventListener('error', (e) => console.log('IKRA-TEST-ERROR ' + (e.message || e.error)));
+  window.addEventListener('unhandledrejection', (e) => console.log('IKRA-TEST-ERROR ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason)));
+</script>
+</body>
+</html>

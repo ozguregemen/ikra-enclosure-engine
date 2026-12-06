@@ -1,15 +1,19 @@
 <#
 .SYNOPSIS
-  Ikra icin ornek PCB montajlari uretir (STEP AP214): kart + kutu geometrili bilesenler.
+  Ikra icin ornek PCB montajlari uretir (STEP AP214): kart + turune gore cizilmis bilesenler.
   Kartlar: ornek-kart (60 x 40), arduino-uno-r3, raspberry-pi-4b, esp32-devkitc, nucleo-64; korpus dogrulamasi icin
   gorulmemis kartlar: pico-w, beaglebone-black, olimex-esp32-evb, jetson-nano.
   Kart dis olculeri, montaj delikleri ve konnektor konumlari ureticilerin mekanik cizimlerinden alinmistir
-  (her kartin aciklamasinda kaynak); bilesenler kutu olarak basitlestirilmistir, yuksekliklerin bir kismi yaklasiktir.
-  Gercek bir ECAD ciktisi yerine gecmez; analiz ve demo icindir.
+  (her kartin aciklamasinda kaynak); yuksekliklerin bir kismi yaklasiktir.
+  V2.15'ten beri bilesenler taninir bicimdedir (tools/sample-shapes.ps1): konnektor agzi ve dili, tek tek pinler,
+  yuvarlak kose, malzemeye gore renk. Her bilesen kutusu tek kati govdedir ve sinir kutusu V2.14'teki kutuyla birebir
+  aynidir; analiz degismez (web/test/samples.html sinar). Ic olculer tipik parca cizimlerinden yaklasiktir.
+  Cikti her kosuda aynidir. Gercek bir ECAD ciktisi yerine gecmez; analiz ve demo icindir.
 
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File tools/make-sample-step.ps1
   powershell -NoProfile -ExecutionPolicy Bypass -File tools/make-sample-step.ps1 -Board arduino-uno-r3
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools/testpage.ps1 -Page test/samples.html
 #>
 param(
     [string]$Board = 'all',
@@ -26,12 +30,24 @@ function F([double]$v) { return $v.ToString('0.0#####', $inv) }
 
 function Add-Entity([string]$text) {
     $script:nextId++
-    $script:lines.Add("#$($script:nextId) = $text;")
+    $script:lines.Add("#$($script:nextId)=$text;")
     return $script:nextId
 }
 
-function Add-Point([double[]]$p) { return Add-Entity "CARTESIAN_POINT('',($(F $p[0]),$(F $p[1]),$(F $p[2])))" }
-function Add-Direction([double[]]$d) { return Add-Entity "DIRECTION('',($(F $d[0]),$(F $d[1]),$(F $d[2])))" }
+# Ayni nokta ve yon bir kez yazilir (onbellek Write-Board'da sifirlanir)
+function Add-Point([double[]]$p) {
+    $k = "$(F $p[0]),$(F $p[1]),$(F $p[2])"
+    if (-not $script:ptCache.ContainsKey($k)) { $script:ptCache[$k] = Add-Entity "CARTESIAN_POINT('',($k))" }
+    return $script:ptCache[$k]
+}
+function Add-Direction([double[]]$d) {
+    $k = "$(F $d[0]),$(F $d[1]),$(F $d[2])"
+    if (-not $script:dirCache.ContainsKey($k)) { $script:dirCache[$k] = Add-Entity "DIRECTION('',($k))" }
+    return $script:dirCache[$k]
+}
+
+# Bilesen bicimleri (konnektor agizlari, tek tek pinler, yuvarlak govdeler) ve onbellekli geometri yazimi
+. (Join-Path $PSScriptRoot 'sample-shapes.ps1')
 
 # Dik silindirik delik: ust/alt yuz icin ic sinirlar + silindirik yan yuz.
 # Yonler: ust yuzde delik saat yonunde (malzeme solda), alt yuzde tersi; silindir yuzunun
@@ -47,7 +63,7 @@ function Add-Hole([double]$hx, [double]$hy, [double]$r, [double]$z0, [double]$z1
     $circBot = Add-Entity "CIRCLE('',#$axBot,$(F $r))"
     $eTop = Add-Entity "EDGE_CURVE('',#$vTop,#$vTop,#$circTop,.T.)"
     $eBot = Add-Entity "EDGE_CURVE('',#$vBot,#$vBot,#$circBot,.T.)"
-    $seamVec = Add-Entity "VECTOR('',#$zDir,1.)"
+    $seamVec = Add-Vec $zDir
     $seamLine = Add-Entity "LINE('',#$(Add-Point @(($hx + $r), $hy, $z0)),#$seamVec)"
     $eSeam = Add-Entity "EDGE_CURVE('',#$vBot,#$vTop,#$seamLine,.T.)"
     $cyl = Add-Entity "CYLINDRICAL_SURFACE('',#$axBot,$(F $r))"
@@ -86,7 +102,7 @@ function Add-BoxSolid([double[]]$a, [double[]]$b, [string]$name, [object[]]$hole
         $d = @(($t[0] - $s[0]), ($t[1] - $s[1]), ($t[2] - $s[2]))
         $len = [Math]::Sqrt($d[0] * $d[0] + $d[1] * $d[1] + $d[2] * $d[2])
         $dir = Add-Direction @(($d[0] / $len), ($d[1] / $len), ($d[2] / $len))
-        $vec = Add-Entity "VECTOR('',#$dir,1.)"
+        $vec = Add-Vec $dir
         $pt = Add-Point $s
         $line = Add-Entity "LINE('',#$pt,#$vec)"
         Add-Entity "EDGE_CURVE('',#$($vp[$edge[0]]),#$($vp[$edge[1]]),#$line,.T.)"
@@ -102,11 +118,7 @@ function Add-BoxSolid([double[]]$a, [double[]]$b, [string]$name, [object[]]$hole
     )
     $faceIds = for ($fi = 0; $fi -lt $faceDefs.Count; $fi++) {
         $f = $faceDefs[$fi]
-        $pt = Add-Point $f.p
-        $nd = Add-Direction $f.n
-        $rd = Add-Direction $f.r
-        $ax = Add-Entity "AXIS2_PLACEMENT_3D('',#$pt,#$nd,#$rd)"
-        $pl = Add-Entity "PLANE('',#$ax)"
+        $pl = Add-Plane $f.n $f.p $f.r
         $oe = foreach ($le in $f.loop) { Add-Entity "ORIENTED_EDGE('',*,*,#$($ec[$le[0]]),$($le[1]))" }
         $loopRefs = ($oe | ForEach-Object { "#$_" }) -join ','
         $el = Add-Entity "EDGE_LOOP('',($loopRefs))"
@@ -122,25 +134,12 @@ function Add-BoxSolid([double[]]$a, [double[]]$b, [string]$name, [object[]]$hole
     return Add-Entity "MANIFOLD_SOLID_BREP('$name',#$shell)"
 }
 
-function Add-Color([int]$solid, [double[]]$rgb) {
-    $col = Add-Entity "COLOUR_RGB('',$(F $rgb[0]),$(F $rgb[1]),$(F $rgb[2]))"
-    $fasc = Add-Entity "FILL_AREA_STYLE_COLOUR('',#$col)"
-    $fas = Add-Entity "FILL_AREA_STYLE('',(#$fasc))"
-    $ssfa = Add-Entity "SURFACE_STYLE_FILL_AREA(#$fas)"
-    $sss = Add-Entity "SURFACE_SIDE_STYLE('',(#$ssfa))"
-    $ssu = Add-Entity "SURFACE_STYLE_USAGE(.BOTH.,#$sss)"
-    $psa = Add-Entity "PRESENTATION_STYLE_ASSIGNMENT((#$ssu))"
-    $si = Add-Entity "STYLED_ITEM('color',(#$psa),#$solid)"
-    $script:styled.Add($si)
-}
-
-
-# Her parca ayri bir urun (serbest sekil) olarak yazilir
+# Her parca ayri bir urun (serbest sekil) olarak yazilir; kutu katilari (kart) icin
 function Add-Part([string]$name, [object[]]$boxes) {
     $solids = foreach ($bx in $boxes) {
         $boxHoles = if ($bx.ContainsKey('holes')) { $bx.holes } else { @() }
         $s = Add-BoxSolid $bx.min $bx.max $name $boxHoles
-        Add-Color $s $bx.rgb
+        Add-Style $s $bx.rgb
         $s
     }
     $o = Add-Point @(0, 0, 0)
@@ -176,6 +175,7 @@ function Write-Board([string]$file, [string]$title, [scriptblock]$parts) {
     $script:nextId = 0
     $script:lines = New-Object 'System.Collections.Generic.List[string]'
     $script:styled = New-Object 'System.Collections.Generic.List[int]'
+    Reset-ShapeCaches
     $appCtx = Add-Entity "APPLICATION_CONTEXT('core data for automotive mechanical design processes')"
     $null = Add-Entity "APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#$appCtx)"
     $script:prodCtx = Add-Entity "PRODUCT_CONTEXT('',#$appCtx,'mechanical')"
@@ -194,8 +194,8 @@ function Write-Board([string]$file, [string]$title, [scriptblock]$parts) {
     $header = @(
         'ISO-10303-21;',
         'HEADER;',
-        "FILE_DESCRIPTION(('Ikra Enclosure Engine - $title (basitlestirilmis ornek model)'),'2;1');",
-        "FILE_NAME('$name','2026-11-25T00:00:00',('Ikra'),('Ikra'),'tools/make-sample-step.ps1','Ikra','');",
+        "FILE_DESCRIPTION(('Ikra Enclosure Engine - $title (ornek model, taninir bicim)'),'2;1');",
+        "FILE_NAME('$name','2026-12-06T00:00:00',('Ikra'),('Ikra'),'tools/make-sample-step.ps1','Ikra','');",
         "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));",
         'ENDSEC;',
         'DATA;'
@@ -224,20 +224,21 @@ $boards['ornek-kart'] = @{ title = 'ornek PCB montaji'; parts = {
         @{ x = 3.5; y = 36.5; r = 1.6 }, @{ x = 56.5; y = 36.5; r = 1.6 }
     )
     Add-Part 'ORNEK_KART_PCB' @($pcb)
-    Add-Part 'USB_C_Receptacle' @(B @(-1.2, 15.5, 1.6) @(6.3, 24.5, 4.86) $metal)
-    Add-Part 'SMA_Edge_Mount' @(B @(55, 16.8, 1.6) @(66, 23.2, 7.95) $gold)
-    Add-Part 'CP_Elec_8x10' @(B @(30, 26, 1.6) @(38, 34, 11.6) $blue)
-    Add-Part 'TO-252_Regulator' @(B @(15, 4, 1.6) @(21.5, 14, 3.9) $black)
-    Add-Part 'QFN-48_7x7_MCU' @(B @(26, 10, 1.6) @(33, 17, 2.5) $black)
-    Add-Part 'PinHeader_1x04' @(
-        (B @(47, 28, 1.6) @(49.54, 38.16, 10.1) $black),
-        (B @(47.95, 28.6, -3.0) @(48.59, 37.6, 1.6) $gold)
+    Add-PartOf 'USB_C_Receptacle' @(Shape-UsbC @(-1.2, 15.5, 1.6) @(6.3, 24.5, 4.86) '-X')
+    Add-PartOf 'SMA_Edge_Mount' @(Shape-Sma @(55, 16.8, 1.6) @(66, 23.2, 7.95) '+X' 6.0)
+    Add-PartOf 'CP_Elec_8x10' @(Shape-CapTht @(30, 26, 1.6) @(38, 34, 11.6))
+    Add-PartOf 'TO-252_Regulator' @(Shape-Dpak @(15, 4, 1.6) @(21.5, 14, 3.9) '+Y' $green)
+    Add-PartOf 'QFN-48_7x7_MCU' @(Shape-Qfn @(26, 10, 1.6) @(33, 17, 2.5))
+    $pins = Pins-Grid 48.27 29.27 1 4
+    Add-PartOf 'PinHeader_1x04' @(
+        (Shape-Header @(47, 28, 1.6) @(49.54, 38.16, 10.1) $pins),
+        (Shape-Under @(47.95, 28.6, -3.0) @(48.59, 37.6, 1.6) $pins 0.3 $green $cGold)
     )
-    Add-Part 'TerminalBlock_2P_5.08' @(B @(8, 34, 1.6) @(18.16, 41.5, 10.6) $teal)
-    Add-Part 'Crystal_HC49' @(B @(36, 4, 1.6) @(47, 8.6, 5.1) $metal)
-    Add-Part 'L_Power_6x6' @(B @(15, 20, 1.6) @(21, 26, 6.1) $gray)
-    Add-Part 'LED_0603' @(B @(50, 0.3, 1.6) @(51.6, 1.1, 2.2) $red)
-    Add-Part 'R_0805_alt' @(B @(10, 30, -0.6) @(12, 31.25, 0) $tan)
+    Add-PartOf 'TerminalBlock_2P_5.08' @(Shape-Terminal @(8, 34, 1.6) @(18.16, 41.5, 10.6) '+Y' 2)
+    Add-PartOf 'Crystal_HC49' @(Shape-Crystal @(36, 4, 1.6) @(47, 8.6, 5.1) $true)
+    Add-PartOf 'L_Power_6x6' @(Shape-Inductor @(15, 20, 1.6) @(21, 26, 6.1))
+    Add-PartOf 'LED_0603' @(Shape-Led @(50, 0.3, 1.6) @(51.6, 1.1, 2.2) '0603')
+    Add-PartOf 'R_0805_alt' @(Shape-Resistor @(10, 30, -0.6) @(12, 31.25, 0) $green)
 } }
 
 # ---------------------------------------------------------------------------
@@ -254,18 +255,27 @@ $boards['arduino-uno-r3'] = @{ title = 'Arduino UNO R3'; parts = {
         @{ x = 66.04; y = 7.62; r = 1.6 }, @{ x = 66.04; y = 35.56; r = 1.6 }
     )
     Add-Part 'ARDUINO_UNO_R3_PCB' @($pcb)
-    Add-Part 'USB_B_Receptacle' @(B @(-6.34, 32.20, $t) @(9.41, 44.00, ($t + 10.9)) $metal)
-    Add-Part 'DC_Barrel_Jack_2.1x5.5' @(B @(-1.80, 3.30, $t) @(11.68, 12.29, ($t + 11.0)) $black)
-    Add-Part 'PinSocket_1x10_D8-SCL' @((B @(17.53, 49.53, $t) @(42.93, 52.07, ($t + 8.5)) $black), (B @(18.30, 50.30, -1.5) @(42.16, 51.30, 0) $gold))
-    Add-Part 'PinSocket_1x08_D0-D7' @((B @(44.45, 49.53, $t) @(64.77, 52.07, ($t + 8.5)) $black), (B @(45.22, 50.30, -1.5) @(64.00, 51.30, 0) $gold))
-    Add-Part 'PinSocket_1x08_Power' @((B @(26.67, 1.27, $t) @(46.99, 3.81, ($t + 8.5)) $black), (B @(27.44, 2.04, -1.5) @(46.22, 3.04, 0) $gold))
-    Add-Part 'PinSocket_1x06_A0-A5' @((B @(49.53, 1.27, $t) @(64.77, 3.81, ($t + 8.5)) $black), (B @(50.30, 2.04, -1.5) @(64.00, 3.04, 0) $gold))
-    Add-Part 'PinHeader_2x03_ICSP' @(B @(62.36, 24.13, $t) @(67.44, 31.75, ($t + 8.5)) $black)
-    Add-Part 'ATmega328P_DIP-28_Socket' @(B @(27.81, 13.59, $t) @(64.90, 19.18, ($t + 7.0)) $black)
-    Add-Part 'Button_Reset' @(B @(3.25, 47.20, $t) @(9.20, 51.60, ($t + 4.3)) $gray)
-    Add-Part 'Crystal_16MHz' @(B @(15.49, 23.88, $t) @(22.35, 28.45, ($t + 3.5)) $metal)
-    Add-Part 'CP_Elec_47uF_1' @(B @(15.17, 5.89, $t) @(21.67, 12.39, ($t + 5.5)) $metal)
-    Add-Part 'CP_Elec_47uF_2' @(B @(22.28, 5.89, $t) @(28.78, 12.39, ($t + 5.5)) $metal)
+    Add-PartOf 'USB_B_Receptacle' @(Shape-UsbB @(-6.34, 32.20, $t) @(9.41, 44.00, ($t + 10.9)) '-X')
+    Add-PartOf 'DC_Barrel_Jack_2.1x5.5' @(Shape-DcJack @(-1.80, 3.30, $t) @(11.68, 12.29, ($t + 11.0)) '-X' 1.0)
+    # Disi basliklar: pin merkezleri 2,54 adimla; alt yuzde kart renginde 0,3 serit ve tek tek lehim uclari
+    $rows = @(
+        @{ n = 'PinSocket_1x10_D8-SCL'; x = 18.80; y = 50.80; k = 10; mn = @(17.53, 49.53); mx = @(42.93, 52.07); umn = @(18.30, 50.30); umx = @(42.16, 51.30) },
+        @{ n = 'PinSocket_1x08_D0-D7'; x = 45.72; y = 50.80; k = 8; mn = @(44.45, 49.53); mx = @(64.77, 52.07); umn = @(45.22, 50.30); umx = @(64.00, 51.30) },
+        @{ n = 'PinSocket_1x08_Power'; x = 27.94; y = 2.54; k = 8; mn = @(26.67, 1.27); mx = @(46.99, 3.81); umn = @(27.44, 2.04); umx = @(46.22, 3.04) },
+        @{ n = 'PinSocket_1x06_A0-A5'; x = 50.80; y = 2.54; k = 6; mn = @(49.53, 1.27); mx = @(64.77, 3.81); umn = @(50.30, 2.04); umx = @(64.00, 3.04) }
+    )
+    foreach ($rw in $rows) {
+        $pins = Pins-Grid $rw.x $rw.y $rw.k 1
+        $top = Shape-Socket @($rw.mn[0], $rw.mn[1], $t) @($rw.mx[0], $rw.mx[1], ($t + 8.5)) $pins
+        $bot = Shape-Under @($rw.umn[0], $rw.umn[1], -1.5) @($rw.umx[0], $rw.umx[1], 0) $pins 0.3 $teal2
+        Add-PartOf $rw.n @($top, $bot)
+    }
+    Add-PartOf 'PinHeader_2x03_ICSP' @(Shape-Header @(62.36, 24.13, $t) @(67.44, 31.75, ($t + 8.5)) (Pins-Grid 63.63 25.40 2 3))
+    Add-PartOf 'ATmega328P_DIP-28_Socket' @(Shape-Dip @(27.81, 13.59, $t) @(64.90, 19.18, ($t + 7.0)) 3.0 14)
+    Add-PartOf 'Button_Reset' @(Shape-Button @(3.25, 47.20, $t) @(9.20, 51.60, ($t + 4.3)) 'tact-metal')
+    Add-PartOf 'Crystal_16MHz' @(Shape-Crystal @(15.49, 23.88, $t) @(22.35, 28.45, ($t + 3.5)))
+    Add-PartOf 'CP_Elec_47uF_1' @(Shape-CapSmd @(15.17, 5.89, $t) @(21.67, 12.39, ($t + 5.5)) 0.6 3.15)
+    Add-PartOf 'CP_Elec_47uF_2' @(Shape-CapSmd @(22.28, 5.89, $t) @(28.78, 12.39, ($t + 5.5)) 0.6 3.15)
 } }
 
 # ---------------------------------------------------------------------------
@@ -275,25 +285,26 @@ $boards['arduino-uno-r3'] = @{ title = 'Arduino UNO R3'; parts = {
 # alt yuzde GPIO lehim uclari 1,5 YAKLASIK; alt yuzdeki microSD yuvasi modellenmedi.
 $boards['raspberry-pi-4b'] = @{ title = 'Raspberry Pi 4 Model B'; parts = {
     $t = 1.5
-    $pcb = B @(0, 0, 0) @(85, 56, $t) $green
-    $pcb.holes = @(
+    $holes = @(
         @{ x = 3.5; y = 3.5; r = 1.35 }, @{ x = 61.5; y = 3.5; r = 1.35 },
         @{ x = 3.5; y = 52.5; r = 1.35 }, @{ x = 61.5; y = 52.5; r = 1.35 }
     )
-    Add-Part 'RASPBERRY_PI_4B_PCB' @($pcb)
-    Add-Part 'PinHeader_2x20_GPIO' @((B @(7.1, 50.0, $t) @(57.9, 55.0, ($t + 8.5)) $black), (B @(7.87, 50.73, -1.5) @(57.13, 54.27, 0) $gold))
-    Add-Part 'RJ45_Ethernet' @(B @(66.6, 38.0, $t) @(87.9, 53.5, ($t + 13.5)) $metal)
-    Add-Part 'USB_A_Dual_Stack_1' @(B @(70.4, 20.4, $t) @(87.9, 33.6, ($t + 16.0)) $metal)
-    Add-Part 'USB_A_Dual_Stack_2' @(B @(70.2, 2.4, $t) @(87.9, 15.5, ($t + 16.0)) $metal)
-    Add-Part 'USB_C_Power' @(B @(6.8, -1.3, $t) @(15.4, 6.1, ($t + 3.2)) $metal)
-    Add-Part 'Micro_HDMI_0' @(B @(22.35, -1.4, $t) @(29.65, 6.5, ($t + 3.0)) $metal)
-    Add-Part 'Micro_HDMI_1' @(B @(35.85, -1.4, $t) @(43.15, 6.5, ($t + 3.0)) $metal)
-    Add-Part 'Audio_Jack_3.5mm' @(B @(50.4, -2.5, $t) @(57.4, 12.4, ($t + 6.0)) $black)
-    Add-Part 'FFC_CSI_Camera' @(B @(44.75, 0.5, $t) @(48.25, 22.5, ($t + 5.5)) $white)
-    Add-Part 'FFC_DSI_Display' @(B @(2.5, 17.0, $t) @(5.5, 39.0, ($t + 5.5)) $white)
-    Add-Part 'SoC_BCM2711' @(B @(21.75, 25.0, $t) @(36.75, 40.0, ($t + 2.4)) $metal)
-    Add-Part 'PinHeader_2x02_PoE' @(B @(59.1, 43.96, $t) @(63.9, 48.76, ($t + 8.5)) $black)
-    Add-Part 'WiFi_Bluetooth_Shield' @(B @(6.6, 36.0, $t) @(17.3, 49.1, ($t + 1.5)) $metal)
+    Add-PartOf 'RASPBERRY_PI_4B_PCB' @(Shape-Pcb @(0, 0, 0) @(85, 56, $t) 3.0 $holes $green)
+    $pins = Pins-Centered @(7.1, 50.0) @(57.9, 55.0) 20 2
+    Add-PartOf 'PinHeader_2x20_GPIO' @((Shape-Header @(7.1, 50.0, $t) @(57.9, 55.0, ($t + 8.5)) $pins),
+        (Shape-Under @(7.87, 50.73, -1.5) @(57.13, 54.27, 0) $pins 0.3 $green))
+    Add-PartOf 'RJ45_Ethernet' @(Shape-Rj45 @(66.6, 38.0, $t) @(87.9, 53.5, ($t + 13.5)) '+X')
+    Add-PartOf 'USB_A_Dual_Stack_1' @(Shape-UsbA @(70.4, 20.4, $t) @(87.9, 33.6, ($t + 16.0)) '+X' 2 $cUsb3)
+    Add-PartOf 'USB_A_Dual_Stack_2' @(Shape-UsbA @(70.2, 2.4, $t) @(87.9, 15.5, ($t + 16.0)) '+X' 2 $cBlack)
+    Add-PartOf 'USB_C_Power' @(Shape-UsbC @(6.8, -1.3, $t) @(15.4, 6.1, ($t + 3.2)) '-Y')
+    Add-PartOf 'Micro_HDMI_0' @(Shape-Hdmi @(22.35, -1.4, $t) @(29.65, 6.5, ($t + 3.0)) '-Y' 'micro')
+    Add-PartOf 'Micro_HDMI_1' @(Shape-Hdmi @(35.85, -1.4, $t) @(43.15, 6.5, ($t + 3.0)) '-Y' 'micro')
+    Add-PartOf 'Audio_Jack_3.5mm' @(Shape-AudioJack @(50.4, -2.5, $t) @(57.4, 12.4, ($t + 6.0)) '-Y' 2.5)
+    Add-PartOf 'FFC_CSI_Camera' @(Shape-Fpc @(44.75, 0.5, $t) @(48.25, 22.5, ($t + 5.5)))
+    Add-PartOf 'FFC_DSI_Display' @(Shape-Fpc @(2.5, 17.0, $t) @(5.5, 39.0, ($t + 5.5)))
+    Add-PartOf 'SoC_BCM2711' @(Shape-LidChip @(21.75, 25.0, $t) @(36.75, 40.0, ($t + 2.4)))
+    Add-PartOf 'PinHeader_2x02_PoE' @(Shape-Header @(59.1, 43.96, $t) @(63.9, 48.76, ($t + 8.5)) (Pins-Centered @(59.1, 43.96) @(63.9, 48.76) 2 2))
+    Add-PartOf 'WiFi_Bluetooth_Shield' @(Shape-Shield @(6.6, 36.0, $t) @(17.3, 49.1, ($t + 1.5)))
 } }
 
 # ---------------------------------------------------------------------------
@@ -304,13 +315,18 @@ $boards['raspberry-pi-4b'] = @{ title = 'Raspberry Pi 4 Model B'; parts = {
 $boards['esp32-devkitc'] = @{ title = 'ESP32-DevKitC V4'; parts = {
     $t = 1.6
     Add-Part 'ESP32_DEVKITC_V4_PCB' @(B @(0, 0, 0) @(48.26, 27.94, $t) $black)
-    Add-Part 'ESP32-WROOM-32E_Shield' @(B @(28.80, 5.0, $t) @(48.11, 23.0, ($t + 3.1)) $metal)
-    Add-Part 'ESP32_WiFi_PCB_Antenna' @(B @(48.11, 5.0, $t) @(54.30, 23.0, ($t + 0.8)) $teal2)
-    Add-Part 'Micro_USB_B' @(B @(-1.1, 10.1, $t) @(5.7, 18.1, ($t + 2.8)) $metal)
-    Add-Part 'Button_EN' @(B @(1.7, 20.4, $t) @(5.9, 23.5, ($t + 2.0)) $gray)
-    Add-Part 'Button_BOOT' @(B @(1.7, 4.4, $t) @(5.9, 7.6, ($t + 2.0)) $gray)
-    Add-Part 'PinHeader_1x19_J2' @((Header 'J2' 1.29 47.01 1.30 1.30 0 -2.5 $black), (B @(1.0, 1.0, -8.5) @(47.3, 1.6, -2.5) $gold))
-    Add-Part 'PinHeader_1x19_J3' @((Header 'J3' 1.29 47.01 26.70 26.70 0 -2.5 $black), (B @(1.0, 26.4, -8.5) @(47.3, 27.0, -2.5) $gold))
+    Add-PartOf 'ESP32-WROOM-32E_Shield' @(Shape-Module @(28.80, 5.0, $t) @(48.11, 23.0, ($t + 3.1)) 0.8)
+    Add-PartOf 'ESP32_WiFi_PCB_Antenna' @(Shape-Antenna @(48.11, 5.0, $t) @(54.30, 23.0, ($t + 0.8)))
+    Add-PartOf 'Micro_USB_B' @(Shape-SmallUsb @(-1.1, 10.1, $t) @(5.7, 18.1, ($t + 2.8)) '-X' 'micro')
+    Add-PartOf 'Button_EN' @(Shape-Button @(1.7, 20.4, $t) @(5.9, 23.5, ($t + 2.0)) 'smd' $cBlack)
+    Add-PartOf 'Button_BOOT' @(Shape-Button @(1.7, 4.4, $t) @(5.9, 7.6, ($t + 2.0)) 'smd' $cBlack)
+    $rows = @( @{ n = 'PinHeader_1x19_J2'; id = 'J2'; y = 1.30; pmn = @(1.0, 1.0, -8.5); pmx = @(47.3, 1.6, -2.5) },
+        @{ n = 'PinHeader_1x19_J3'; id = 'J3'; y = 26.70; pmn = @(1.0, 26.4, -8.5); pmx = @(47.3, 27.0, -2.5) } )
+    foreach ($rw in $rows) {
+        $hb = Header $rw.id 1.29 47.01 $rw.y $rw.y 0 -2.5 $black
+        $pins = Pins-Grid 1.29 $rw.y 19 1
+        Add-PartOf $rw.n @((Shape-Box $hb.min $hb.max $black), (Shape-Under $rw.pmn $rw.pmx $pins 0.3 $black $cGold))
+    }
 } }
 
 # ---------------------------------------------------------------------------
@@ -325,16 +341,25 @@ $boards['nucleo-64'] = @{ title = 'STM32 Nucleo-64 (MB1136)'; parts = {
         @{ x = 10.87; y = 54.57; r = 1.6 }, @{ x = 59.13; y = 53.30; r = 1.6 }, @{ x = 43.89; y = 2.50; r = 1.6 }
     )
     Add-Part 'NUCLEO_64_MB1136_PCB' @($pcb)
-    Add-Part 'PinSocket_1x06_CN8' @(Header 'CN8' 10.87 10.87 5.04 17.74 ($t + 8.5) $t $black)
-    Add-Part 'PinSocket_1x08_CN6' @(Header 'CN6' 10.87 10.87 22.82 40.60 ($t + 8.5) $t $black)
-    Add-Part 'PinSocket_1x08_CN9' @(Header 'CN9' 59.13 59.13 5.04 22.82 ($t + 8.5) $t $black)
-    Add-Part 'PinSocket_1x10_CN5' @(Header 'CN5' 59.13 59.13 26.88 49.74 ($t + 8.5) $t $black)
-    Add-Part 'PinHeader_2x19_CN7_Morpho' @((Header 'CN7' 3.25 5.79 5.04 50.76 ($t + 8.5) $t $black), (B @(2.9, 4.7, -6.0) @(6.1, 51.1, 0) $gold))
-    Add-Part 'PinHeader_2x19_CN10_Morpho' @((Header 'CN10' 64.21 66.75 5.04 50.76 ($t + 8.5) $t $black), (B @(63.9, 4.7, -6.0) @(67.1, 51.1, 0) $gold))
-    Add-Part 'Mini_USB_B_STLINK' @(B @(43.1, 73.5, $t) @(50.9, 83.9, ($t + 4.0)) $metal)
-    Add-Part 'Button_USER_Blue' @(B @(23.5, 50.1, $t) @(30.0, 56.5, ($t + 5.0)) $blue)
-    Add-Part 'Button_RESET_Black' @(B @(40.0, 50.1, $t) @(46.5, 56.5, ($t + 5.0)) $black)
-    Add-Part 'STM32F401RE_LQFP64' @(B @(26.5, 18.4, $t) @(38.5, 30.4, ($t + 1.6)) $black)
+    $rows = @( @{ n = 'PinSocket_1x06_CN8'; id = 'CN8'; x = 10.87; y0 = 5.04; y1 = 17.74; k = 6 },
+        @{ n = 'PinSocket_1x08_CN6'; id = 'CN6'; x = 10.87; y0 = 22.82; y1 = 40.60; k = 8 },
+        @{ n = 'PinSocket_1x08_CN9'; id = 'CN9'; x = 59.13; y0 = 5.04; y1 = 22.82; k = 8 },
+        @{ n = 'PinSocket_1x10_CN5'; id = 'CN5'; x = 59.13; y0 = 26.88; y1 = 49.74; k = 10 } )
+    foreach ($rw in $rows) {
+        $hb = Header $rw.id $rw.x $rw.x $rw.y0 $rw.y1 ($t + 8.5) $t $black
+        Add-PartOf $rw.n @(Shape-Socket $hb.min $hb.max (Pins-Grid $rw.x $rw.y0 1 $rw.k))
+    }
+    $rows = @( @{ n = 'PinHeader_2x19_CN7_Morpho'; id = 'CN7'; x0 = 3.25; x1 = 5.79; umn = @(2.9, 4.7, -6.0); umx = @(6.1, 51.1, 0) },
+        @{ n = 'PinHeader_2x19_CN10_Morpho'; id = 'CN10'; x0 = 64.21; x1 = 66.75; umn = @(63.9, 4.7, -6.0); umx = @(67.1, 51.1, 0) } )
+    foreach ($rw in $rows) {
+        $hb = Header $rw.id $rw.x0 $rw.x1 5.04 50.76 ($t + 8.5) $t $black
+        $pins = Pins-Grid $rw.x0 5.04 2 19
+        Add-PartOf $rw.n @((Shape-Header $hb.min $hb.max $pins), (Shape-Under $rw.umn $rw.umx $pins 0.3 $white $cGold))
+    }
+    Add-PartOf 'Mini_USB_B_STLINK' @(Shape-SmallUsb @(43.1, 73.5, $t) @(50.9, 83.9, ($t + 4.0)) '+Y' 'mini')
+    Add-PartOf 'Button_USER_Blue' @(Shape-Button @(23.5, 50.1, $t) @(30.0, 56.5, ($t + 5.0)) 'tht' $cBlack $cCapBlue)
+    Add-PartOf 'Button_RESET_Black' @(Shape-Button @(40.0, 50.1, $t) @(46.5, 56.5, ($t + 5.0)) 'tht' $cBlack)
+    Add-PartOf 'STM32F401RE_LQFP64' @(Shape-Qfp @(26.5, 18.4, $t) @(38.5, 30.4, ($t + 1.6)))
 } }
 
 # ---------------------------------------------------------------------------
@@ -354,10 +379,10 @@ $boards['pico-w'] = @{ title = 'Raspberry Pi Pico W'; parts = {
         @{ x = 49; y = 4.8; r = 1.05 }, @{ x = 49; y = 16.2; r = 1.05 }
     )
     Add-Part 'PICO_W_PCB' @($pcb)
-    Add-Part 'J1_micro_USB_port' @(B @(-1.3, 6.74, $t) @(4.64, 14.26, ($t + 2.9)) $metal)
-    Add-Part 'SH1_U19_CYW43439' @(B @(33.49, 4.42, $t) @(43.07, 16.64, ($t + 1.5)) $metal)
-    Add-Part 'SW1_BOOTSEL_button' @(B @(9.79, 5.27, $t) @(14.18, 8.72, ($t + 2.5)) $white)
-    Add-Part 'U1_RP2040' @(B @(20.52, 7.04, $t) @(27.52, 14.02, ($t + 0.9)) $black)
+    Add-PartOf 'J1_micro_USB_port' @(Shape-SmallUsb @(-1.3, 6.74, $t) @(4.64, 14.26, ($t + 2.9)) '-X' 'micro')
+    Add-PartOf 'SH1_U19_CYW43439' @(Shape-Shield @(33.49, 4.42, $t) @(43.07, 16.64, ($t + 1.5)))
+    Add-PartOf 'SW1_BOOTSEL_button' @(Shape-Button @(9.79, 5.27, $t) @(14.18, 8.72, ($t + 2.5)) 'smd' $cWhite)
+    Add-PartOf 'U1_RP2040' @(Shape-Qfn @(20.52, 7.04, $t) @(27.52, 14.02, ($t + 0.9)))
 } }
 
 # BeagleBone Black (Rev C). BeagleBoard.org BeagleBone Black SRM (docs.beagleboard.io, mekanik bolum Sekil 486-488):
@@ -374,18 +399,23 @@ $boards['beaglebone-black'] = @{ title = 'BeagleBone Black'; parts = {
         @{ x = 80.645; y = 6.35; r = 1.6 }, @{ x = 80.645; y = 48.26; r = 1.6 }
     )
     Add-Part 'BEAGLEBONE_BLACK_PCB' @($pcb)
-    Add-Part 'J1_Serial_Debug' @(B @(41.3, 6.3, $t) @(56.6, 8.9, ($t + 8.5)) $black)
-    Add-Part 'P1_DC_Power' @(B @(-2.49, 4.92, $t) @(12.20, 14.09, ($t + 11.0)) $black)
-    Add-Part 'P10_microSD_slot' @(B @(71.0, 30.36, -1.9) @(86.36, 45.05, 0) $metal)
-    Add-Part 'P3_USB_Host' @(B @(72.37, 10.26, $t) @(86.36, 23.38, ($t + 7.0)) $metal)
-    Add-Part 'P4_USB_Client' @(B @(0, 40.26, -4.0) @(6.5, 47.97, 0) $metal)
-    Add-Part 'P5_10-100_Ethernet' @(B @(-2.61, 21.86, $t) @(19.25, 37.77, ($t + 13.5)) $metal)
-    Add-Part 'P6_microHDMI_connector' @(B @(79.6, 21.86, -3.2) @(86.36, 28.35, 0) $metal)
-    Add-Part 'P8_Expansion_Connector' @((B @(18.46, 48.88, $t) @(76.87, 53.98, ($t + 8.5)) $black), (B @(19.0, 50.2, -1.5) @(76.3, 52.7, 0) $gold))
-    Add-Part 'P9_Expansion_Connector' @((B @(18.46, 0.61, $t) @(76.87, 5.71, ($t + 8.5)) $black), (B @(19.0, 1.9, -1.5) @(76.3, 4.4, 0) $gold))
-    Add-Part 'S1_Reset_Button' @(B @(5.2, 49.9, $t) @(10.7, 52.9, ($t + 3.5)) $gray)
-    Add-Part 'S2_BOOT_switch' @(B @(72.9, 41.65, $t) @(78.4, 44.7, ($t + 3.5)) $gray)
-    Add-Part 'S3_Power_Button' @(B @(5.2, 40.4, $t) @(10.7, 43.4, ($t + 3.5)) $gray)
+    Add-PartOf 'J1_Serial_Debug' @(Shape-Header @(41.3, 6.3, $t) @(56.6, 8.9, ($t + 8.5)) (Pins-Centered @(41.3, 6.3) @(56.6, 8.9) 6 1))
+    Add-PartOf 'P1_DC_Power' @(Shape-DcJack @(-2.49, 4.92, $t) @(12.20, 14.09, ($t + 11.0)) '-X' 1.0)
+    Add-PartOf 'P10_microSD_slot' @(Shape-SdSlot @(71.0, 30.36, -1.9) @(86.36, 45.05, 0) '+X' -Under)
+    Add-PartOf 'P3_USB_Host' @(Shape-UsbA @(72.37, 10.26, $t) @(86.36, 23.38, ($t + 7.0)) '+X' 1 $cBlack)
+    Add-PartOf 'P4_USB_Client' @(Shape-SmallUsb @(0, 40.26, -4.0) @(6.5, 47.97, 0) '-X' 'mini' -Under)
+    Add-PartOf 'P5_10-100_Ethernet' @(Shape-Rj45 @(-2.61, 21.86, $t) @(19.25, 37.77, ($t + 13.5)) '-X')
+    Add-PartOf 'P6_microHDMI_connector' @(Shape-Hdmi @(79.6, 21.86, -3.2) @(86.36, 28.35, 0) '+X' 'micro' -Under)
+    $rows = @( @{ n = 'P8_Expansion_Connector'; mn = @(18.46, 48.88); mx = @(76.87, 53.98); umn = @(19.0, 50.2, -1.5); umx = @(76.3, 52.7, 0) },
+        @{ n = 'P9_Expansion_Connector'; mn = @(18.46, 0.61); mx = @(76.87, 5.71); umn = @(19.0, 1.9, -1.5); umx = @(76.3, 4.4, 0) } )
+    foreach ($rw in $rows) {
+        $pins = Pins-Centered $rw.mn $rw.mx 23 2
+        Add-PartOf $rw.n @((Shape-Socket @($rw.mn[0], $rw.mn[1], $t) @($rw.mx[0], $rw.mx[1], ($t + 8.5)) $pins),
+            (Shape-Under $rw.umn $rw.umx $pins 0.3 $black))
+    }
+    Add-PartOf 'S1_Reset_Button' @(Shape-Button @(5.2, 49.9, $t) @(10.7, 52.9, ($t + 3.5)) 'smd' $cBlack)
+    Add-PartOf 'S2_BOOT_switch' @(Shape-Button @(72.9, 41.65, $t) @(78.4, 44.7, ($t + 3.5)) 'smd' $cBlack)
+    Add-PartOf 'S3_Power_Button' @(Shape-Button @(5.2, 40.4, $t) @(10.7, 43.4, ($t + 3.5)) 'smd' $cBlack)
 } }
 
 # Olimex ESP32-EVB (Rev L). Uretici KiCad tasarim dosyasi (GitHub OLIMEX/ESP32-EVB, ESP32-EVB_Rev_L): kart
@@ -402,22 +432,23 @@ $boards['olimex-esp32-evb'] = @{ title = 'Olimex ESP32-EVB'; parts = {
         @{ x = 71.374; y = 71.374; r = 1.65 }, @{ x = 71.374; y = 3.81; r = 1.65 }, @{ x = 3.81; y = 3.81; r = 1.65 }
     )
     Add-Part 'OLIMEX_ESP32_EVB_PCB' @($pcb)
-    Add-Part 'BAT1_DW02R' @(B @(68.444, 7.352, $t) @(74.754, 13.432, ($t + 6.0)) $white)
-    Add-Part 'BUT1_T1107A_6x3.8x2.5MM' @(B @(2.684, 42.472, $t) @(8.484, 46.672, ($t + 2.5)) $gray)
-    Add-Part 'CAN1_TB3-3.5MM_HD-351_3P' @(B @(66.604, 25.662, $t) @(74.204, 36.162, ($t + 8.5)) $teal)
-    Add-Part 'CON1_DG306-5.0-3P' @(B @(65.814, 37.432, $t) @(75.094, 52.432, ($t + 10.0)) $teal)
-    Add-Part 'CON2_DG306-5.0-3P' @(B @(65.814, 52.432, $t) @(75.094, 67.432, ($t + 10.0)) $teal)
-    Add-Part 'LAN1_RJLBC-060TC1_LPJ4013EDNL' @(B @(23.004, 52.372, $t) @(41.004, 74.372, ($t + 13.5)) $metal)
-    Add-Part 'LED3_LED-IR333-A-5mm' @(B @(7.114, 6.652, $t) @(10.864, 12.152, ($t + 8.6)) $blue)
-    Add-Part 'MICRO_SD1_TFC-WXCP11-08-LF' @(B @(1.014, 23.792, $t) @(12.814, 36.142, ($t + 1.9)) $metal)
-    Add-Part 'PWR1_PWRJ-2mm_YDJ-1134' @(B @(61.344, 14.812, $t) @(74.844, 23.862, ($t + 11.0)) $black)
-    Add-Part 'REL1_RAS-0515_SUNHOLD' @(B @(46.284, 41.472, $t) @(65.484, 57.072, ($t + 15.3)) $blue)
-    Add-Part 'REL2_RAS-0515_SUNHOLD' @(B @(46.284, 58.752, $t) @(65.484, 74.352, ($t + 15.3)) $blue)
-    Add-Part 'RST1_T1107A_6x3.8x2.5MM' @(B @(2.684, 36.632, $t) @(8.484, 40.832, ($t + 2.5)) $gray)
-    Add-Part 'U3_ESP32-WROOM-32E-N4' @((B @(1.414, 49.176, $t) @(19.414, 68.486, ($t + 3.1)) $metal), (B @(1.414, 68.486, $t) @(19.414, 74.676, ($t + 0.8)) $black))
-    Add-Part 'U7_VS1838B' @(B @(3.664, 14.832, $t) @(12.414, 22.082, ($t + 7.0)) $black)
-    Add-Part 'UEXT1_BH10S_B-D-02x5-LF' @(B @(21.664, 8.302, $t) @(41.934, 17.352, ($t + 9.0)) $black)
-    Add-Part 'USB-UART1_MISB-SWMM-5B-LF' @(B @(59.704, -0.068, $t) @(67.104, 7.052, ($t + 2.6)) $metal)
+    Add-PartOf 'BAT1_DW02R' @(Shape-Wire2Board @(68.444, 7.352, $t) @(74.754, 13.432, ($t + 6.0)) 2 2.0 '+X')
+    Add-PartOf 'BUT1_T1107A_6x3.8x2.5MM' @(Shape-Button @(2.684, 42.472, $t) @(8.484, 46.672, ($t + 2.5)) 'smd' $cBlack)
+    Add-PartOf 'CAN1_TB3-3.5MM_HD-351_3P' @(Shape-Terminal @(66.604, 25.662, $t) @(74.204, 36.162, ($t + 8.5)) '+X' 3)
+    Add-PartOf 'CON1_DG306-5.0-3P' @(Shape-Terminal @(65.814, 37.432, $t) @(75.094, 52.432, ($t + 10.0)) '+X' 3)
+    Add-PartOf 'CON2_DG306-5.0-3P' @(Shape-Terminal @(65.814, 52.432, $t) @(75.094, 67.432, ($t + 10.0)) '+X' 3)
+    Add-PartOf 'LAN1_RJLBC-060TC1_LPJ4013EDNL' @(Shape-Rj45 @(23.004, 52.372, $t) @(41.004, 74.372, ($t + 13.5)) '+Y')
+    Add-PartOf 'LED3_LED-IR333-A-5mm' @(Shape-Led @(7.114, 6.652, $t) @(10.864, 12.152, ($t + 8.6)) '5mm' $cLedIr)
+    Add-PartOf 'MICRO_SD1_TFC-WXCP11-08-LF' @(Shape-SdSlot @(1.014, 23.792, $t) @(12.814, 36.142, ($t + 1.9)) '-X')
+    Add-PartOf 'PWR1_PWRJ-2mm_YDJ-1134' @(Shape-DcJack @(61.344, 14.812, $t) @(74.844, 23.862, ($t + 11.0)) '+X' 1.0)
+    Add-PartOf 'REL1_RAS-0515_SUNHOLD' @(Shape-Relay @(46.284, 41.472, $t) @(65.484, 57.072, ($t + 15.3)))
+    Add-PartOf 'REL2_RAS-0515_SUNHOLD' @(Shape-Relay @(46.284, 58.752, $t) @(65.484, 74.352, ($t + 15.3)))
+    Add-PartOf 'RST1_T1107A_6x3.8x2.5MM' @(Shape-Button @(2.684, 36.632, $t) @(8.484, 40.832, ($t + 2.5)) 'smd' $cBlack)
+    Add-PartOf 'U3_ESP32-WROOM-32E-N4' @((Shape-Module @(1.414, 49.176, $t) @(19.414, 68.486, ($t + 3.1)) 0.8),
+        (Shape-Antenna @(1.414, 68.486, $t) @(19.414, 74.676, ($t + 0.8))))
+    Add-PartOf 'U7_VS1838B' @(Shape-IrReceiver @(3.664, 14.832, $t) @(12.414, 22.082, ($t + 7.0)) '-X')
+    Add-PartOf 'UEXT1_BH10S_B-D-02x5-LF' @(Shape-BoxHeader @(21.664, 8.302, $t) @(41.934, 17.352, ($t + 9.0)) (Pins-Centered @(21.664, 8.302) @(41.934, 17.352) 5 2))
+    Add-PartOf 'USB-UART1_MISB-SWMM-5B-LF' @(Shape-SmallUsb @(59.704, -0.068, $t) @(67.104, 7.052, ($t + 2.6)) '-Y' 'micro')
 } }
 
 # NVIDIA Jetson Nano Developer Kit (B01: tasiyici P3449 + modul P3448). Kart 100 x 79 (Farnell veri sayfasi 3799946:
@@ -436,22 +467,25 @@ $boards['jetson-nano'] = @{ title = 'NVIDIA Jetson Nano Developer Kit'; parts = 
         @{ x = 4; y = 75; r = 1.375 }, @{ x = 90; y = 75; r = 1.375 }
     )
     Add-Part 'P3449_CARRIER_BOARD_PCB' @($pcb)
-    Add-Part 'J13_Camera_Connector' @(B @(2.0, 37.4, $t) @(7.5, 56.9, ($t + 5.5)) $white)
-    Add-Part 'J15_Fan_Header' @(B @(72.7, 24.5, $t) @(82.1, 29.1, ($t + 7.0)) $white)
-    Add-Part 'J2_SODIMM_Connector' @(B @(12.1, 29.5, $t) @(84.3, 36.6, ($t + 8.0)) $black)
-    Add-Part 'J25_Power_Jack' @(B @(1.5, 0, $t) @(10.5, 14.0, ($t + 11.0)) $black)
-    Add-Part 'J28_Micro_B_USB' @(B @(83.75, -1.0, $t) @(91.25, 4.0, ($t + 2.8)) $metal)
-    Add-Part 'J32_USB_3.0_Type_A_stacked' @(B @(32.95, -0.7, $t) @(47.45, 16.8, ($t + 15.6)) $metal)
-    Add-Part 'J33_USB_3.0_Type_A_stacked' @(B @(50.35, -0.7, $t) @(64.85, 16.8, ($t + 15.6)) $metal)
-    Add-Part 'J38_POE_Power_over_Ethernet' @(B @(93.3, 72.2, $t) @(98.4, 77.3, ($t + 8.5)) $black)
-    Add-Part 'J40_Button_Header' @(B @(0.58, 60.3, $t) @(5.66, 70.46, ($t + 8.5)) $black)
-    Add-Part 'J41_Expansion_Header' @((B @(86.5, 20.8, $t) @(91.58, 71.6, ($t + 8.5)) $black), (B @(87.0, 21.3, -1.5) @(91.1, 71.1, 0) $gold))
-    Add-Part 'J43_Ethernet_Jack' @(B @(66.3, -0.7, $t) @(82.3, 20.6, ($t + 13.5)) $metal)
-    Add-Part 'J44_Serial_Port_Header' @(B @(8.9, 62.8, $t) @(11.44, 78.04, ($t + 8.5)) $black)
-    Add-Part 'J48_Power_Jack_USB_Power_Select_Jumper' @(B @(1.3, 30.9, $t) @(6.38, 33.44, ($t + 8.5)) $black)
-    Add-Part 'J501_microSD_card_slot' @(B @(47.0, 64.0, ($t + 6.1)) @(59.0, 78.5, ($t + 8.0)) $metal)
-    Add-Part 'J6_HDMI_Type_A_and_DP_stacked' @(B @(12.9, -0.7, $t) @(29.9, 15.3, ($t + 14.5)) $metal)
-    Add-Part 'Jetson_Nano_module_P3448-0000_with_heatsink' @(B @(13.2, 33.5, ($t + 8.0)) @(82.8, 78.5, 28.7) $gray)
+    Add-PartOf 'J13_Camera_Connector' @(Shape-Fpc @(2.0, 37.4, $t) @(7.5, 56.9, ($t + 5.5)))
+    Add-PartOf 'J15_Fan_Header' @(Shape-Wire2Board @(72.7, 24.5, $t) @(82.1, 29.1, ($t + 7.0)) 4 2.0 '+Z')
+    Add-PartOf 'J2_SODIMM_Connector' @(Shape-Sodimm @(12.1, 29.5, $t) @(84.3, 36.6, ($t + 8.0)) '+Y')
+    Add-PartOf 'J25_Power_Jack' @(Shape-DcJack @(1.5, 0, $t) @(10.5, 14.0, ($t + 11.0)) '-Y' 1.0)
+    Add-PartOf 'J28_Micro_B_USB' @(Shape-SmallUsb @(83.75, -1.0, $t) @(91.25, 4.0, ($t + 2.8)) '-Y' 'micro')
+    Add-PartOf 'J32_USB_3.0_Type_A_stacked' @(Shape-UsbA @(32.95, -0.7, $t) @(47.45, 16.8, ($t + 15.6)) '-Y' 2 $cUsb3)
+    Add-PartOf 'J33_USB_3.0_Type_A_stacked' @(Shape-UsbA @(50.35, -0.7, $t) @(64.85, 16.8, ($t + 15.6)) '-Y' 2 $cUsb3)
+    Add-PartOf 'J38_POE_Power_over_Ethernet' @(Shape-Header @(93.3, 72.2, $t) @(98.4, 77.3, ($t + 8.5)) (Pins-Centered @(93.3, 72.2) @(98.4, 77.3) 2 2))
+    # J40: ust siradaki pin ciftinde kopru (V); kart kenarina 0,58 mm yakin govdenin on kesiti boylece tam yukseklikte kalir
+    Add-PartOf 'J40_Button_Header' @(Shape-Header @(0.58, 60.3, $t) @(5.66, 70.46, ($t + 8.5)) (Pins-Centered @(0.58, 60.3) @(5.66, 70.46) 4 2) 2.5 @(0.58, 67.92, 5.66, 70.46))
+    $pins = Pins-Centered @(86.5, 20.8) @(91.58, 71.6) 20 2
+    Add-PartOf 'J41_Expansion_Header' @((Shape-Header @(86.5, 20.8, $t) @(91.58, 71.6, ($t + 8.5)) $pins),
+        (Shape-Under @(87.0, 21.3, -1.5) @(91.1, 71.1, 0) $pins 0.3 $green))
+    Add-PartOf 'J43_Ethernet_Jack' @(Shape-Rj45 @(66.3, -0.7, $t) @(82.3, 20.6, ($t + 13.5)) '-Y')
+    Add-PartOf 'J44_Serial_Port_Header' @(Shape-Header @(8.9, 62.8, $t) @(11.44, 78.04, ($t + 8.5)) (Pins-Centered @(8.9, 62.8) @(11.44, 78.04) 6 1))
+    Add-PartOf 'J48_Power_Jack_USB_Power_Select_Jumper' @(Shape-Header @(1.3, 30.9, $t) @(6.38, 33.44, ($t + 8.5)) (Pins-Centered @(1.3, 30.9) @(6.38, 33.44) 2 1))
+    Add-PartOf 'J501_microSD_card_slot' @(Shape-SdSlot @(47.0, 64.0, ($t + 6.1)) @(59.0, 78.5, ($t + 8.0)) '+Y' -Under)
+    Add-PartOf 'J6_HDMI_Type_A_and_DP_stacked' @(Shape-Hdmi @(12.9, -0.7, $t) @(29.9, 15.3, ($t + 14.5)) '-Y' 'a-dp')
+    Add-PartOf 'Jetson_Nano_module_P3448-0000_with_heatsink' @(Shape-Heatsink @(13.2, 33.5, ($t + 8.0)) @(82.8, 78.5, 28.7) 14)
 } }
 
 $targets = if ($Board -eq 'all') { @($boards.Keys) } else { @($Board) }
