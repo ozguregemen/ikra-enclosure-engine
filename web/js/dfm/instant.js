@@ -10,6 +10,8 @@
  * Arama: belirlenimci en-iyi-önce (best-first) arama. Her aday tasarım döngüsünden (loop.js) geçer; sayısal ölçüleri
  * döngü kendisi ayarlar, arama yalnızca kesikli kararları değiştirir. Hamleler açık hata/uyarı bulgularının
  * düzeltmelerinden (fix, fixes; INSTANT_KEYS) ve kapak bağlantısı seçeneklerinden (köşe vidası, geçme kancası) gelir.
+ * "Yalnız kullanıcıya" (manual: true) işaretli düzeltme denenmez: FAS-COLLIDE'ın hazır aralayıcı önerisi bütün deliklere
+ * uygulanır, parça ve alttan vida ekler; karar bedeli 1 olduğundan delik bırakmaya (3) her çakışmada tercih edilirdi (V2.14).
  * Sayısal öneriler (auto: false), setParam ve döngünün reddettiği (açık bulguda kalan) otomatik sayısal düzeltmeler
  * kilitli değer olarak uygulanır; böylece tek adımda yeni hata doğuran zorunlu bir ölçü (ör. IP-RIM et kalınlığı) diğer
  * ölçüler onunla yeniden ayarlanarak denenir (açgözlü döngünün yerel minimumu). Bir düğümün açık sayısını düşüren
@@ -360,8 +362,9 @@ export function applyMove(ctx, s, m) {
 
 const srcOf = (fd) => ({ id: fd.id, rule: fd.rule, level: fd.level, text: fd.text });
 
-/** Düğümün hamleleri: açık bulguların düzeltmeleri (önem, öncelik, kimlik sırasıyla) + kapak bağlantısı seçenekleri */
-function movesOf(ctx, node, base) {
+/** Düğümün hamleleri: açık bulguların düzeltmeleri (önem, öncelik, kimlik sırasıyla) + kapak bağlantısı seçenekleri.
+ * "Yalnız kullanıcıya" (manual) işaretli düzeltme hamle sayılmaz (V2.14: FAS-COLLIDE hazır aralayıcı önerisi). */
+export function movesOf(ctx, node, base) {
   const out = [];
   const seen = new Set();
   const push = (m) => {
@@ -373,7 +376,7 @@ function movesOf(ctx, node, base) {
   for (const fd of node.open) {
     const list = Array.isArray(fd.fixes) && fd.fixes.length ? fd.fixes : fd.fix ? [fd.fix] : [];
     for (const fx of list) {
-      if (!fx || fx.value === undefined || fx.value === null) continue;
+      if (!fx || fx.manual || fx.value === undefined || fx.value === null) continue;
       if (INSTANT_KEYS.includes(fx.key)) {
         push({ key: fx.key, value: fx.value, label: fx.label || '', with: fx.with ? { ...fx.with } : null, src: srcOf(fd) });
       } else if (AUTO_KEYS.includes(fx.key) && fx.auto === false && Number.isFinite(Number(fx.value))) {

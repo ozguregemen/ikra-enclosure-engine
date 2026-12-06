@@ -14,6 +14,7 @@ export const FIT_RULES = Object.freeze([
   'FAS-COLLIDE', // dikme ya da bağlantı elemanı kart altındaki bileşene çarpmamalı
   'FAS-HEAD-CLEAR', // vida başı ve pul kart üstündeki bileşene değmemeli
   'EDGE-SUPPORT', // deliksiz tutulan kart kenarından taşınmalı
+  'FAS-HOLE-SPREAD', // kart en az üç noktadan, bir doğru üzerinde olmadan ve karta yayılarak tutulmalı (V2.14)
   'EDGE-PRESSER', // kapak kartı üstten yerinde tutmalı
   'EDGE-LATERAL', // kart yanlara kaymamalı
   'FAS-SCREW-FIT', // vida kart deliğinden geçmezse kart vidalanamaz

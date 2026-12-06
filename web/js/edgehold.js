@@ -4,6 +4,8 @@
  * - Üst baskı: kapaktan inen dil; kapak kapanınca kartı kenar bandından üstten sıkıştırır.
  * Yanal konum kavite duvarlarıyla (PCB–duvar boşluğu kadar). Yerler, kenar bandında altında / üstünde bileşen
  * olmayan noktalar arasından köşelere yayılacak şekilde (en uzak nokta seçimi) otomatik bulunur.
+ * Kartın dengeli tutulması (V2.14, holdSpread / holdSpreadCheck): kullanılan delikler ve kenar destekleri birlikte
+ * sınanır (FAS-HOLE-SPREAD); delikli kartta kenar tutucu vidalara ek alt destek koyar.
  * computeDesign() içinden çağrılır; yalnızca sayı üretir.
  */
 
@@ -18,6 +20,91 @@ const COUNT = 4;
 const hit = (a, b, g = GAP) => a.min[0] < b.max[0] + g && a.max[0] > b.min[0] - g &&
   a.min[1] < b.max[1] + g && a.max[1] > b.min[1] - g && a.min[2] < b.max[2] + g && a.max[2] > b.min[2] - g;
 const cyl = (x, y, d, z0, z1) => ({ min: [x - d / 2, y - d / 2, z0], max: [x + d / 2, y + d / 2, z1] });
+
+// Kartın dengeli tutulması (V2.14, FAS-HOLE-SPREAD): en az üç nokta (MOKO montaj deliği rehberi); yayılım ve en dar genişlik
+// eşikleri kaynakta sayısal karşılığı olmayan varsayımdır (V). Yayılım EDGE-SUPPORT'taki ölçünün aynısıdır.
+export const HOLD_MIN_POINTS = 3;
+export const HOLD_MIN_SPREAD = 0.25; // noktaların sınır kutusu alanı / kartın sınır kutusu alanı (V)
+export const HOLD_MIN_WIDTH = 0.25; // dışbükey zarfın en dar genişliği / kartın kısa kenarı (V)
+const LINE_LIKE = 0.25; // yalnız metin seçimi: en dar genişlik en uzak iki nokta arasının bu kadarından azsa "tek bir doğru"
+
+/**
+ * Tutma noktalarının dağılımı. points: [[x, y], …]; box: kartın sınır kutusu ({min, max}).
+ * Dönüş: { n, spread, width, widthRatio, extent } — spread: noktaların sınır kutusu alanı / kartın alanı (iki noktadan azsa 0);
+ * width: dışbükey zarfın en dar genişliği (mm; üç noktadan azsa ya da hepsi bir doğru üzerindeyse 0); widthRatio: width / kartın
+ * kısa kenarı; extent: en uzak iki nokta arası (mm). Ölçüler kutu farklarıyla alınır, kartın başlangıç noktasına bağlı değildir.
+ */
+export function holdSpread(points, box) {
+  const p = (points || []).filter((q) => Number.isFinite(q?.[0]) && Number.isFinite(q?.[1]));
+  const n = p.length;
+  const L = box.max[0] - box.min[0];
+  const W = box.max[1] - box.min[1];
+  let spread = 0;
+  if (n >= 2) {
+    const xs = p.map((q) => q[0]);
+    const ys = p.map((q) => q[1]);
+    spread = ((Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys))) / (L * W);
+  }
+  let extent = 0;
+  // En dar genişlik: zarfın her kenarı iki noktadan geçer ve bütün noktalar onun bir yanındadır; genişlik o kenara en uzak nokta
+  let width = n >= 3 ? Infinity : 0;
+  for (let i = 0; i < n; i++) {
+    for (let k = i + 1; k < n; k++) {
+      const dx = p[k][0] - p[i][0];
+      const dy = p[k][1] - p[i][1];
+      const len = Math.hypot(dx, dy);
+      extent = Math.max(extent, len);
+      if (n < 3 || len < 1e-9) continue;
+      let lo = 0;
+      let hi = 0;
+      for (const q of p) {
+        const d = (dx * (q[1] - p[i][1]) - dy * (q[0] - p[i][0])) / len;
+        if (d < lo) lo = d;
+        if (d > hi) hi = d;
+      }
+      if (lo < -1e-9 && hi > 1e-9) continue; // noktalar doğrunun iki yanında: zarf kenarı değil
+      width = Math.min(width, hi - lo);
+    }
+  }
+  if (!Number.isFinite(width)) width = 0; // bütün noktalar üst üste
+  const short = Math.min(L, W);
+  return { n, spread, width, widthRatio: short > 0 ? width / short : 0, extent };
+}
+
+/**
+ * FAS-HOLE-SPREAD bulgusu (V2.14): kart en az üç noktadan, tek bir doğru üzerinde olmadan ve karta yayılarak tutulmalı.
+ * holes: kullanılan montaj delikleri [{x, y}]; pads: hesaba katılan kenar destekleri [{min, max}] (kenar tutucu kapalıysa boş);
+ * box: kartın sınır kutusu; edgeActive: kenar tutucu açık mı (açıksa düzeltme önerilmez).
+ * Dönüş: { level: 'ok'|'warn', text, fix, rule, measured, limit, op, unit } (design.js addC biçimi).
+ */
+export function holdSpreadCheck({ holes, pads = [], box, edgeActive = false }) {
+  const pts = [...holes.map((h) => [h.x, h.y]), ...pads.map((q) => [(q.min[0] + q.max[0]) / 2, (q.min[1] + q.max[1]) / 2])];
+  const r = holdSpread(pts, box);
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const rule = 'FAS-HOLE-SPREAD';
+  const what = `${holes.length} montaj deliği${pads.length ? ` ve ${pads.length} kenar desteği` : ''}`;
+  const fix = edgeActive ? null : { key: 'edgeHold', value: 'on', label: 'Kart kenarı tutucu' };
+  const tail = edgeActive ? ' Başka bir montaj deliği de kullanılmalı.' : ' Kart kenarı tutucu karta ek alt destek koyar.';
+  if (r.n < HOLD_MIN_POINTS) {
+    const how = r.n <= 1 ? 'bu nokta çevresinde dönüp eğilebilir' : 'iki noktayı birleştiren eksen çevresinde eğilebilir';
+    return { level: 'warn', text: `Kart yalnız ${r.n} noktadan tutuluyor (${what}); en az ${HOLD_MIN_POINTS} nokta gerekir, kart ${how}.${tail}`,
+      fix, rule, measured: r.n, limit: HOLD_MIN_POINTS, op: '>=', unit: 'adet' };
+  }
+  const spreadOk = r.spread >= HOLD_MIN_SPREAD;
+  const widthOk = r.widthRatio >= HOLD_MIN_WIDTH;
+  const widthText = `en dar genişlik ${f(r.width)} mm, kısa kenara oranı ${f(r.widthRatio)}; en az ${f(HOLD_MIN_WIDTH)}`;
+  if (spreadOk && widthOk) {
+    return { level: 'ok', text: `Kart ${r.n} noktadan dengeli tutuluyor (${what}): yayılım ${f(r.spread)}, en dar genişlik ${f(r.width)} mm (kısa kenara oranı ${f(r.widthRatio)}).`,
+      fix: null, rule, measured: r2(r.spread), limit: HOLD_MIN_SPREAD, op: '>=', unit: '' };
+  }
+  if (r.width < LINE_LIKE * r.extent) {
+    return { level: 'warn', text: `Kartı tutan ${r.n} nokta (${what}) neredeyse tek bir doğru üzerinde (${widthText}): kart bu doğru çevresinde eğilebilir.${tail}`,
+      fix, rule, measured: r2(r.widthRatio), limit: HOLD_MIN_WIDTH, op: '>=', unit: '' };
+  }
+  const m = spreadOk ? { v: r.widthRatio, lim: HOLD_MIN_WIDTH, t: widthText } : { v: r.spread, lim: HOLD_MIN_SPREAD, t: `yayılım ${f(r.spread)}; en az ${f(HOLD_MIN_SPREAD)}` };
+  return { level: 'warn', text: `Kartı tutan ${r.n} nokta (${what}) kartın bir bölgesinde toplanmış (${m.t}): kartın boşta kalan kısmı eğilir ve titreşimde yorulur.${tail}`,
+    fix, rule, measured: r2(m.v), limit: m.lim, op: '>=', unit: '' };
+}
 
 /**
  * ctx: { mode: 'auto'|'on'|'off', hasHoles, b (board: box, top, bottom), cav, floorTop, cavTop, rIn, fit, clr,
@@ -121,15 +208,19 @@ export function planEdgeHold(ctx) {
   out.pressers = pressers.map((c) => ({ min: c.box.min, max: c.box.max, edge: c.edge }));
 
   // Destekler kartı en az üç noktadan ve geniş bir alana yayılarak taşımalı
-  const spread = (list) => {
-    if (list.length < 3) return 0;
-    const xs = list.map((c) => c.c[0]);
-    const ys = list.map((c) => c.c[1]);
-    return ((Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys))) / ((pb.max[0] - pb.min[0]) * (pb.max[1] - pb.min[1]));
-  };
+  const spread = (list) => (list.length < 3 ? 0 : holdSpread(list.map((c) => c.c), pb).spread);
   const why = ctx.hasHoles ? '' : 'Kartta montaj deliği yok: ';
   out.info = { pads: pads.length, pressers: pressers.length, clr: ctx.clr, overlap: pads[0]?.ov ?? pressers[0]?.ov ?? null };
-  if (pads.length < 3) {
+  if (ctx.hasHoles) {
+    // V2.14: vidalar da kartı taşır; destek sayısı ve dağılımı vidalarla birlikte FAS-HOLE-SPREAD'de sınanır (design.js)
+    if (!pads.length) {
+      add('warn', 'Kart kenarı tutucu açık ama kartın kenar bandının (≈2 mm) altında destek için boş yer yok; kart yalnız vidalarla tutuluyor.',
+        null, 'EDGE-SUPPORT', { measured: 0, limit: 1, op: '>=', unit: 'adet' });
+    } else {
+      add('ok', `Kart vidalara ek olarak ${pads.length} alt destekle kenarından taşınıyor (tabana ve duvara bağlı, kart kenarından ${f(pads[0].ov)} mm içeri); vida ve desteklerin dağılımı birlikte sınanır.`,
+        null, 'EDGE-SUPPORT', { measured: pads.length, unit: 'adet' });
+    }
+  } else if (pads.length < 3) {
     add('error', `${why}kartı kenarından alttan taşıyacak yer bulunamadı (${pads.length} destek; en az 3 gerekir). Kartın kenar bandının (≈2 mm) altında bileşen/pin var; PCB altı yükseklik ya da kart–duvar boşluğu değiştirilmeli ya da kart pin başlıklarından dişi soket/aralayıcıyla tutulmalı.`,
       null, 'EDGE-SUPPORT', { measured: pads.length, limit: 3, op: '>=', unit: 'adet' });
   } else {
@@ -137,7 +228,9 @@ export function planEdgeHold(ctx) {
     add(sp < 0.25 ? 'warn' : 'ok', `${why}kart ${pads.length} alt destekle kenarından taşınıyor (tabana ve duvara bağlı, kart kenarından ${f(pads[0].ov)} mm içeri)${sp < 0.25 ? '; destekler bir bölgede toplanmış, kart eğilebilir' : ''}.`,
       null, 'EDGE-SUPPORT', { measured: Math.round(sp * 100) / 100, limit: 0.25, op: '>=', unit: '' });
   }
-  if (!pressers.length) {
+  if (!pressers.length && ctx.hasHoles) {
+    add('info', 'Kapak baskısı için kenarda boş yer yok; kartı vidalar sıkıştırır.', null, 'EDGE-PRESSER');
+  } else if (!pressers.length) {
     add('warn', 'Kartı üstten tutacak kapak baskısı için kenarda boş yer yok: kart desteklere oturur ama kapak kapanınca sıkışmaz. Desteklere çift taraflı köpük bant ya da kartın üstüne yumuşak ped önerilir.', null, 'EDGE-PRESSER');
   } else {
     add(pressers.length < 3 ? 'info' : 'ok', `${pressers.length} kapak baskısı kartı kenarından üstten sıkıştırır (kapak kapanınca temas; titreşimli ortamda baskı altına 0,5–1 mm silikon/EVA ped önerilir).`, null, 'EDGE-PRESSER',

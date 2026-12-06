@@ -30,7 +30,7 @@ export const isRfName = (name) => RF_SUBSTR.test(name) || RF_FAMILY.test(name) |
 import { detectPorts, isConnectorName, isPortName, manualPort, partWallGap, PORT_SIDES } from './ports.js';
 import { planPanel, panelData, FACE_LABEL, holeText } from './panel.js';
 import { planMount } from './mount.js';
-import { planEdgeHold } from './edgehold.js';
+import { planEdgeHold, holdSpreadCheck } from './edgehold.js';
 import { planSnap } from './snap.js';
 import { toleranceOf, lidGap, adjustScrewRow, pocketAf, compHole, tolAt } from './fits.js';
 import { recessM } from './screw-shapes.js';
@@ -1580,13 +1580,28 @@ export function computeDesign(analysis, rules, params, options = {}) {
         }
         depthIssues.get(text).count++;
       }
-      const under = obstacles.find((o) => o.box.max[2] > floorTop + 0.01 && o.box.min[2] < b.bottom - 0.01 &&
-        distToBoxXY(o.box, h.x, h.y) < od / 2 + FASTENER_OBSTACLE_GAP);
-      if (under) {
+      // Kart altındaki engellerden deliğe en yakın olanı (V2.14): sığabilecek en büyük çap, ad ve "Göster" ondan; çakışma koşulu aynı
+      let under = null;
+      let dUnder = Infinity;
+      for (const o of obstacles) {
+        if (!(o.box.max[2] > floorTop + 0.01 && o.box.min[2] < b.bottom - 0.01)) continue;
+        const dist = distToBoxXY(o.box, h.x, h.y);
+        if (dist < dUnder) { dUnder = dist; under = o; }
+      }
+      if (under && dUnder < od / 2 + FASTENER_OBSTACLE_GAP) {
         // Bu noktaya sığabilecek en büyük boss çapı: kullanıcı küçük aralayıcıya geçebilir ya da deliği bırakabilir
-        const dmax = Math.max(0, 2 * (distToBoxXY(under.box, h.x, h.y) - FASTENER_OBSTACLE_GAP));
-        fastenChecks.push({ level: 'error', text: `Standoff ${at(h)} (Ø${f(od)}), kartın altındaki ${under.name} ile çakışıyor; bu noktada en fazla Ø${f(dmax)} boss sığar. Daha küçük vida/aralayıcı seçilmeli ya da bu delik kullanılmamalı.`,
-          fix: { key: 'holeOff', value: h.index, label: 'Bu deliği kullanma' }, focus: partIdByName(under.name), rule: 'FAS-COLLIDE',
+        const dmax = Math.max(0, 2 * (dUnder - FASTENER_OBSTACLE_GAP));
+        // Sığan hazır aralayıcı (V2.14): seçili tip bu boyutta varsa o, yoksa boyutu olan ilk tip; altıgenin köşeden köşeye genişliği
+        // (sw · 1,155) en büyük çapa sığmalı. Bütün deliklere uygulanır, parça ve alttan vida ekler: yalnız kullanıcıya önerilir
+        // (manual; Anında tasarım denemez, dfm/instant.js movesOf)
+        const soTypes = options.toolbox?.standoffs || [];
+        const soPick = method === 'standoff' ? null : [soTypes.find((x) => x.id === ispec.standoff), ...soTypes].find((x) => x?.sizes?.[s.size]) || null;
+        const soSw = soPick ? Number(soPick.sizes[s.size].sw) : NaN;
+        const soFit = Number.isFinite(soSw) && soSw * 1.155 <= dmax + 1e-9 ? { id: soPick.id, sw: soSw, e: soSw * 1.155 } : null;
+        const off = { key: 'holeOff', value: h.index, label: 'Bu deliği kullanma' };
+        const soFix = soFit ? { key: 'standoffType', value: soFit.id, label: `Hazır aralayıcı (${s.size}, anahtar ağzı ${f(soFit.sw)} mm)`, manual: true } : null;
+        fastenChecks.push({ level: 'error', text: `Standoff ${at(h)} (Ø${f(od)}), kartın altındaki ${under.name} ile çakışıyor; bu noktada en fazla Ø${f(dmax)} boss sığar. Daha küçük vida/aralayıcı seçilmeli ya da bu delik kullanılmamalı.${soFit ? ` Hazır ${s.size} aralayıcı (köşeden köşeye Ø${f(soFit.e)}) sığar.` : ''}`,
+          fix: off, ...(soFix ? { fixes: [off, soFix] } : {}), focus: partIdByName(under.name), rule: 'FAS-COLLIDE',
           measured: num(od), limit: num(dmax), op: '<=', unit: 'mm' });
       }
 
@@ -3361,6 +3376,10 @@ export function computeDesign(analysis, rules, params, options = {}) {
     }
   } else if (!usedHoles.length) {
     if (!edge.active) add('warn', 'Hiçbir montaj deliği seçilmedi: PCB tutucu üretilmedi.', { key: 'edgeHold', value: 'on', label: 'Kart kenarı tutucu' }, null, 'FAS-NO-HOLES');
+  } else {
+    // Kartın dengeli tutulması (V2.14): kullanılan delikler ve açıksa kenar destekleri en az üç noktada, bir doğru üzerinde
+    // olmadan ve karta yayılarak (edgehold.js holdSpreadCheck)
+    addC(holdSpreadCheck({ holes: usedHoles, pads: edge.active ? edge.pads : [], box: b.box, edgeActive: edge.active }));
   }
   for (const c of edge.checks) addC(c);
   for (const c of fastenChecks) addC(c);

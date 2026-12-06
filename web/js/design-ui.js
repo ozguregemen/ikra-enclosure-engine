@@ -1608,10 +1608,17 @@ export function createDesignUI({ viewer, ui }) {
       if (kept.length === fixes.length) return `Kullanıcı kararı gerekir (seçilen port kullanımı korunur): ${what}.`;
       return `Önerilen çözüm denendi; toplamda daha iyi sonuç vermedi. Seçilen port kullanımı korunur (kullanıcı kararı: ${what}).`;
     }
+    // "Yalnız kullanıcıya" düzeltme (manual: true; ör. FAS-COLLIDE hazır aralayıcı) aramada hamle olmaz (dfm/instant.js
+    // movesOf): aralayıcı tipi bütün deliklere uygulanır, karar kullanıcınındır (V2.14)
+    const manual = fixes.filter((x) => x?.manual);
+    const manualNote = manual.length
+      ? `${manual.map((x) => x.label || describeMove(x)).join('; ')} önerisini arama denemez (bütün deliklere uygulanır); karar kullanıcınındır.` : '';
+    if (manual.length && manual.length === fixes.length) return manualNote;
+    const plus = manualNote ? ` ${manualNote}` : '';
     if (fixes.some((x) => x?.key === 'holeOff') && state.selectedHoles.size <= minHolesKept(mountHoleIdx().length)) {
-      return `Kart tutması için en az ${minHolesKept(mountHoleIdx().length)} montaj deliği korunur.`;
+      return `Kart tutması için en az ${minHolesKept(mountHoleIdx().length)} montaj deliği korunur.${plus}`;
     }
-    if (fixes.length) return 'Önerilen çözüm denendi; toplamda daha iyi sonuç vermedi.';
+    if (fixes.length) return `Önerilen çözüm denendi; toplamda daha iyi sonuç vermedi.${plus}`;
     return 'Bu kararlarla giderilemiyor (gereksinim ya da kart geometrisi).';
   }
 

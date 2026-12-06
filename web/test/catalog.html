@@ -2067,7 +2067,7 @@ for (const [rid, extra] of cases) {
   const loop = (rules, mount) => runDesignLoop(analysis, rules, { userParams: {} }, opts({ mount }));
   const cl = (L, rules, fs, extra = {}) => buildChecklist({ review: rv(fs), phase: 'built', design: L.design, mount: EARS,
     materialLabel: rules.label, hasResult: false, ...extra });
-  check('v27: FIT_RULES dondurulmuş, on iki kural (V2.7.2: takma yolu PORT-INSERT ve PORT-CROSS-CLOSED), hepsi katalogda', Object.isFrozen(FIT_RULES) && FIT_RULES.length === 12 && FIT_RULES.every((id) => RULES[id]),
+  check('v27: FIT_RULES dondurulmuş, on üç kural (V2.7.2: takma yolu PORT-INSERT ve PORT-CROSS-CLOSED; V2.14: FAS-HOLE-SPREAD), hepsi katalogda', Object.isFrozen(FIT_RULES) && FIT_RULES.length === 13 && FIT_RULES.every((id) => RULES[id]),
     FIT_RULES.filter((id) => !RULES[id]).join() || FIT_RULES.join());
   check('v27: fixList ve canShowFinding',
     fixList({ fixes: [{ key: 'a' }, { value: 1 }], fix: { key: 'a' } }).length === 1 && fixList({ fix: { key: 'b' } })[0].key === 'b' &&
@@ -2767,7 +2767,7 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     check('v210: N3 aynı yönde iki port: adlar virgülle, "pencerelerine"', typeof n3 === 'string' && n3.includes('itilerek A, B pencerelerine oturtulur;'), n3);
 
     // Tasarım (design.js): kaydırma yolunun sınanması, kavite uzatma, mesajlar ve düzeltmeler
-    check('v210: katalogda PORT-INSERT-SLIDE bilgi kuralı; toplam 149 kural (V2.11: IP-PLUG-ZONE, IP-THERMAL; V2.12: LID-NOTCH-TAB)', RULES['PORT-INSERT-SLIDE']?.level === 'info' && RULES['LID-NOTCH-TAB']?.level === 'info' && ids.length === 149, `${ids.length} kural`);
+    check('v210: katalogda PORT-INSERT-SLIDE bilgi kuralı; toplam 150 kural (V2.11: IP-PLUG-ZONE, IP-THERMAL; V2.12: LID-NOTCH-TAB; V2.14: FAS-HOLE-SPREAD)', RULES['PORT-INSERT-SLIDE']?.level === 'info' && RULES['LID-NOTCH-TAB']?.level === 'info' && ids.length === 150, `${ids.length} kural`);
     const usb12 = { name: 'USB_C_Receptacle', box: usbX(-1.2), edges: [{ side: '-X', kind: 'overhang', value: 1.2 }] };
     const ant = partsDef[3]; // Module_PCB_Antenna: +X'te 8 mm taşar, kendiliğinden içeri alınır
     const insText = (L, key = K) => `${geo(L, portOf(L, key))} · ins ${JSON.stringify(portOf(L, key)?.insert)} · ` +
@@ -4422,6 +4422,139 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
       !free.error && !(free.checks || []).some((c) => c.rule === 'FAS-COLLIDE') && free.z && free.z.floorTop < -0.8,
       J({ err: free.error, col: (free.checks || []).filter((c) => c.rule === 'FAS-COLLIDE').map((c) => c.text), floorTop: free.z?.floorTop }));
   }
+}
+
+// ---------- V2.14: kartın dengeli tutulması (FAS-HOLE-SPREAD), FAS-COLLIDE en yakın engel ve hazır aralayıcı ----------
+{
+  const J = (v) => JSON.stringify(v);
+  const near = (a, b, e = 1e-6) => Number.isFinite(a) && Math.abs(a - b) <= e;
+  const edgeMod = await import('../js/edgehold.js').catch((e) => ({ loadError: String(e) }));
+  const hs = edgeMod.holdSpread || (() => null);
+  const petg = await rulesFor('fdm/petg');
+  const B = (L, W, dx = 0, dy = 0) => ({ min: [dx, dy, 0], max: [dx + L, dy + W, 1.6] });
+
+  // Saf geometri: yayılım (sınır kutusu alanı oranı), dışbükey zarfın en dar genişliği, en uzak iki nokta
+  const corners = [[3.5, 3.5], [76.5, 3.5], [3.5, 46.5], [76.5, 46.5]];
+  const r4 = hs(corners, B(80, 50));
+  const r4o = hs(corners.map(([x, y]) => [x + 100, y + 100]), B(80, 50, 100, 100));
+  check('v214: holdSpread: dört köşe deliği — yayılım 73·43/4000, en dar genişlik 43 mm (kısa kenara 0,86), en uzak iki nokta köşegen; kart başlangıcı kaydırılınca aynı',
+    !!r4 && r4.n === 4 && near(r4.spread, 73 * 43 / 4000) && near(r4.width, 43) && near(r4.widthRatio, 43 / 50) && near(r4.extent, Math.hypot(73, 43)) &&
+    !!r4o && near(r4o.spread, r4.spread) && near(r4o.width, r4.width) && near(r4o.widthRatio, r4.widthRatio),
+    J({ err: edgeMod.loadError, r4, r4o }));
+  const rDup = hs([[10, 10], [10, 10], [50, 30]], B(80, 50));
+  const rDia = hs([[5, 5], [40, 25], [75, 45]], B(80, 50));
+  const rTall = hs([[3.5, 3.5], [46.5, 3.5], [3.5, 76.5]], B(50, 80));
+  check('v214: holdSpread: üst üste iki nokta + bir nokta genişlik 0 (NaN yok); köşegen üç nokta yayılımdan geçer, genişliği 0; dik kartta oran kısa kenara (X = 50)',
+    !!rDup && rDup.n === 3 && rDup.width === 0 && rDup.widthRatio === 0 && near(rDup.spread, 0.2) &&
+    !!rDia && near(rDia.spread, 0.7) && rDia.width < 1e-9 && rDia.widthRatio < 0.25 &&
+    !!rTall && near(rTall.widthRatio, (43 * 73 / Math.hypot(43, 73)) / 50, 1e-9),
+    J({ rDup, rDia, rTall }));
+
+  // Kural (design.js): kullanılan delikler + açıksa kenar destekleri
+  const dOf = (an, o) => computeDesign(an, petg, baseParams(an, petg), opts(o));
+  const spOf = (d) => (d.checks || []).filter((c) => c.rule === 'FAS-HOLE-SPREAD');
+  const lv = (d) => spOf(d)[0];
+  const b80 = boardOf(80, 50);
+  check('v214: katalogda FAS-HOLE-SPREAD uyarı kuralı (bağlantı, MOKO ve MacroFab kaynaklı); "Kart sığıyor mu" kurallarında',
+    RULES['FAS-HOLE-SPREAD']?.level === 'warn' && RULES['FAS-HOLE-SPREAD'].cat === 'baglanti' && FIT_RULES.includes('FAS-HOLE-SPREAD') &&
+    (RULES['FAS-HOLE-SPREAD'].source || []).some((s) => /mokotechnology/.test(s.url)) && (RULES['FAS-HOLE-SPREAD'].source || []).some((s) => /macrofab/.test(s.url)),
+    J(RULES['FAS-HOLE-SPREAD'] || null));
+  const d4 = dOf(b80, { selectedHoles: new Set([0, 1, 2, 3]) });
+  const d0 = dOf(b80, { selectedHoles: new Set() });
+  check('v214: dört köşe deliği: FAS-HOLE-SPREAD tamam (ölçü yayılım 0,78); hiç delik seçilmemişse bulgu yok',
+    spOf(d4).length === 1 && lv(d4).level === 'ok' && lv(d4).measured === 0.78 && lv(d4).limit === 0.25 && spOf(d0).length === 0,
+    J({ d4: spOf(d4), d0: spOf(d0) }));
+  const d2 = dOf(b80, { selectedHoles: new Set([0, 1]) });
+  const w2 = lv(d2);
+  check('v214: aynı kenarda iki delik: uyarı (2 nokta, en az 3), düzeltme kart kenarı tutucu',
+    spOf(d2).length === 1 && w2?.level === 'warn' && w2.measured === 2 && w2.limit === 3 && w2.fix?.key === 'edgeHold' && w2.fix.value === 'on' &&
+    /2 noktadan/.test(w2.text), J(w2 || null));
+  const holesAt = (pts) => ({ ...b80, holes: pts.map(([x, y]) => ({ x, y, d: 3.2, mount: true })) });
+  const dDia = dOf(holesAt([[5, 5], [40, 25], [75, 45]]), { selectedHoles: new Set([0, 1, 2]) });
+  const dRow = dOf(holesAt([[3.5, 3.5], [40, 3.5], [76.5, 6]]), { selectedHoles: new Set([0, 1, 2]) });
+  const dCl = dOf(holesAt([[3.5, 3.5], [15, 3.5], [3.5, 12]]), { selectedHoles: new Set([0, 1, 2]) });
+  check('v214: köşegen üç delik ve alt kenar boyunca üç delik "tek bir doğru" uyarısı; bir köşede toplanmış üç delik "bölgesinde toplanmış" uyarısı (ölçü yayılım)',
+    lv(dDia)?.level === 'warn' && /doğru/.test(lv(dDia).text) && lv(dRow)?.level === 'warn' && /doğru/.test(lv(dRow).text) &&
+    lv(dCl)?.level === 'warn' && /bölgesinde/.test(lv(dCl).text) && lv(dCl).measured === 0.02 && lv(dCl).limit === 0.25,
+    J([lv(dDia) || null, lv(dRow) || null, lv(dCl) || null]));
+  const dE = dOf(b80, { selectedHoles: new Set([0, 1]), edgeHold: 'on' });
+  const esE = (dE.checks || []).filter((c) => c.rule === 'EDGE-SUPPORT');
+  check('v214: iki delik + kenar tutucu açık: destekler noktalara girer, FAS-HOLE-SPREAD tamam; EDGE-SUPPORT hata ya da uyarı vermez',
+    lv(dE)?.level === 'ok' && (dE.geometry?.edgePads || []).length >= 1 && esE.length === 1 && esE[0].level === 'ok',
+    J({ sp: lv(dE) || null, es: esE.map((c) => [c.level, c.text]), pads: (dE.geometry?.edgePads || []).length }));
+  // Kart altı ve üstü dört kenar boyunca dolu: ne destek ne baskı yeri var
+  const bandDefs = [
+    { name: 'TEST_PCB', box: b80.board.box, isBoard: true },
+    { name: 'Band_S', box: { min: [0, 0, -2], max: [80, 3, 5] } },
+    { name: 'Band_N', box: { min: [0, 47, -2], max: [80, 50, 5] } },
+    { name: 'Band_W', box: { min: [0, 0, -2], max: [3, 50, 5] } },
+    { name: 'Band_E', box: { min: [77, 0, -2], max: [80, 50, 5] } },
+  ];
+  const bandAn = { ...b80, parts: bandDefs.map((p, i) => ({ id: i, name: p.name, meshIdx: [i], box: p.box, isBoard: !!p.isBoard, edges: [] })),
+    meshBoxes: bandDefs.map((p) => p.box), maxAbove: { value: 3.4, partId: 1, name: 'Band_S' }, maxBelow: { value: 2, partId: 1, name: 'Band_S' } };
+  const dB = dOf(bandAn, { selectedHoles: new Set([0, 1]), edgeHold: 'on' });
+  const esB = (dB.checks || []).filter((c) => c.rule === 'EDGE-SUPPORT');
+  const epB = (dB.checks || []).filter((c) => c.rule === 'EDGE-PRESSER');
+  check('v214: delikli kartta kenar tutucu açık ama kenar bandı dolu: EDGE-SUPPORT uyarı (hata değil), EDGE-PRESSER bilgi; FAS-HOLE-SPREAD 2 noktayla uyarır, düzeltmesiz',
+    (dB.geometry?.edgePads || []).length === 0 && esB.length === 1 && esB[0].level === 'warn' && epB.length === 1 && epB[0].level === 'info' &&
+    lv(dB)?.level === 'warn' && lv(dB).measured === 2 && !lv(dB).fix,
+    J({ err: dB.error, es: esB.map((c) => [c.level, c.text]), ep: epB.map((c) => [c.level, c.text]), sp: lv(dB) || null }));
+
+  // FAS-COLLIDE: kart altında, delik 0'ın (3,5; 3,5) +X yanında r mm uzakta başlayan bileşenler
+  const withBelow = (defs) => {
+    const all = [{ name: 'TEST_PCB', box: b80.board.box, isBoard: true }, ...defs];
+    return { ...b80, parts: all.map((p, i) => ({ id: i, name: p.name, meshIdx: [i], box: p.box, isBoard: !!p.isBoard, edges: [] })),
+      meshBoxes: all.map((p) => p.box), maxBelow: { value: 2, partId: 1, name: defs[0].name } };
+  };
+  const pinAt = (name, r) => ({ name, box: { min: [3.5 + r, 2, -2], max: [3.5 + r + 2, 5, 0] } });
+  const scr = (size) => ({ screwSpec: { type: 'iso7045', size, length: 'auto', material: 'auto', washer: 'none', washerMaterial: 'match' } });
+  const all4 = { selectedHoles: new Set([0, 1, 2, 3]) };
+  const colOf = (d) => (d.checks || []).filter((c) => c.rule === 'FAS-COLLIDE');
+  const soOf = (d) => (colOf(d)[0]?.fixes || []).find((x) => x.key === 'standoffType');
+  const dN = dOf(withBelow([pinAt('Pin_Far', 3.3), pinAt('Pin_Near', 2.9)]), { ...scr('M3'), ...all4 });
+  const cN = colOf(dN)[0];
+  check('v214: FAS-COLLIDE en yakın engelden: parça sırasında önce gelen uzak engel değil, 2,9 mm\'deki yakın engel; sığan en büyük çap 2·(2,9 − 0,2) = 5,4',
+    colOf(dN).length === 1 && /Pin_Near/.test(cN.text) && cN.limit === 5.4 && cN.focus?.partId === 2, J(colOf(dN)));
+  const dS = dOf(withBelow([pinAt('Pin_A', 3.5)]), { ...scr('M3'), ...all4 });
+  const cS = colOf(dS)[0];
+  const dS2 = dOf(withBelow([pinAt('Pin_A', 3.2)]), { ...scr('M3'), ...all4 });
+  const cS2 = colOf(dS2)[0];
+  check('v214: M3 boss çakışıyor, en çok Ø6,6 sığar: hazır M3 aralayıcı (köşeden köşeye 5,5·1,155 = 6,35) ikinci düzeltme, yalnız kullanıcıya; en çok Ø6,0 sığarsa önerilmez',
+    cS?.limit === 6.6 && cS.measured > 6.6 && cS.fix?.key === 'holeOff' && cS.fixes?.length === 2 && cS.fixes[0].key === 'holeOff' &&
+    cS.fixes[1].key === 'standoffType' && cS.fixes[1].value === 'hex-ff' && cS.fixes[1].manual === true && /M3/.test(cS.fixes[1].label) &&
+    /Hazır M3 aralayıcı/.test(cS.text) && cS2?.limit === 6 && !(cS2.fixes || []).some((x) => x.key === 'standoffType'),
+    J({ cS: cS || null, cS2: cS2 || null }));
+  const mfSpec = { insertSpec: { type: 'auto', variant: 'auto', nut: 'iso4032', standoff: 'hex-mf', standoffMat: 'auto' } };
+  const dM2 = dOf(withBelow([pinAt('Pin_A', 2.9)]), { ...scr('M2'), ...all4 });
+  const dM2mf = dOf(withBelow([pinAt('Pin_A', 2.9)]), { ...scr('M2'), ...all4, ...mfSpec });
+  check('v214: kütüphanede M2 dişi-dişi aralayıcı (anahtar ağzı 4 mm); M2 vidada en çok Ø5,4 sığarken önerilir (köşe 4,62), seçili tip erkek-dişi iken de (onda M2 yok) dişi-dişi',
+    toolbox.standoffs.find((t) => t.id === 'hex-ff')?.sizes?.M2?.sw === 4 && soOf(dM2)?.value === 'hex-ff' && /M2/.test(soOf(dM2).label) &&
+    /4 mm/.test(soOf(dM2).label) && soOf(dM2mf)?.value === 'hex-ff',
+    J({ a: colOf(dM2), b: colOf(dM2mf) }));
+  const soSpec = { insertSpec: { type: 'standoff', variant: 'auto', nut: 'iso4032', standoff: 'hex-ff', standoffMat: 'auto' } };
+  const dSo = dOf(withBelow([pinAt('Pin_A', 2.0)]), { ...scr('M3'), ...all4, ...soSpec });
+  const dM4 = dOf(withBelow([pinAt('Pin_A', 3.5)]), { ...scr('M4'), ...all4 });
+  check('v214: gövde tarafı zaten aralayıcıysa ya da vida boyutunda aralayıcı yoksa (M4) öneri yok, hata atılmaz',
+    !dSo.error && colOf(dSo).length >= 1 && !soOf(dSo) && !dM4.error && !soOf(dM4), J({ so: colOf(dSo), m4: colOf(dM4) }));
+
+  // Anında tasarım: "yalnız kullanıcıya" (manual) işaretli düzeltme hamle sayılmaz
+  const instMod = await import('../js/dfm/instant.js');
+  const mvOf = instMod.movesOf || null;
+  const offF = { key: 'holeOff', value: 0, label: 'Bu deliği kullanma' };
+  const soF = { key: 'standoffType', value: 'hex-ff', label: 'Hazır aralayıcı (M3, anahtar ağzı 5,5 mm)' };
+  const ctxI = { analysis: b80, rules: petg, options: opts(), userLocks: {}, waivers: {}, mountHoles: [0, 1, 2, 3], basePorts: [], cnc: false,
+    toolFixed: false, toolDiameter: null, ruleTool: null };
+  const baseI = instantBase(ctxI);
+  const nodeOf = (fixes) => ({ open: [{ id: 'x', rule: 'FAS-COLLIDE', level: 'error', text: 't', fix: offF, fixes }], spec: baseI, depth: 4, params: {} });
+  const mA = mvOf ? mvOf(ctxI, nodeOf([offF, { ...soF, manual: true }]), baseI) : null;
+  const mB = mvOf ? mvOf(ctxI, nodeOf([offF, soF]), baseI) : null;
+  check('v214: Anında tasarım "yalnız kullanıcıya" düzeltmeyi hamle saymaz: hazır aralayıcı denenmez, deliği bırakmak denenir; işaretsiz aynı düzeltme hamledir',
+    !!mA && mA.some((m) => m.key === 'holeOff') && !mA.some((m) => m.key === 'standoffType') && !!mB && mB.some((m) => m.key === 'standoffType'),
+    J({ mA, mB }));
+  const rI = await runInstant({ ...ctxI, analysis: withBelow([pinAt('Pin_A', 3.5)]) });
+  const movesI = rI.decisions.flatMap((d) => d.moves);
+  check('v214: Anında tasarım boss çakışmasında hazır aralayıcıya kendiliğinden geçmez',
+    !movesI.some((m) => m.key === 'standoffType') && rI.spec.insert.type !== 'standoff', J({ moves: movesI, insert: rI.spec.insert, after: rI.after }));
 }
 
 // ---------- Sonuç ----------

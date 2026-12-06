@@ -62,7 +62,7 @@
     {
       "id": "standoffs",
       "label": "Aralayıcılar (standoff)",
-      "aciklama": "Hazır altıgen aralayıcılar (üretici serisi, standart yok). sw anahtar ağzı: M3 5,5 mm Würth WA-SSTII; erkek diş boyu 6 mm Würth/Ettinger M2.5 ve M3. Dişi-erkek tipte dişi diş derinliği üreticiye göre değişir (yaklaşık 0,65·L alınır). Boylar yaygın seri.",
+      "aciklama": "Hazır altıgen aralayıcılar (üretici serisi, standart yok). sw anahtar ağzı: M3 5,5 mm Würth WA-SSTII; erkek diş boyu 6 mm Würth/Ettinger M2.5 ve M3. Dişi-erkek tipte dişi diş derinliği üreticiye göre değişir (yaklaşık 0,65·L alınır). Boylar yaygın seri. M2 dişi-dişi (V2.14): anahtar ağzı 4 mm, boylar 5, 6, 8, 10, 12, 15 mm, Würth WA-SBRII pirinç aralayıcı (970050244–970150244, üretici kataloğu).",
       "groups": [
         {
           "id": "hexspacers",
@@ -72,6 +72,7 @@
               "id": "hex-ff", "kind": "standoff", "ends": "ff", "code": "Aralayıcı D-D", "name": "Altıgen aralayıcı, dişi-dişi", "short": "Dişi-dişi (alttan vida)",
               "materials": ["brass-ni", "st-zn", "pa66"],
               "sizes": {
+                "M2": { "sw": 4, "lengths": [5, 6, 8, 10, 12, 15] },
                 "M2.5": { "sw": 5, "lengths": [5, 6, 8, 10, 12, 15, 20, 25, 30] },
                 "M3": { "sw": 5.5, "lengths": [5, 6, 8, 10, 12, 15, 20, 25, 30] }
               }
