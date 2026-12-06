@@ -509,6 +509,21 @@
           <button type="button" class="icon-btn" id="view-fit" title="Sığdır (F)" aria-label="Modeli ekrana sığdır">
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
           </button>
+          <!-- Görünümler: ana görünüm ve altı dik görünüm klavyeyle; o anki görünüm ✓ (yön küpünün ikra:viewchange olayı) -->
+          <div class="menu">
+            <button type="button" class="icon-btn" id="view-menu" aria-haspopup="menu" aria-expanded="false" aria-controls="view-menu-pop" aria-label="Görünümler" title="Görünümler">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 19.5 7.5v9L12 20.5 4.5 16.5v-9z"/><path d="M4.5 7.5 12 11.5l7.5-4M12 11.5v9"/></svg>
+            </button>
+            <div class="menu-pop right" id="view-menu-pop" role="menu" aria-labelledby="view-menu" hidden>
+              <button type="button" role="menuitemradio" class="menu-item kbd-row" data-view-set="iso" aria-checked="false">Ana görünüm (izometrik) <span>H</span></button>
+              <button type="button" role="menuitemradio" class="menu-item kbd-row" data-view-set="front" aria-checked="false">Ön <span>1</span></button>
+              <button type="button" role="menuitemradio" class="menu-item kbd-row" data-view-set="back" aria-checked="false">Arka <span>2</span></button>
+              <button type="button" role="menuitemradio" class="menu-item kbd-row" data-view-set="left" aria-checked="false">Sol <span>3</span></button>
+              <button type="button" role="menuitemradio" class="menu-item kbd-row" data-view-set="right" aria-checked="false">Sağ <span>4</span></button>
+              <button type="button" role="menuitemradio" class="menu-item kbd-row" data-view-set="top" aria-checked="false">Üst <span>5</span></button>
+              <button type="button" role="menuitemradio" class="menu-item kbd-row" data-view-set="bottom" aria-checked="false">Alt <span>6</span></button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -779,7 +794,7 @@
           <tr><td><kbd>Sol tık</kbd> + sürükle</td><td>Döndür</td></tr>
           <tr><td><kbd>Sağ tık</kbd> + sürükle</td><td>Kaydır</td></tr>
           <tr><td>Tekerlek</td><td>Yakınlaştır / uzaklaştır</td></tr>
-          <tr><td>Yön küpü</td><td>Tıklanınca yüz, kenar ya da köşe yönüne bakılır; sürüklenince serbest döner</td></tr>
+          <tr><td>Yön küpü</td><td>Tıklanınca yüz, kenar ya da köşe yönüne bakılır; sürüklenince serbest döner. Bir yüze hizalıyken oklar komşu yüze geçirir; Görünümler menüsü (küp simgesi) ana görünümü ve altı dik görünümü klavyeyle de seçtirir</td></tr>
           <tr><td colspan="2" class="muted small">Aşağıdaki tek tuşlar yalnızca 3B görünüm odaktayken çalışır (görünüme tıklanır ya da Tab ile gelinir); yazı alanlarında hiçbir zaman çalışmaz.</td></tr>
           <tr><td><kbd>H</kbd></td><td>Ana (izometrik) görünüm</td></tr>
           <tr><td><kbd>F</kbd></td><td>Modeli ekrana sığdır</td></tr>

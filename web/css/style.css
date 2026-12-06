@@ -46,7 +46,11 @@
   --cube-face: #f4f6f8;
   --cube-border: #c3ccd6;
   --cube-text: #3b4652;
-  --cube-edge: #8794a2;
+  --cube-face-lit: #ffffff;   /* yön küpü: ışık alan yüz (gölge karışımı) */
+  --cube-face-shade: #c2ccd6; /* yön küpü: gölgedeki yüz */
+  --axis-x: #e03131;          /* eksen renkleri iki temada aynı (zeminle ≥ 3:1) */
+  --axis-y: #2b8a3e;
+  --axis-z: #1c7ed6;
   --shadow-1: 0 1px 2px rgba(16, 24, 40, .06);
   --shadow-2: 0 2px 4px rgba(16, 24, 40, .06), 0 8px 20px rgba(16, 24, 40, .10);
   --shadow-3: 0 4px 8px rgba(16, 24, 40, .10), 0 20px 48px rgba(16, 24, 40, .22);
@@ -120,7 +124,8 @@
     --cube-face: #2a323c;
     --cube-border: #46515d;
     --cube-text: #dfe5eb;
-    --cube-edge: #6f7c89;
+    --cube-face-lit: #3a4551;
+    --cube-face-shade: #1c2228;
     --shadow-1: 0 1px 2px rgba(0, 0, 0, .4);
     --shadow-2: 0 2px 4px rgba(0, 0, 0, .4), 0 8px 22px rgba(0, 0, 0, .4);
     --shadow-3: 0 4px 10px rgba(0, 0, 0, .5), 0 22px 54px rgba(0, 0, 0, .55);
@@ -169,7 +174,8 @@
   --cube-face: #2a323c;
   --cube-border: #46515d;
   --cube-text: #dfe5eb;
-  --cube-edge: #6f7c89;
+  --cube-face-lit: #3a4551;
+  --cube-face-shade: #1c2228;
   --shadow-1: 0 1px 2px rgba(0, 0, 0, .4);
   --shadow-2: 0 2px 4px rgba(0, 0, 0, .4), 0 8px 22px rgba(0, 0, 0, .4);
   --shadow-3: 0 4px 10px rgba(0, 0, 0, .5), 0 22px 54px rgba(0, 0, 0, .55);
@@ -401,6 +407,9 @@ input[type="checkbox"], input[type="radio"] { width: 16px; height: 16px; accent-
 .menu-item[aria-checked="true"] { color: var(--accent); font-weight: 600; }
 .menu-item[aria-checked="true"]::after { content: "✓"; position: absolute; right: 14px; }
 .menu-item[role="menuitemradio"] { position: relative; padding-right: 30px; }
+/* Kısayollu öğe (Görünümler menüsü): ad solda, kısayol sağda; ✓ için ayrılan boşluk korunur */
+.menu-item.kbd-row { flex-direction: row; align-items: center; gap: var(--sp-3); white-space: nowrap; }
+.menu-item.kbd-row span { margin-left: auto; font-weight: 400; }
 
 /* ---------- Uygulama çubuğu: sol (marka, dosya, kaydet, geri al, yinele) · orta (adımlar) · sağ (görünüm, Kontrol, Toolbox, tema, yardım) ---------- */
 body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100vh; height: 100dvh; overflow: hidden; }
@@ -1048,10 +1057,32 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 1; }
 #viewer:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -3px; }
 #viewer canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .viewcube { position: absolute; top: var(--sp-3); right: var(--sp-3); z-index: 5; display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.viewcube-canvas { display: block; width: 112px; height: 112px; touch-action: none; cursor: grab; border-radius: 50%; transition: background .15s; }
-.viewcube-canvas:hover { background: color-mix(in srgb, var(--surface) 55%, transparent); }
-.viewcube-canvas.dragging { cursor: grabbing; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+/* Yön küpü (SVG): yüzeyin --f değişkeni gölge karışımıdır (viewcube.js); renkler belirteçlerden, tema geçişinde yeniden çizim gerekmez */
+.viewcube-svg { display: block; width: 112px; height: 112px; touch-action: none; cursor: grab; border-radius: 50%; transition: background .15s; user-select: none; -webkit-user-select: none; }
+.viewcube-svg:hover { background: color-mix(in srgb, var(--surface) 55%, transparent); }
+.viewcube-svg.dragging, .viewcube-svg.dragging * { cursor: grabbing; }
+.viewcube-svg.dragging { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.vc-facet { fill: var(--f, var(--cube-face)); stroke: var(--cube-border); stroke-width: .8; stroke-linejoin: round; cursor: pointer; }
+.viewcube-svg:not(.dragging) .vc-facet:is(:hover, .is-pressed) { fill: color-mix(in srgb, var(--accent) 38%, var(--f, var(--cube-face))); stroke: var(--accent); stroke-width: 1.2; }
+.vc-outline { fill: none; stroke: var(--border-control); stroke-width: 1.25; stroke-linejoin: round; }
+.vc-label { font: 600 12px var(--sans); letter-spacing: .6px; fill: var(--cube-text); text-anchor: middle; dominant-baseline: central; }
+.vc-label.is-current { fill: var(--accent); }
+.vc-arrow { cursor: pointer; }
+.vc-arrow-hit { fill: transparent; }
+.vc-arrow-tri { fill: var(--text-2); stroke: var(--text-2); stroke-width: 1.5; stroke-linejoin: round; }
+.viewcube-svg:not(.dragging) .vc-arrow:is(:hover, .is-pressed) .vc-arrow-hit { fill: color-mix(in srgb, var(--accent) 14%, transparent); }
+.viewcube-svg:not(.dragging) .vc-arrow:is(:hover, .is-pressed) .vc-arrow-tri { fill: var(--accent); stroke: var(--accent); }
+.vc-axis[data-axis="x"] { color: var(--axis-x); }
+.vc-axis[data-axis="y"] { color: var(--axis-y); }
+.vc-axis[data-axis="z"] { color: var(--axis-z); }
+.vc-axis line { stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.vc-axis.behind line { stroke-dasharray: 2.5 2; stroke-linecap: butt; }
+.vc-axis circle, .vc-axis text { fill: currentColor; }
+.vc-axis text { font: 600 11px var(--sans); text-anchor: middle; dominant-baseline: central; }
 .viewcube-actions { display: flex; gap: 6px; }
+/* Görünümler menüsü küpün soluna, küple üst hizada açılır: aşağı açılsa kısa görünümde (yatay telefon) kırpılırdı */
+.viewcube .menu { position: static; }
+.viewcube .menu-pop { top: 0; right: calc(100% + var(--sp-2)); left: auto; }
 .view-dock {
   position: absolute; left: 50%; bottom: var(--sp-3); transform: translateX(-50%); z-index: 5;
   display: flex; align-items: center; gap: 2px; padding: 3px;
@@ -1297,6 +1328,7 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 1; }
   .statusbar { position: sticky; bottom: 0; z-index: 25; flex-wrap: wrap; }
   .sb-msg { margin-left: 0; }
   .viewcube { transform: scale(.8); transform-origin: top right; top: 6px; right: 6px; }
+  .viewcube .menu-pop { transform: scale(1.25); transform-origin: top right; } /* küp küçülse de menü tam boy */
   /* Yön küpü küçülür; durum etiketi sağda üstte, "son geçerli model" etiketi altında tam genişlikte */
   .viewer-top { top: 6px; left: 6px; right: 104px; grid-template-columns: minmax(0, 1fr); }
   .box-status { grid-column: 1; grid-row: 1; }
@@ -1345,4 +1377,14 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 1; }
   .lvl-ico .fg { stroke: CanvasText; }
   .fcard { border-left-width: 4px; }
   .viewer-progress span { background: Highlight; }
+  /* Yön küpü: yüzeyler Canvas/CanvasText, vurgu ve hizalı yüz yazısı Highlight, oklar ButtonText */
+  .vc-facet { fill: Canvas; stroke: CanvasText; }
+  .viewcube-svg:not(.dragging) .vc-facet:is(:hover, .is-pressed) { fill: Canvas; stroke: Highlight; stroke-width: 2; }
+  .vc-outline { stroke: CanvasText; }
+  .vc-label { fill: CanvasText; }
+  .vc-label.is-current { fill: Highlight; }
+  .vc-arrow-tri { fill: ButtonText; stroke: ButtonText; }
+  .viewcube-svg:not(.dragging) .vc-arrow:is(:hover, .is-pressed) .vc-arrow-hit { fill: transparent; stroke: Highlight; }
+  .viewcube-svg:not(.dragging) .vc-arrow:is(:hover, .is-pressed) .vc-arrow-tri { fill: Highlight; stroke: Highlight; }
+  .vc-axis { color: CanvasText; }
 }

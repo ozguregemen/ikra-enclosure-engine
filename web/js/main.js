@@ -12,7 +12,7 @@ import { createDesignUI } from './design-ui.js';
 import { readUiMode, writeUiMode, UI_MODES } from './ui-mode.js';
 import { STEPS, STEP_LABELS, stepOfStage, stepStatus, boardFacts } from './steps.js';
 
-const APP_VERSION = '0.36.0 (V2.15)';
+const APP_VERSION = '0.37.0 (V2.16)';
 
 const LARGE_FILE_MB = 50;
 
@@ -510,6 +510,17 @@ document.addEventListener('click', (e) => {
 
 $('#view-home').addEventListener('click', () => viewer.setView('iso'));
 $('#view-fit').addEventListener('click', () => viewer.fit());
+// Görünümler menüsü: seçim kısayolla aynı (sığdırarak); o anki görünüm ✓ yön küpünün ikra:viewchange olayıyla eşlenir
+setupMenu($('#view-menu'), $('#view-menu-pop'));
+$('#view-menu-pop').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-view-set]');
+  if (b) viewer.setView(b.dataset.viewSet);
+});
+function syncViewMenu(view) {
+  document.querySelectorAll('[data-view-set]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.viewSet === view)));
+}
+$('#viewcube').addEventListener('ikra:viewchange', (e) => syncViewMenu(e.detail.view));
+syncViewMenu(viewer.cube?.view ?? null);
 const helpDialog = $('#help-dialog');
 $('#help-btn').addEventListener('click', () => helpDialog.showModal());
 $('#help-close').addEventListener('click', () => helpDialog.close());

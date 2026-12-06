@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yön küpü testi</title>
+<script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+</script>
+<link rel="stylesheet" href="../css/style.css">
+<style>
+  body { display: block; height: auto; overflow: auto; margin: 16px; font: 14px/1.5 system-ui, sans-serif; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  .sum { margin: 8px 0 16px; font-weight: 600; }
+  table { border-collapse: collapse; width: calc(100% - 160px); }
+  td, th { border-bottom: 1px solid var(--border); padding: 4px 6px; text-align: left; vertical-align: top; }
+  .ok { color: var(--ok, #1a7f37); } .bad { color: var(--danger, #c62828); } .muted { color: var(--text-2); }
+  code { font-size: 12px; }
+  #cube-host { position: fixed; top: 16px; right: 16px; width: 112px; height: 112px; }
+</style>
+</head>
+<body>
+<h1>Yön küpü: geometri ve davranış</h1>
+<p class="muted">Pahlı küpün yüzeyleri, iz düşümü, gölgesi, hizalı yüz algısı, yön okları, yazı matrisi ve eksen üçlüsü
+  <code>js/viewcube-geom.js</code> üzerinde sınanır. Kamera yönelimi three.js ile kurulur (Z yukarı, uygulamadaki gibi).
+  Başsız çalıştırma: <code>tools/testpage.ps1 -Page test/viewcube.html</code>.</p>
+<div class="sum" id="sum">Çalışıyor…</div>
+<table><thead><tr><th>Sonuç</th><th>Test</th><th>Ayrıntı</th></tr></thead><tbody id="rows"></tbody></table>
+<div id="cube-host"></div>
+<script type="module">
+import * as THREE from 'three';
+
+const results = [];
+const check = (name, pass, detail = '') => results.push({ name, pass: !!pass, detail: String(detail).slice(0, 600) });
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol;
+const nearArr = (a, b, tol = 1e-6) => Array.isArray(a) && a.length === b.length && a.every((v, i) => near(v, b[i], tol));
+const fmt = (a) => '[' + a.map((v) => (Math.round(v * 1e4) / 1e4)).join(', ') + ']';
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm3 = (a) => { const l = Math.hypot(a[0], a[1], a[2]); return [a[0] / l, a[1] / l, a[2] / l]; };
+/** Ayakkabı bağı formülüyle çokgen alanı (px²) */
+const area = (pts) => {
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    s += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(s) / 2;
+};
+/** Uygulamadaki gibi Z yukarı kamera: konum 10·yön, merkeze bakar; kuaterniyon {x,y,z,w} */
+const camQ = (dir) => {
+  const cam = new THREE.PerspectiveCamera();
+  cam.up.set(0, 0, 1);
+  cam.position.copy(new THREE.Vector3(...dir).normalize().multiplyScalar(10));
+  cam.lookAt(0, 0, 0);
+  const q = cam.quaternion;
+  return { x: q.x, y: q.y, z: q.z, w: q.w };
+};
+// Tohumlu rastgele yön (küre üzerinde düzgün)
+let seed = 20261206;
+const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+const randDir = () => {
+  const z = rnd() * 2 - 1;
+  const t = rnd() * Math.PI * 2;
+  const s = Math.sqrt(1 - z * z);
+  return [s * Math.cos(t), s * Math.sin(t), z];
+};
+const deg = (a) => (a * Math.PI) / 180;
+
+const FRONT = [0, -1, 0];
+const TOP = [0, -0.002, 1]; // viewer.js safeDir: tam üstte çok küçük −Y payı
+const BOTTOM = [0, -0.002, -1];
+
+let G = null;
+try {
+  G = await import('../js/viewcube-geom.js');
+} catch (e) {
+  check('geometri modülü yüklendi', false, e.message || String(e));
+}
+
+if (G) {
+  const basisOf = (dir) => G.basisFromQuaternion(camQ(dir));
+  const F = G.cubeFacets();
+
+  // 1. Yüzeyler
+  {
+    const kinds = { face: 0, edge: 0, corner: 0 };
+    const bad = [];
+    const keys = new Set();
+    for (const f of F) {
+      kinds[f.kind] = (kinds[f.kind] || 0) + 1;
+      keys.add(f.key);
+      const s = f.key.split(',').map(Number);
+      const nz = s.filter(Boolean).length;
+      const wantKind = ['', 'face', 'edge', 'corner'][nz];
+      const wantPts = nz === 3 ? 3 : 4;
+      if (f.kind !== wantKind) bad.push(`${f.key}: tür ${f.kind}`);
+      if (!nearArr(f.normal, norm3(s), 1e-12)) bad.push(`${f.key}: normal ${fmt(f.normal)}`);
+      if (f.points.length !== wantPts) bad.push(`${f.key}: ${f.points.length} nokta`);
+      const h = dot3(f.normal, f.points[0]);
+      if (f.points.some((p) => !near(dot3(f.normal, p), h, 1e-9))) bad.push(`${f.key}: düzlemsel değil`);
+      for (let i = 0; i < f.points.length; i++) {
+        const p0 = f.points[i];
+        const p1 = f.points[(i + 1) % f.points.length];
+        const p2 = f.points[(i + 2) % f.points.length];
+        if (!(dot3(cross3(sub3(p1, p0), sub3(p2, p1)), f.normal) > 1e-9)) { bad.push(`${f.key}: dışbükey sırada değil`); break; }
+      }
+    }
+    check('yüzeyler: 26 adet, 6/12/8, normaller birim ve farklı, her yüzey düzlemsel ve dışbükey sırada',
+      F.length === 26 && kinds.face === 6 && kinds.edge === 12 && kinds.corner === 8 && keys.size === 26 && !bad.length,
+      `adet ${F.length}, yüz ${kinds.face}, kenar ${kinds.edge}, köşe ${kinds.corner}, farklı ${keys.size}; ${bad.slice(0, 4).join('; ')}`);
+  }
+
+  // 2. Siluet alanı = görünür yüzey alanları toplamı
+  {
+    const dirs = [['ön', FRONT], ['üst', TOP], ['iso', G.ISO_DIR]];
+    for (let i = 0; i < 50; i++) dirs.push([`rastgele ${i + 1}`, randDir()]);
+    const bad = [];
+    for (const [name, dir] of dirs) {
+      const b = basisOf(dir);
+      const vis = G.visibleFacets(F, b);
+      const sum = vis.reduce((s, v) => s + area(v.pts), 0);
+      const hull = G.convexHull(F.flatMap((f) => f.points.map((p) => G.project(p, b))));
+      const ha = area(hull);
+      if (!(Math.abs(sum - ha) <= 1e-6 * ha)) bad.push(`${name}: ${sum.toFixed(4)} ≠ ${ha.toFixed(4)}`);
+    }
+    check('siluet alanı = görünür yüzey alanları toplamı (ön, üst, iso, 50 rastgele yön)', !bad.length, bad.slice(0, 4).join('; ') || `${dirs.length} yön`);
+  }
+
+  // 3. Önden bakış
+  {
+    const b = basisOf(FRONT);
+    const vis = G.visibleFacets(F, b);
+    const c = { face: 0, edge: 0, corner: 0 };
+    vis.forEach((v) => c[v.facet.kind]++);
+    const front = vis.find((v) => v.facet.key === G.FACE_NAMES.front);
+    const onGrid = (v) => near(v, 33.6) || near(v, 78.4);
+    const squareOk = !!front && front.pts.length === 4 && front.pts.every(([x, y]) => onGrid(x) && onGrid(y));
+    const lt = G.labelTransform('front', b);
+    check('önden: 9 görünür (1 yüz, 4 kenar, 4 köşe); ÖN karesi 33,6–78,4 px; ÖN yazı matrisi birim, opaklık 1',
+      vis.length === 9 && c.face === 1 && c.edge === 4 && c.corner === 4 && squareOk && nearArr(lt.matrix, [1, 0, 0, 1, 56, 56]) && near(lt.opacity, 1),
+      `görünür ${vis.length} (${c.face}/${c.edge}/${c.corner}); ÖN ${front ? front.pts.map((p) => fmt(p)).join(' ') : 'yok'}; matris ${fmt(lt.matrix)}, opaklık ${lt.opacity}`);
+  }
+
+  // 4. Hizalı yüz ve ana görünüm
+  {
+    const name = (dir) => G.viewName(basisOf(dir).d);
+    const got = {
+      front: G.alignedFace(basisOf(FRONT).d),
+      d1: G.alignedFace(basisOf([Math.sin(deg(1)), -Math.cos(deg(1)), 0]).d),
+      d3: G.alignedFace(basisOf([Math.sin(deg(3)), -Math.cos(deg(3)), 0]).d),
+      top: G.alignedFace(basisOf(TOP).d),
+      bottom: G.alignedFace(basisOf(BOTTOM).d),
+      iso: name(G.ISO_DIR),
+      corner: name([1, -1, 1]),
+      right: name([1, 0, 0]),
+    };
+    check('hiza: önden front; 1° front; 3° null; üst (0,−0.002,1) top; alt bottom; ISO_DIR iso; köşe (1,−1,1) null',
+      got.front === 'front' && got.d1 === 'front' && got.d3 === null && got.top === 'top' && got.bottom === 'bottom'
+        && got.iso === 'iso' && got.corner === null && got.right === 'right',
+      JSON.stringify(got));
+  }
+
+  // 5–6. Yön okları
+  {
+    const a = G.arrowTargets(basisOf(FRONT));
+    check('oklar: önden yukarı +Z, aşağı −Z, sağ +X, sol −X',
+      nearArr(a.up, [0, 0, 1]) && nearArr(a.down, [0, 0, -1]) && nearArr(a.right, [1, 0, 0]) && nearArr(a.left, [-1, 0, 0]),
+      JSON.stringify(a));
+    const t = G.arrowTargets(basisOf(TOP));
+    check('oklar: üstten yukarı +Y (ARKA), aşağı −Y (ÖN), sağ +X, sol −X',
+      nearArr(t.up, [0, 1, 0]) && nearArr(t.down, [0, -1, 0]) && nearArr(t.right, [1, 0, 0]) && nearArr(t.left, [-1, 0, 0]),
+      JSON.stringify(t));
+  }
+
+  // 7. Eksen üçlüsü
+  {
+    const ax = (list, k) => list.find((e) => e.axis === k);
+    const f = G.triadAxes(basisOf(FRONT));
+    const x = ax(f, 'x');
+    const y = ax(f, 'y');
+    const z = ax(f, 'z');
+    const frontOk = x && y && z
+      && near(x.x1, 13) && near(x.y1, 97) && near(x.x2 - x.x1, 10) && near(x.y2 - x.y1, 0) && !x.behind && !x.dot
+      && near(z.x2 - z.x1, 0) && near(z.y2 - z.y1, -10) && !z.behind && !z.dot
+      && y.dot && y.behind && near(y.lx, 21) && near(y.ly, 89)
+      && near(x.lx, 29) && near(x.ly, 97) && near(z.lx, 13) && near(z.ly, 81);
+    const iso = G.triadAxes(basisOf(G.ISO_DIR));
+    const isoOk = iso.length === 3 && ax(iso, 'y').behind && !ax(iso, 'x').behind && !ax(iso, 'z').behind && iso[0].axis === 'y';
+    check('üçlü: önden X sağa 10 px, Z yukarı 10 px, Y nokta ve arkada, harfler 6 px ötede; iso\'da yalnız Y arkada ve önce çizilir',
+      frontOk && isoOk, JSON.stringify({ front: f, iso: iso.map((e) => [e.axis, e.behind]) }));
+  }
+
+  // 8. Gölge
+  {
+    const b = basisOf(G.ISO_DIR);
+    const kTop = G.shadeK([0, 0, 1], b);
+    const kFront = G.shadeK([0, -1, 0], b);
+    const kRight = G.shadeK([1, 0, 0], b);
+    const m1 = G.shadeMix(0.5);
+    const m2 = G.shadeMix(-0.5);
+    const m3 = G.shadeMix(1);
+    check('gölge: iso\'da üst > ön > sağ; shadeMix(0,5) = lit 55, (−0,5) = shade 80, (1) = lit 100',
+      kTop > kFront && kFront > kRight && m1.tone === 'lit' && m1.pct === 55 && m2.tone === 'shade' && m2.pct === 80 && m3.tone === 'lit' && m3.pct === 100,
+      `k üst ${kTop.toFixed(3)}, ön ${kFront.toFixed(3)}, sağ ${kRight.toFixed(3)}; ${JSON.stringify([m1, m2, m3])}`);
+  }
+
+  // 9. Dışbükey zarf
+  {
+    const h = G.convexHull([[0, 0], [10, 0], [5, 5], [10, 10], [0, 10], [5, 0]]);
+    check('zarf: kare + iç ve kenar noktaları → 4 köşe, alan 100', h.length === 4 && near(area(h), 100), JSON.stringify(h));
+  }
+
+  // 10. Yazı opaklığı ve yönü
+  {
+    const op = (t) => G.labelTransform('front', basisOf([Math.sqrt(1 - t * t), -t, 0])).opacity;
+    const o = [op(0.12), op(0.245), op(0.37), op(0.05)];
+    check('yazı opaklığı: ön yüzde n·d 0,12 → 0; 0,245 → 0,5; 0,37 → 1; 0,05 → 0',
+      near(o[0], 0, 1e-6) && near(o[1], 0.5, 1e-6) && near(o[2], 1, 1e-6) && near(o[3], 0, 1e-6), fmt(o));
+    const views = { front: FRONT, back: [0, 1, 0], left: [-1, 0, 0], right: [1, 0, 0], top: TOP, bottom: BOTTOM };
+    const bad = [];
+    for (const [face, dir] of Object.entries(views)) {
+      const m = G.labelTransform(face, basisOf(dir)).matrix;
+      if (!nearArr(m.slice(0, 4), [1, 0, 0, 1], 1e-3)) bad.push(`${face}: ${fmt(m)}`);
+    }
+    check('yazılar: her yüz kendi görünümünde düz okunur (aynalı ya da dönük değil)', !bad.length, bad.join('; ') || '6 yüz');
+  }
+}
+
+// DOM: SVG küp (ViewCube), sahte kamerayla
+let VC = null;
+if (G) {
+  try {
+    VC = (await import('../js/viewcube.js')).ViewCube;
+  } catch (e) {
+    check('küp modülü yüklendi', false, e.message || String(e));
+  }
+}
+if (G && VC) {
+  const host = document.getElementById('cube-host');
+  const cam = { quaternion: camQ(FRONT) };
+  const sel = [];
+  const orb = [];
+  const views = [];
+  host.addEventListener('ikra:viewchange', (e) => views.push(e.detail.view));
+  let cube = null;
+  try {
+    cube = new VC(host, cam, (d) => sel.push(d), (dx, dy) => orb.push([dx, dy]));
+    cube.render();
+  } catch (e) {
+    check('küp kuruldu', false, e.message || String(e));
+  }
+  const svg = host.querySelector('svg.viewcube-svg');
+  if (cube) check('dom: SVG küp kuruldu', !!svg, host.innerHTML.slice(0, 120));
+  if (cube && svg) {
+    const shown = (el) => { const r = el?.getBoundingClientRect(); return !!r && r.width > 0 && r.height > 0; };
+    const facets = [...svg.querySelectorAll('.vc-facet')];
+    const arrows = () => [...svg.querySelectorAll('.vc-arrow')].filter(shown);
+    const setView = (dir) => { cam.quaternion = camQ(dir); cube.render(); };
+    const center = (el) => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+    const at = (x, y) => { const r = svg.getBoundingClientRect(); return [r.left + x, r.top + y]; }; // SVG px → ekran
+    const fire = (type, target, [x, y]) => target.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, composed: true, pointerId: 7, pointerType: 'mouse', isPrimary: true,
+      button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y,
+    }));
+    const click = (target, pt) => { fire('pointerdown', target, pt); fire('pointerup', target, pt); };
+    const frontPoly = svg.querySelector('[data-dir="0,-1,0"]');
+    const edgePoly = svg.querySelector('[data-dir="0,-1,1"]');
+    const s2 = Math.SQRT1_2;
+
+    {
+      const vis = facets.filter(shown);
+      const label = svg.querySelector('.vc-label[data-face="front"]');
+      const tip = svg.querySelector(':scope > title')?.textContent;
+      const upTip = svg.querySelector('.vc-arrow[data-arrow="up"] title')?.textContent;
+      check('dom: 26 yüzey; önden 9 görünür, 4 ok; ÖN yazısı vurgulu; ad "Yön küpü: ön görünüm", ipuçları',
+        facets.length === 26 && vis.length === 9 && arrows().length === 4 && !!label?.classList.contains('is-current')
+          && svg.getAttribute('role') === 'img' && svg.getAttribute('aria-label') === 'Yön küpü: ön görünüm'
+          && tip === 'Tıkla: o yönden bak · Sürükle: döndür' && upTip === 'Üst görünüme geç',
+        `yüzey ${facets.length}, görünür ${vis.length}, ok ${arrows().length}, ÖN "${label?.getAttribute('class')}", ad "${svg.getAttribute('aria-label')}", ipucu "${tip}", ok "${upTip}"`);
+    }
+    {
+      const before = frontPoly.getAttribute('points');
+      frontPoly.setAttribute('points', 'ISARET');
+      cube.render();
+      const kept = frontPoly.getAttribute('points') === 'ISARET';
+      frontPoly.setAttribute('points', before);
+      check('dom: aynı yönde render özniteliklere dokunmaz ve olay yaymaz', kept && views.length === 1 && views[0] === 'front',
+        `işaret ${kept ? 'yerinde' : 'silindi'}, olaylar ${JSON.stringify(views)}`);
+    }
+    {
+      // Tema değişince yüzey rengi yeniden çizim olmadan değişir (renkler belirteçlerden)
+      const root = document.documentElement;
+      root.setAttribute('data-theme', 'light');
+      const light = getComputedStyle(frontPoly).fill;
+      root.setAttribute('data-theme', 'dark');
+      const dark = getComputedStyle(frontPoly).fill;
+      root.removeAttribute('data-theme');
+      check('dom: tema değişince yüzey dolgusu render çağrılmadan değişir',
+        light !== dark && !/^rgb\(0, 0, 0\)$|none/.test(light) && !/^rgb\(0, 0, 0\)$|none/.test(dark), `açık ${light}, koyu ${dark}`);
+    }
+    {
+      setView(G.ISO_DIR);
+      const isoOk = arrows().length === 0 && svg.getAttribute('aria-label') === 'Yön küpü: ana görünüm' && !svg.querySelector('.vc-label.is-current');
+      const isoName = svg.getAttribute('aria-label');
+      setView([1, -0.6, 0.3]);
+      const freeOk = arrows().length === 0 && svg.getAttribute('aria-label') === 'Yön küpü: serbest görünüm';
+      check('dom: iso\'da ok yok, ad "ana görünüm"; serbest yönde ok yok, ad "serbest görünüm"', isoOk && freeOk,
+        `iso "${isoName}", serbest "${svg.getAttribute('aria-label')}", ok ${arrows().length}`);
+      check('dom: ikra:viewchange yalnız görünüm değişince ve bir kez: front, iso, null', JSON.stringify(views) === '["front","iso",null]', JSON.stringify(views));
+      const same = svg.querySelector('[data-dir="0,-1,0"]') === frontPoly && svg.querySelectorAll('.vc-facet').length === 26;
+      check('dom: yön değişince eleman nesneleri aynı kalır, yalnız öznitelikler güncellenir', same && frontPoly.getAttribute('points') !== 'ISARET', `aynı ${same}`);
+    }
+    {
+      setView(FRONT);
+      sel.length = 0;
+      click(edgePoly, center(edgePoly));
+      const a = sel[0];
+      const upHit = svg.querySelector('.vc-arrow[data-arrow="up"] rect');
+      click(upHit, center(upHit));
+      const b = sel[1];
+      check('dom: ÖN-ÜST kenarına tıklama → [0, −0,7071, 0,7071]; yukarı oka tıklama → [0, 0, 1]',
+        sel.length === 2 && nearArr(a, [0, -s2, s2]) && nearArr(b, [0, 0, 1]), JSON.stringify(sel));
+    }
+    {
+      sel.length = 0;
+      orb.length = 0;
+      const p0 = at(56, 56);
+      const p1 = at(61, 56);
+      fire('pointerdown', frontPoly, p0);
+      fire('pointermove', frontPoly, p1);
+      fire('pointerup', frontPoly, p1);
+      check('dom: 5 px sürükleme onOrbit(5, 0) çağırır, onSelect çağırmaz', sel.length === 0 && JSON.stringify(orb) === '[[5,0]]',
+        `orbit ${JSON.stringify(orb)}, seçim ${JSON.stringify(sel)}`);
+    }
+    {
+      // Eşiğin altında hareketle ÖN'de basıp ÖN-ÜST kenarında bırakmak kenarı seçer (bırakılan nokta)
+      sel.length = 0;
+      orb.length = 0;
+      const p0 = at(56, 35);
+      const p1 = at(56, 32);
+      fire('pointerdown', frontPoly, p0);
+      fire('pointermove', frontPoly, p1);
+      fire('pointerup', frontPoly, p1);
+      check('dom: ÖN\'de basıp 3 px ötede ÖN-ÜST kenarında bırakmak kenarı seçer, döndürmez',
+        sel.length === 1 && nearArr(sel[0], [0, -s2, s2]) && orb.length === 0, `seçim ${JSON.stringify(sel)}, orbit ${JSON.stringify(orb)}`);
+    }
+    {
+      // İşaretçi yakalaması :hover'ı küpe taşır (Chromium), bu yüzden basılıyken vurgu is-pressed sınıfıyla tutulur.
+      // Vurgu bırakınca seçilecek elemanı gösterir: imlecin altındaki yüzey, imleç küpün dışındaysa basılan yüzey.
+      // Sürükleme başlayınca ve bırakınca kalkar.
+      sel.length = 0;
+      const lit = () => [...svg.querySelectorAll('.is-pressed')].map((n) => n.dataset.dir ?? n.dataset.arrow);
+      const corner = svg.querySelector('[data-dir="-1,-1,1"]');
+      const s3 = 1 / Math.sqrt(3);
+      const steps = {};
+      fire('pointerdown', frontPoly, at(56, 35)); steps.down = lit();
+      fire('pointermove', frontPoly, at(56, 36)); steps.jitter = lit();
+      fire('pointermove', frontPoly, at(56, 32)); steps.edge = lit();
+      fire('pointerup', frontPoly, at(56, 32)); steps.up = lit();
+      fire('pointerdown', corner, at(30, 30));
+      fire('pointermove', corner, at(28, 28)); steps.outside = lit();
+      fire('pointerup', corner, at(28, 28));
+      fire('pointerdown', frontPoly, at(56, 56));
+      fire('pointermove', frontPoly, at(64, 56)); steps.drag = lit();
+      fire('pointerup', frontPoly, at(64, 56)); steps.end = lit();
+      const want = '{"down":["0,-1,0"],"jitter":["0,-1,0"],"edge":["0,-1,1"],"up":[],"outside":["-1,-1,1"],"drag":[],"end":[]}';
+      check('dom: basılıyken vurgu bırakınca seçilecek elemanda durur (küp dışında basılan yüzeyde); sürükleme başlayınca ve bırakınca kalkar',
+        JSON.stringify(steps) === want && sel.length === 2 && nearArr(sel[0], [0, -s2, s2]) && nearArr(sel[1], [-s3, -s3, s3]),
+        `vurgu ${JSON.stringify(steps)}, seçim ${JSON.stringify(sel)}`);
+    }
+  }
+}
+
+const failed = results.filter((r) => !r.pass);
+document.getElementById('sum').innerHTML = failed.length
+  ? `<span class="bad">${failed.length} / ${results.length} test başarısız</span>`
+  : `<span class="ok">${results.length} testin tümü geçti</span>`;
+document.getElementById('rows').innerHTML = results.map((r) => `<tr><td class="${r.pass ? 'ok' : 'bad'}">${r.pass ? 'geçti' : 'KALDI'}</td><td>${esc(r.name)}</td><td class="muted">${esc(r.detail)}</td></tr>`).join('');
+console.log('IKRA-TEST-RESULT ' + JSON.stringify({ total: results.length, failed: failed.length, rules: 0, failures: failed }));
+console.log('IKRA-TEST-DONE');
+</script>
+<script>
+  window.addEventListener('error', (e) => console.log('IKRA-TEST-ERROR ' + (e.message || e.error)));
+  window.addEventListener('unhandledrejection', (e) => console.log('IKRA-TEST-ERROR ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason)));
+</script>
+</body>
+</html>

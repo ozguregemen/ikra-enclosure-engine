@@ -114,9 +114,10 @@ export class Viewer {
     this.controls.addEventListener('change', () => this.render());
     this.controls.addEventListener('start', () => { this.anim = null; });
 
+    // Yön küpü (SVG, three.js'ten bağımsız): tıklanan yüzeyin birim yönünü dizi olarak verir
     this.cube = cubeContainer
       ? new ViewCube(cubeContainer, this.camera,
-        (dir) => this.orientTo(dir, { fit: false }),
+        (d) => this.orientTo(new THREE.Vector3(d[0], d[1], d[2]), { fit: false }),
         (dx, dy) => this.orbitBy(dx, dy))
       : null;
 
@@ -200,7 +201,6 @@ export class Viewer {
     this.enclosureMaterial.color.set(cssVar('--enclosure') || '#a9bccf');
     this.enclosureEdgeMaterial.color.set(cssVar('--enclosure-edge') || '#4a5866');
     this.trailMaterial.color.set(cssVar('--enclosure-edge') || '#4a5866');
-    this.cube?.applyTheme();
   }
 
   /** Tema değişti (sistem tercihi ya da uygulamadaki seçim): renkler belirteçlerden yeniden okunur */
