@@ -123,8 +123,12 @@ export function lidTubeDraft(lidT, tubeLen, ruleMin) {
   return Math.max(IM_BOSS_DRAFT, injectionDraft(lidT + Math.max(0, tubeLen || 0), lidT, ruleMin));
 }
 
-/** Standart parmak freze çapları (mm): takım önerileri bunlardan birine aşağı yuvarlanır */
-export const STD_CUTTERS = [1, 1.5, 2, 2.5, 3, 4, 5, 6];
+/**
+ * Standart parmak freze çapları (mm): takım önerileri bunlardan birine yuvarlanır. Ø8, Ø10, Ø12 (V2.11): yaygın katalog çapları
+ * (V; üretici kataloglarının sabit serisi, norm metniyle doğrulanmadı); Ø6'nın 4 × D'yi aştığı 24–48 mm'lik kutu ceplerine öneri.
+ * Üst sınır Anında aramanın freze sınırıyla aynı (dfm/instant.js validToolDefault ≤ 12)
+ */
+export const STD_CUTTERS = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12];
 /** d mm'yi aşmayan en büyük standart freze çapı (yoksa null) */
 export const stdCutterAtMost = (d) => [...STD_CUTTERS].reverse().find((c) => c <= d + 1e-9) ?? null;
 

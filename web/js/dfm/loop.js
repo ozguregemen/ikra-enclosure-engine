@@ -176,8 +176,15 @@ function optionsKey(o) {
     toolDiameter: o.toolDiameter ?? null,
     // Kaydırma payı (V2.10): kavite o kenarda uzar
     insertRoom: o.insertRoom && Object.keys(o.insertRoom).length ? o.insertRoom : null,
+    // Kenar payı ve senaryo kullanımı (V2.11): kavite o kenarda uzar; usageAll bütün portların varsayılan kullanımını değiştirir
+    sideRoom: o.sideRoom && Object.keys(o.sideRoom).length ? o.sideRoom : null,
+    usageAll: o.usageAll ?? null,
     // O-ring malzemesi en yüksek çalışma sıcaklığına göre seçilir (oring.js)
     tempMax: o.tempMax ?? null,
+    // Isı yükü (V2.11, IP-THERMAL): iç sıcaklık artışı
+    heatW: o.heatW ?? null,
+    // RF geçirgen kapak önerisi (V2.11, RF-METAL-BODY düzeltmesi)
+    rfLid: o.rfLid?.id ?? null,
   };
   const tb = o.toolbox || {};
   const big = [idOf(o.fasteners), ...['types', 'inserts', 'washers', 'nuts', 'standoffs', 'panel', 'materials'].map((k) => listKey(tb[k])), idOf(tb.model), idOf(o.orings), idOf(o.plugs)].join('|');

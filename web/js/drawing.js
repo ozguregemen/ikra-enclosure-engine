@@ -9,6 +9,7 @@
 import { matchPreferred as matchPref } from './bom.js';
 import { assemblyLift, assemblyMove } from './assembly.js';
 import { insertNote } from './insertpath.js';
+import { glandNote } from './ipport.js';
 
 const JSPDF_URL ='https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';
 const SVG2PDF_URL = 'https://cdn.jsdelivr.net/npm/svg2pdf.js@2.9.0/dist/svg2pdf.umd.min.js';
@@ -554,7 +555,7 @@ function baseSheet(ctx) {
     const [px, py] = pt.toPaper([c.x, c.y, 0]);
     centerMark(out, px, py, (c.holeD / 2) * s);
     balloon(out, px, py, px + (px < (pt.x0 + pt.x1) / 2 ? 6 : -6), py - 5, `C${i + 1}`);
-    holeRows.push([`C${i + 1}`, d2(c.x - datum[0]), d2(c.y - datum[1]), `Ø${d2(c.holeD)}`, d2(c.depth), `köşe boss Ø${d1(c.od)}`]);
+    holeRows.push([`C${i + 1}`, d2(c.x - datum[0]), d2(c.y - datum[1]), `Ø${d2(c.holeD)}`, d2(c.depth), `${c.edge ? 'kenar' : 'köşe'} boss Ø${d1(c.od)}`]);
   });
 
   // Montaj delikleri (kulak / taban) — üst görünüşte merkez işareti + balon
@@ -850,9 +851,11 @@ function assemblySheet(ctx, sheetNo = 3) {
   let y = table(out, 194, 24, 'PARÇA LİSTESİ', cols, tRows) + 8;
   const tq = (d.bom || []).find((l) => l.startsWith('Sıkma torku'));
   const ins = insertNote(d.ports || []);
+  const gln = glandNote(d.ports || []);
   const n = [
     explodeNote(d, e),
     ...(ins ? [ins] : []),
+    ...(gln ? [gln] : []),
     'Bağlantı elemanları basitleştirilmiş gösterilir (diş ve tahrik izi yok); ölçüler standart tablolardandır.',
   ];
   if (tq) n.push(tq);

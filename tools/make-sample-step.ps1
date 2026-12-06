@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
   Ikra icin ornek PCB montajlari uretir (STEP AP214): kart + kutu geometrili bilesenler.
-  Kartlar: ornek-kart (60 x 40), arduino-uno-r3, raspberry-pi-4b, esp32-devkitc, nucleo-64.
+  Kartlar: ornek-kart (60 x 40), arduino-uno-r3, raspberry-pi-4b, esp32-devkitc, nucleo-64; korpus dogrulamasi icin
+  gorulmemis kartlar: pico-w, beaglebone-black, olimex-esp32-evb, jetson-nano.
   Kart dis olculeri, montaj delikleri ve konnektor konumlari ureticilerin mekanik cizimlerinden alinmistir
   (her kartin aciklamasinda kaynak); bilesenler kutu olarak basitlestirilmistir, yuksekliklerin bir kismi yaklasiktir.
   Gercek bir ECAD ciktisi yerine gecmez; analiz ve demo icindir.
@@ -334,6 +335,123 @@ $boards['nucleo-64'] = @{ title = 'STM32 Nucleo-64 (MB1136)'; parts = {
     Add-Part 'Button_USER_Blue' @(B @(23.5, 50.1, $t) @(30.0, 56.5, ($t + 5.0)) $blue)
     Add-Part 'Button_RESET_Black' @(B @(40.0, 50.1, $t) @(46.5, 56.5, ($t + 5.0)) $black)
     Add-Part 'STM32F401RE_LQFP64' @(B @(26.5, 18.4, $t) @(38.5, 30.4, ($t + 1.6)) $black)
+} }
+
+# ---------------------------------------------------------------------------
+# Gorulmemis kartlar (V2.11 korpus dogrulamasi). Parca adlari ureticinin belgesindeki etiket ya da BOM degeridir
+# (referans + etiket); tespit kurallarina gore secilmedi. Parcalar referansa gore sirali yazilir.
+
+# Raspberry Pi Pico W. "Raspberry Pi Pico W Datasheet" (RP-008312-DS-2): kart 51 x 21 x 1, 4 x O2,1 delik (2; 4,8),
+# (2; 16,2), (49; 4,8), (49; 16,2) (Sekil 3); mikro-USB ust kenardan 1,3 tasar. Bilesen konumlari Ek C Sekil 14
+# (bilesen yerlesimi) cizimden olcekle (+-0,2): J1 7,5 genis, SW1 BOOTSEL, U1 RP2040 7 x 7 x 0,9 (QFN-56), SH1 kablosuz
+# kalkani (altinda U19 CYW43439). Anten kartin alt kenarinda bakir izdir, ayri parca yoktur (veri sayfasi: anten
+# bolgesine malzeme girmemeli). Pin basliklari lehimli degil (Pico W). Yukseklikler YAKLASIK: J1 2,9, SW1 2,5, SH1 1,5.
+$boards['pico-w'] = @{ title = 'Raspberry Pi Pico W'; parts = {
+    $t = 1.0
+    $pcb = B @(0, 0, 0) @(51, 21, $t) $green
+    $pcb.holes = @(
+        @{ x = 2; y = 4.8; r = 1.05 }, @{ x = 2; y = 16.2; r = 1.05 },
+        @{ x = 49; y = 4.8; r = 1.05 }, @{ x = 49; y = 16.2; r = 1.05 }
+    )
+    Add-Part 'PICO_W_PCB' @($pcb)
+    Add-Part 'J1_micro_USB_port' @(B @(-1.3, 6.74, $t) @(4.64, 14.26, ($t + 2.9)) $metal)
+    Add-Part 'SH1_U19_CYW43439' @(B @(33.49, 4.42, $t) @(43.07, 16.64, ($t + 1.5)) $metal)
+    Add-Part 'SW1_BOOTSEL_button' @(B @(9.79, 5.27, $t) @(14.18, 8.72, ($t + 2.5)) $white)
+    Add-Part 'U1_RP2040' @(B @(20.52, 7.04, $t) @(27.52, 14.02, ($t + 0.9)) $black)
+} }
+
+# BeagleBone Black (Rev C). BeagleBoard.org BeagleBone Black SRM (docs.beagleboard.io, mekanik bolum Sekil 486-488):
+# kart 86,36 x 54,61 x 1,57 (kose yuvarlatmalari dikdortgenlestirildi), 4 delik (14,605; 3,175), (14,605; 51,435),
+# (80,645; 6,35), (80,645; 48,26); delik capi O3,2 YAKLASIK. X RJ45 ucundan, Y P9 kenarindan. Konnektor govdeleri
+# cizimdeki olculerden. Adlar SRM Sekil 430 ("Connectors, LEDs and Switches") aciklamasindaki etiketler; P8/P9 icin
+# ozellik tablosundaki "Expansion Connectors". Yukseklikler YAKLASIK: DC 11, Ethernet 13,5, USB Host 7, basliklar 8,5
+# (alt uclar 1,5), butonlar 3,5; alt yuzde USB Client (mini-USB) 4, microHDMI 3,2, microSD 1,9.
+$boards['beaglebone-black'] = @{ title = 'BeagleBone Black'; parts = {
+    $t = 1.57
+    $pcb = B @(0, 0, 0) @(86.36, 54.61, $t) $black
+    $pcb.holes = @(
+        @{ x = 14.605; y = 3.175; r = 1.6 }, @{ x = 14.605; y = 51.435; r = 1.6 },
+        @{ x = 80.645; y = 6.35; r = 1.6 }, @{ x = 80.645; y = 48.26; r = 1.6 }
+    )
+    Add-Part 'BEAGLEBONE_BLACK_PCB' @($pcb)
+    Add-Part 'J1_Serial_Debug' @(B @(41.3, 6.3, $t) @(56.6, 8.9, ($t + 8.5)) $black)
+    Add-Part 'P1_DC_Power' @(B @(-2.49, 4.92, $t) @(12.20, 14.09, ($t + 11.0)) $black)
+    Add-Part 'P10_microSD_slot' @(B @(71.0, 30.36, -1.9) @(86.36, 45.05, 0) $metal)
+    Add-Part 'P3_USB_Host' @(B @(72.37, 10.26, $t) @(86.36, 23.38, ($t + 7.0)) $metal)
+    Add-Part 'P4_USB_Client' @(B @(0, 40.26, -4.0) @(6.5, 47.97, 0) $metal)
+    Add-Part 'P5_10-100_Ethernet' @(B @(-2.61, 21.86, $t) @(19.25, 37.77, ($t + 13.5)) $metal)
+    Add-Part 'P6_microHDMI_connector' @(B @(79.6, 21.86, -3.2) @(86.36, 28.35, 0) $metal)
+    Add-Part 'P8_Expansion_Connector' @((B @(18.46, 48.88, $t) @(76.87, 53.98, ($t + 8.5)) $black), (B @(19.0, 50.2, -1.5) @(76.3, 52.7, 0) $gold))
+    Add-Part 'P9_Expansion_Connector' @((B @(18.46, 0.61, $t) @(76.87, 5.71, ($t + 8.5)) $black), (B @(19.0, 1.9, -1.5) @(76.3, 4.4, 0) $gold))
+    Add-Part 'S1_Reset_Button' @(B @(5.2, 49.9, $t) @(10.7, 52.9, ($t + 3.5)) $gray)
+    Add-Part 'S2_BOOT_switch' @(B @(72.9, 41.65, $t) @(78.4, 44.7, ($t + 3.5)) $gray)
+    Add-Part 'S3_Power_Button' @(B @(5.2, 40.4, $t) @(10.7, 43.4, ($t + 3.5)) $gray)
+} }
+
+# Olimex ESP32-EVB (Rev L). Uretici KiCad tasarim dosyasi (GitHub OLIMEX/ESP32-EVB, ESP32-EVB_Rev_L): kart
+# 75,184 x 74,676 (sol ustteki anten oyugu 19,56 x 6,10 ve alttaki mikro-USB centigi dikdortgenlestirildi), 3 x O3,3
+# delik (MH1-MH3). Govdeler ayak izlerinin serigrafi/fab cercevelerinden (X = kx - 69,596, Y = 141,732 - ky). Adlar
+# referans + BOM degeri; takilmayan EXT1 ve PWR2 (NA) modellenmedi. Kalinlik 1,6 ve yukseklikler YAKLASIK: role 15,3,
+# LAN 13,5, klemens 10 (DG306) ve 8,5 (3,5 mm), DC jak 11, UEXT 9, IR LED 8,6, IR alici 7, pil konnektoru 6,
+# microSD 1,9, mikro-USB 2,6; buton 2,5 (ayak izi adi T1107A 6x3,8x2,5). Modul ESP32-WROOM-32E 18 x 25,5 x 3,1
+# (Espressif veri sayfasi); anten kismi (son 6,19 mm) yalniz modul PCB'si (0,8).
+$boards['olimex-esp32-evb'] = @{ title = 'Olimex ESP32-EVB'; parts = {
+    $t = 1.6
+    $pcb = B @(0, 0, 0) @(75.184, 74.676, $t) $green
+    $pcb.holes = @(
+        @{ x = 71.374; y = 71.374; r = 1.65 }, @{ x = 71.374; y = 3.81; r = 1.65 }, @{ x = 3.81; y = 3.81; r = 1.65 }
+    )
+    Add-Part 'OLIMEX_ESP32_EVB_PCB' @($pcb)
+    Add-Part 'BAT1_DW02R' @(B @(68.444, 7.352, $t) @(74.754, 13.432, ($t + 6.0)) $white)
+    Add-Part 'BUT1_T1107A_6x3.8x2.5MM' @(B @(2.684, 42.472, $t) @(8.484, 46.672, ($t + 2.5)) $gray)
+    Add-Part 'CAN1_TB3-3.5MM_HD-351_3P' @(B @(66.604, 25.662, $t) @(74.204, 36.162, ($t + 8.5)) $teal)
+    Add-Part 'CON1_DG306-5.0-3P' @(B @(65.814, 37.432, $t) @(75.094, 52.432, ($t + 10.0)) $teal)
+    Add-Part 'CON2_DG306-5.0-3P' @(B @(65.814, 52.432, $t) @(75.094, 67.432, ($t + 10.0)) $teal)
+    Add-Part 'LAN1_RJLBC-060TC1_LPJ4013EDNL' @(B @(23.004, 52.372, $t) @(41.004, 74.372, ($t + 13.5)) $metal)
+    Add-Part 'LED3_LED-IR333-A-5mm' @(B @(7.114, 6.652, $t) @(10.864, 12.152, ($t + 8.6)) $blue)
+    Add-Part 'MICRO_SD1_TFC-WXCP11-08-LF' @(B @(1.014, 23.792, $t) @(12.814, 36.142, ($t + 1.9)) $metal)
+    Add-Part 'PWR1_PWRJ-2mm_YDJ-1134' @(B @(61.344, 14.812, $t) @(74.844, 23.862, ($t + 11.0)) $black)
+    Add-Part 'REL1_RAS-0515_SUNHOLD' @(B @(46.284, 41.472, $t) @(65.484, 57.072, ($t + 15.3)) $blue)
+    Add-Part 'REL2_RAS-0515_SUNHOLD' @(B @(46.284, 58.752, $t) @(65.484, 74.352, ($t + 15.3)) $blue)
+    Add-Part 'RST1_T1107A_6x3.8x2.5MM' @(B @(2.684, 36.632, $t) @(8.484, 40.832, ($t + 2.5)) $gray)
+    Add-Part 'U3_ESP32-WROOM-32E-N4' @((B @(1.414, 49.176, $t) @(19.414, 68.486, ($t + 3.1)) $metal), (B @(1.414, 68.486, $t) @(19.414, 74.676, ($t + 0.8)) $black))
+    Add-Part 'U7_VS1838B' @(B @(3.664, 14.832, $t) @(12.414, 22.082, ($t + 7.0)) $black)
+    Add-Part 'UEXT1_BH10S_B-D-02x5-LF' @(B @(21.664, 8.302, $t) @(41.934, 17.352, ($t + 9.0)) $black)
+    Add-Part 'USB-UART1_MISB-SWMM-5B-LF' @(B @(59.704, -0.068, $t) @(67.104, 7.052, ($t + 2.6)) $metal)
+} }
+
+# NVIDIA Jetson Nano Developer Kit (B01: tasiyici P3449 + modul P3448). Kart 100 x 79 (Farnell veri sayfasi 3799946:
+# kit 100 x 79 x 30,21). Delikler 4 x O2,75 NPTH, 86 x 58 desen; I/O kenarindan 17, sol kenardan 4 (NVIDIA Developer
+# Forums "Jetson Nano Dev kit mounting holes?" 2023, P3449 PCB cizimi). Konnektor konumlari NVIDIA "Jetson Nano Developer
+# Kit User Guide" (DA_09402_003) ust ve on gorunus cizimlerinden olcekle (+-2 mm, YAKLASIK); adlar kilavuzdaki etiketler.
+# Govde olculeri tipik parcalardan YAKLASIK: DC jak 9 x 14 x 11, HDMI+DP yigini 17 x 16 x 14,5, USB 3.0 cift yigin
+# 14,5 x 17,5 x 15,6, RJ45 16 x 21,3 x 13,5, mikro-USB 7,5 x 5 x 2,8, pin basliklari 8,5, SODIMM soketi 8. Kalinlik 1,6
+# ve modul + sogutucu yigini (ust yuzey Z 28,7; alt uclarla kit yuksekligi 30,21'e yakin) YAKLASIK. J18 (M.2, modulun
+# altinda) ve DS3 (LED) modellenmedi.
+$boards['jetson-nano'] = @{ title = 'NVIDIA Jetson Nano Developer Kit'; parts = {
+    $t = 1.6
+    $pcb = B @(0, 0, 0) @(100, 79, $t) $green
+    $pcb.holes = @(
+        @{ x = 4; y = 17; r = 1.375 }, @{ x = 90; y = 17; r = 1.375 },
+        @{ x = 4; y = 75; r = 1.375 }, @{ x = 90; y = 75; r = 1.375 }
+    )
+    Add-Part 'P3449_CARRIER_BOARD_PCB' @($pcb)
+    Add-Part 'J13_Camera_Connector' @(B @(2.0, 37.4, $t) @(7.5, 56.9, ($t + 5.5)) $white)
+    Add-Part 'J15_Fan_Header' @(B @(72.7, 24.5, $t) @(82.1, 29.1, ($t + 7.0)) $white)
+    Add-Part 'J2_SODIMM_Connector' @(B @(12.1, 29.5, $t) @(84.3, 36.6, ($t + 8.0)) $black)
+    Add-Part 'J25_Power_Jack' @(B @(1.5, 0, $t) @(10.5, 14.0, ($t + 11.0)) $black)
+    Add-Part 'J28_Micro_B_USB' @(B @(83.75, -1.0, $t) @(91.25, 4.0, ($t + 2.8)) $metal)
+    Add-Part 'J32_USB_3.0_Type_A_stacked' @(B @(32.95, -0.7, $t) @(47.45, 16.8, ($t + 15.6)) $metal)
+    Add-Part 'J33_USB_3.0_Type_A_stacked' @(B @(50.35, -0.7, $t) @(64.85, 16.8, ($t + 15.6)) $metal)
+    Add-Part 'J38_POE_Power_over_Ethernet' @(B @(93.3, 72.2, $t) @(98.4, 77.3, ($t + 8.5)) $black)
+    Add-Part 'J40_Button_Header' @(B @(0.58, 60.3, $t) @(5.66, 70.46, ($t + 8.5)) $black)
+    Add-Part 'J41_Expansion_Header' @((B @(86.5, 20.8, $t) @(91.58, 71.6, ($t + 8.5)) $black), (B @(87.0, 21.3, -1.5) @(91.1, 71.1, 0) $gold))
+    Add-Part 'J43_Ethernet_Jack' @(B @(66.3, -0.7, $t) @(82.3, 20.6, ($t + 13.5)) $metal)
+    Add-Part 'J44_Serial_Port_Header' @(B @(8.9, 62.8, $t) @(11.44, 78.04, ($t + 8.5)) $black)
+    Add-Part 'J48_Power_Jack_USB_Power_Select_Jumper' @(B @(1.3, 30.9, $t) @(6.38, 33.44, ($t + 8.5)) $black)
+    Add-Part 'J501_microSD_card_slot' @(B @(47.0, 64.0, ($t + 6.1)) @(59.0, 78.5, ($t + 8.0)) $metal)
+    Add-Part 'J6_HDMI_Type_A_and_DP_stacked' @(B @(12.9, -0.7, $t) @(29.9, 15.3, ($t + 14.5)) $metal)
+    Add-Part 'Jetson_Nano_module_P3448-0000_with_heatsink' @(B @(13.2, 33.5, ($t + 8.0)) @(82.8, 78.5, 28.7) $gray)
 } }
 
 $targets = if ($Board -eq 'all') { @($boards.Keys) } else { @($Board) }

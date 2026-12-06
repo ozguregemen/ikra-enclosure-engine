@@ -44,6 +44,14 @@ export function planEdgeHold(ctx) {
   }
   for (const s of ctx.standoffs || []) below.push({ box: cyl(s.x, s.y, s.insert?.kind === 'standoff' ? s.insert.sw * 1.155 : s.od, s.z0, b.bottom), name: 'standoff' });
   for (const c of ctx.cornerBosses || []) {
+    if (c.edge && c.block) {
+      // Kenar boss'u (V2.11): silindir + duvara uzanan blok, işlemsiz (içbükey radyüs yok)
+      const r = c.od / 2;
+      const bx = { min: [Math.min(c.block.min[0], c.x - r), Math.min(c.block.min[1], c.y - r), c.z0], max: [Math.max(c.block.max[0], c.x + r), Math.max(c.block.max[1], c.y + r), c.z1] };
+      below.push({ box: bx, name: 'kenar boss' });
+      above.push({ box: bx, name: 'kenar boss' });
+      continue;
+    }
     // Boss + duvar köşesi + boss–duvar içbükey radyüsü (GEO-CORNER-CONCAVE): radyüs duvar boyunca kavite köşesinden
     // cornerReach kadar uzanır (design.js; kapak dili ucuyla aynı bağıntı). Kutu köşeden iki duvar boyunca bu kadar büyür.
     const [wx, wy] = c.wall;

@@ -4,12 +4,29 @@
  * Kaynaklar docs/KAYNAKLAR.md'de: USB-IF fiş zarfı, Parker yüz contası [M1] (iç köşe radyüsü ≥ 3 × kesit),
  * kanal ile vida deliği arası ≥ 0,5 × d (V), sızdırmazlık pulu ölçüleri (V).
  */
+import { isInternalConnectorName, CABLE_NAME_RE } from './ports.js';
 
-/** Sızdırmazlık yolları: IP67 panel parçası, kablo rakoru, vidalı kapak, açık */
-export const SEAL_PATHS = Object.freeze(['panel', 'gland', 'cover', 'open']);
+/** Sızdırmazlık yolları: kapak açılarak (duvar tam), IP67 panel parçası, kablo rakoru, vidalı kapak, açık */
+export const SEAL_PATHS = Object.freeze(['lid', 'panel', 'gland', 'cover', 'open']);
 export const SEAL_PATH_LABEL = Object.freeze({
-  panel: 'Panel parçası (IP67)', gland: 'Kablo rakoru', cover: 'Vidalı kapak', open: 'Açık (sızdırmaz değil)',
+  lid: 'Kapak açılarak', panel: 'Panel parçası (IP67)', gland: 'Kablo rakoru', cover: 'Vidalı kapak', open: 'Açık (sızdırmaz değil)',
 });
+
+/**
+ * Port kullanımı (V2.11, spec 2026-12-05-ip-port-usage §4.1): IP seviyesi seçiliyken her port için seçilir; sızdırmazlık
+ * yolu kullanımdan çıkar. none: duvar tam, konnektör içeride; service: kapak açılarak bağlanır (yol 'lid'); cable: kalıcı
+ * kablo rakordan (gland); field: sahada tak-çıkar IP67 panel parçası (panel); access: dışarıdan, O-ring'li vidalı kapak
+ * (cover); open: açık, IP yok. Saklama portOverrides[key].usage.
+ */
+export const USAGES = Object.freeze(['none', 'service', 'cable', 'field', 'access', 'open']);
+export const USAGE_LABEL = Object.freeze({
+  none: 'Kullanılmıyor', service: 'Servis (kapak açılarak)', cable: 'Kalıcı kablo', field: 'Sahada tak-çıkar',
+  access: 'Dışarıdan servis', open: 'Açık (IP yok)',
+});
+export const USAGE_PATH = Object.freeze({ none: null, service: 'lid', cable: 'gland', field: 'panel', access: 'cover', open: 'open' });
+/** Eski projelerdeki yol alanı (seal, V2.9–V2.10) → kullanım */
+const LEGACY_USAGE = Object.freeze({ panel: 'field', gland: 'cable', cover: 'access', open: 'open' });
+const hasOwn = (o, k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
 /** Sızdırmazlık pulu dış çapı: ISO 7089 d2 (vekil ölçü, V); kalınlık 1,0 mm (V) */
 export const SEAL_WASHER_D2 = Object.freeze({ M2: 5, 'M2.5': 6, M3: 7, M4: 9, M5: 10 });
 const SEAL_WASHER_S = 1.0;
@@ -19,51 +36,196 @@ const DIODE_RE = /^D_SM[ABC](_|$)/i;
 const SMA_RE = /(^|[^a-z0-9])(rp-?)?sma([^a-z]|$)/i;
 const RPSMA_RE = /(^|[^a-z0-9])rp-?sma([^a-z]|$)/i;
 const RF_RE = new RegExp(`${SMA_RE.source}|bnc|(^|[^a-z0-9])m12([^0-9]|$)`, 'i');
-const CABLE_RE = /terminal|phoenix|jst|molex|xt-?30|xt-?60/i;
+const CABLE_RE = CABLE_NAME_RE;
 const XT_RE = /xt-?(30|60)/i;
+// Konnektör aileleri (sırayla denenir; ilk eşleşen kazanır). Kimlikler rules/plugs.json satırlarının kimlikleridir.
+// Arayüz adı alt türden önce (V2.11, görülmemiş kartlar): "Type A/C/D" HDMI'de de alt türdür (HDMI 1.4: A standart, C mini,
+// D mikro), USB-A/C sanılmaz. Alt tür ve arayüz adı iki sırada da yazılır ("Micro USB", "USB Micro-B", "Micro-B USB")
+const FAMILY_RES = [
+  ['dc', /dc[_-]?(barrel|jack|power)|barrel[_-]?jack|power[_-]?jack/i],
+  ['micro-hdmi', /micro[_-]?hdmi|hdmi[_-]?(type[_-]?)?(micro|d)([^a-z]|$)/i],
+  ['hdmi', /hdmi/i],
+  ['usb-c', /type[_-]?c([^a-z]|$)|usb[_-]?c([^a-z]|$)/i],
+  ['micro-b', /micro[_-]?(b[_-]?)?usb|usb[_-]?micro/i],
+  ['mini-b', /mini[_-]?(b[_-]?)?usb|usb[_-]?mini/i],
+  ['usb-a', /usb[_-]?a([^a-z]|$)|type[_-]?a([^a-z]|$)/i],
+  ['usb-b', /usb[_-]?b([^a-z]|$)|type[_-]?b([^a-z]|$)/i],
+  ['rj45', /rj-?45|8p8c|ethernet/i],
+  ['audio', /audio|3[._]5[_-]?mm|trrs|phone[_-]?jack/i],
+  ['sd', /micro[_-]?sd|sd[_-]?card|tf[_-]?card/i],
+];
+/** Güç girişi sayılan USB cihaz portları, öncelik sırasıyla (spec §4.2) */
+const POWER_USB = ['usb-c', 'micro-b', 'mini-b', 'usb-b'];
 
-/** Varsayılan yol bileşen adından: RF → panel, kabloyla bağlanan → rakor, diğerleri → kapak */
-export function defaultSealPath(name) {
+/**
+ * Konnektör ailesi bileşen adından: 'rf' (SMA, RP-SMA, BNC, M12), 'terminal' (klemens, JST, Molex, XT), 'dc', 'usb-c',
+ * 'micro-b', 'mini-b', 'usb-a', 'usb-b', 'rj45', 'micro-hdmi', 'hdmi', 'audio', 'sd'; konnektör değilse null (SMx diyot
+ * kılıfı, LED, pin başlığı, anten…). İç ara bağlantının (pin başlığı, köprü, kart-kart… ports.js) dış fiş ailesi yoktur.
+ */
+export function connectorFamily(name) {
   const n = String(name || '');
-  if (DIODE_RE.test(n)) return 'cover';
-  if (RF_RE.test(n)) return 'panel';
-  if (CABLE_RE.test(n)) return 'gland';
-  return 'cover';
+  if (!n || DIODE_RE.test(n) || isInternalConnectorName(n)) return null;
+  if (RF_RE.test(n)) return 'rf';
+  if (CABLE_RE.test(n)) return 'terminal';
+  for (const [id, re] of FAMILY_RES) if (re.test(n)) return id;
+  return null;
 }
 
-/** Portun yolu: kullanıcının seçimi (portOverrides, anahtar partId|kenar) geçerliyse o, yoksa varsayılan */
-export function sealPathOf(port, overrides) {
-  const s = overrides?.get?.(port.key)?.seal;
-  return SEAL_PATHS.includes(s) ? s : defaultSealPath(port.name);
+const idLess = (a, b) => (typeof a === 'number' && typeof b === 'number' ? a < b : String(a) < String(b));
+const lowestId = (list) => (list.length ? list.reduce((a, q) => (idLess(q.id, a.id) ? q : a)).id : null);
+
+/**
+ * Kartın güç girişi (spec §4.2, en çok bir port): DC jak (en küçük kimlik); DC jak yoksa ve kablo ucu (klemens) varsa
+ * yok (güç kablo ucundan); ikisi de yoksa ilk USB cihaz portu (USB-C > mikro-B > mini-B > USB-B, ailede en küçük kimlik).
+ */
+export function powerPartId(parts) {
+  const fam = (parts || []).filter((p) => p && !p.isBoard).map((p) => ({ id: p.id, f: connectorFamily(p.name) })).filter((q) => q.f);
+  const dc = fam.filter((q) => q.f === 'dc');
+  if (dc.length) return lowestId(dc);
+  if (fam.some((q) => q.f === 'terminal')) return null;
+  for (const f of POWER_USB) {
+    const l = fam.filter((q) => q.f === f);
+    if (l.length) return lowestId(l);
+  }
+  return null;
+}
+
+/** Varsayılan kullanım (kullanıcı seçmediyse): RF → field, kablo ucu → cable, güç portu → cable, diğerleri → none */
+export function defaultUsage(name, partId, powerId) {
+  const f = connectorFamily(name);
+  if (f === 'rf') return 'field';
+  if (f === 'terminal') return 'cable';
+  if (partId != null && powerId != null && String(partId) === String(powerId)) return 'cable';
+  return 'none';
+}
+
+/**
+ * Portun kullanımı: kullanıcının seçimi (usage) > kapatılmış port (enabled: false → none; V2.9'da kapalı portun yolu yok
+ * sayılırdı, eski proje aynı geometriyi vermeli) > eski yol alanı (seal) > elle eklenen port (add → access; kullanıcı
+ * açıklık istedi) > senaryo (ctx.usageAll) > varsayılan. auto: varsayılan mı. port: { key, name, partId };
+ * ctx: { powerId, usageAll }.
+ */
+export function usageOf(port, overrides, ctx = {}) {
+  const ov = overrides?.get?.(port.key);
+  if (ov && USAGES.includes(ov.usage)) return { usage: ov.usage, auto: false };
+  if (ov?.enabled === false) return { usage: 'none', auto: false };
+  if (ov && hasOwn(LEGACY_USAGE, ov.seal)) return { usage: LEGACY_USAGE[ov.seal], auto: false };
+  if (ov?.add) return { usage: 'access', auto: false };
+  if (USAGES.includes(ctx?.usageAll)) return { usage: ctx.usageAll, auto: false };
+  return { usage: defaultUsage(port.name, port.partId, ctx?.powerId ?? null), auto: true };
+}
+
+/** Kullanımı kullanıcı mı belirledi (anlık DFM yalnız varsayılan kullanımı değiştirebilir; spec §4.5) */
+export function isUserUsage(ov, usageAll) {
+  if (USAGES.includes(usageAll)) return true;
+  if (!ov) return false;
+  return USAGES.includes(ov.usage) || hasOwn(LEGACY_USAGE, ov.seal) || ov.enabled === false || !!ov.add;
+}
+
+/** Port satırındaki kullanım seçenekleri: etiket, varsayılan işareti ve seçilemeyen/eksik veri notu */
+export function usageChoices({ name, partId, powerId } = {}) {
+  const def = defaultUsage(name, partId, powerId);
+  const noPanel = !panelTypeFor(name, 'panel');
+  return USAGES.map((id) => ({
+    id, label: USAGE_LABEL[id], isDefault: id === def,
+    note: id === 'field' && noPanel ? 'bu aile için IP67 panel parçası yok; panel deliğini girin'
+      : id === 'open' ? 'kutu bu portta sızdırmaz olmaz (IP-PORT-SEAL)' : '',
+  }));
 }
 
 /** Yolun kütüphane parçası: panel → IP67 SMA / RP-SMA (diğer konnektörlerde yok), rakor → M12 (XT güç konnektöründe M16) */
-export function panelTypeFor(name, path) {
+export function panelTypeFor(name, path, cableD = null, glandType = null) {
   const n = String(name || '');
-  if (path === 'gland') return { type: 'gland', size: XT_RE.test(n) ? 'M16' : 'M12' };
+  if (path === 'gland') {
+    // XT güç kablosu M16 (bugünkü); diğerlerinde kablo çapını (bilinmiyorsa 5 mm, V) sıkan en küçük rakor, uymazsa en büyüğü
+    if (XT_RE.test(n)) return { type: 'gland', size: 'M16' };
+    const sizes = glandSizes(glandType);
+    const size = glandSizeFor(cableD ?? 5, glandType) ?? (sizes.length ? sizes[sizes.length - 1][0] : 'M12');
+    return { type: 'gland', size };
+  }
   if (path !== 'panel' || DIODE_RE.test(n)) return null;
   if (RPSMA_RE.test(n)) return { type: 'rpsma-bh-ip67' };
   if (SMA_RE.test(n)) return { type: 'sma-bh-ip67' };
   return null;
 }
 
+// Kablo rakoru ölçüleri (toolbox/panel-parts.json "gland" ile aynı; sıkma aralıkları Lapp SKINTOP ST-M): toolbox yokken yedek
+const GLAND_DEFAULT_SIZES = Object.freeze({
+  M12: Object.freeze({ hole: 12.5, af: 15, inner: 7, clamp: Object.freeze([3.5, 7]) }),
+  M16: Object.freeze({ hole: 16.5, af: 19, inner: 7, clamp: Object.freeze([4.5, 10]) }),
+  M20: Object.freeze({ hole: 20.5, af: 24, inner: 8, clamp: Object.freeze([7, 13]) }),
+  M25: Object.freeze({ hole: 25.5, af: 29, inner: 9, clamp: Object.freeze([9, 17]) }),
+});
+/** Kalabalık kenarda komşu rakorlar arası en az boşluk: anahtar ağzı köşe ölçüsü + bu pay (mm, V; spec §4.4) */
+export const GLAND_GAP = 3;
+/** Kalabalık kenarda eksenden kayan rakorun kablosu için fiş bölgesine eklenen bükme payı (mm, V; spec §4.4) */
+export const PLUG_BEND = 10;
+export const GLAND_NOTE = 'Kablo önce rakordan geçirilir, fiş sonra takılır (sahada takılan fiş) ya da bölünebilen kablo girişi kullanılır.';
+
+/** Rakor ölçüleri delik çapına göre küçükten büyüğe: [[ölçü, { hole, af, inner, clamp, e }], …]; e = anahtar ağzı köşe
+ * ölçüsü (af · 2/√3). Tipte ölçü yoksa yedek tablo. */
+export function glandSizes(glandType) {
+  const src = glandType?.sizes && Object.keys(glandType.sizes).length ? glandType.sizes : GLAND_DEFAULT_SIZES;
+  return Object.entries(src).filter(([, z]) => Array.isArray(z?.clamp) && z.clamp.length === 2)
+    .map(([s, z]) => [s, { ...z, e: z.af ? (z.af * 2) / Math.sqrt(3) : (Number(z.hole) || 0) + 3 }])
+    .sort((a, b) => (Number(a[1].hole) || 0) - (Number(b[1].hole) || 0));
+}
+
+/** Sıkma aralığı kablo dış çapını içeren en küçük rakor ölçüsü (spec §4.4); hiçbiri içermiyorsa ya da çap yoksa null */
+export function glandSizeFor(cableD, glandType) {
+  const d = Number(cableD);
+  if (!(d > 0)) return null;
+  const hit = glandSizes(glandType).find(([, z]) => d >= z.clamp[0] - 1e-9 && d <= z.clamp[1] + 1e-9);
+  return hit ? hit[0] : null;
+}
+
+/** Fişi rakordan geçmeyen kalıcı kablo (port.glandThrough === false) varsa malzeme listesi ve montaj notu; yoksa null */
+export function glandNote(ports) {
+  return (ports || []).some((pt) => pt?.glandThrough === false) ? GLAND_NOTE : null;
+}
+
+/** Fiş bölgesi derinliği (spec §4.3): fiş boyu + kalıcı kabloda rakorun iç boyu + sahada tak-çıkarda panel parçasının iç
+ * boyu + kalabalık kenarda kalıcı kablonun bükme payı */
+export function plugZoneDepth({ len, usage, glandInner = 0, panelInner = 0, crowded = false }) {
+  return (Number(len) || 0) + (usage === 'cable' ? Number(glandInner) || 0 : 0) + (usage === 'field' ? Number(panelInner) || 0 : 0) +
+    (usage === 'cable' && crowded ? PLUG_BEND : 0);
+}
+
+// Fiş zarfı tablosu yokken genel yedek (plugs.json v2 generic ve grip_min ile aynı; varsayım, V)
+const PLUG_GENERIC = Object.freeze({ pad: 2, len: 30, cable_d: 5 });
+const PLUG_GRIP_MIN = 10;
+const posNum = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
+
 /**
- * Karşı fişin gövde zarfı: önce kullanıcının girdiği fiş ölçüsü (plugW × plugH), yoksa plugs.json tablosu.
- * reach: fişin kavranabileceği en büyük derinlik (satırın değeri, yoksa tablonun reach_max'ı, tablo yoksa 5 mm).
+ * Karşı fişin gövde zarfı (V2.11, spec §4.3): önce kullanıcının girdiği fiş ölçüsü (plugW × plugH; isteğe bağlı plugLen,
+ * cableD), sonra konnektör ailesinin plugs.json satırı (aile connectorFamily ile), yoksa genel yedek: konnektör kesiti
+ * (secW × secH) + kenar başına pad, len ve cable_d tablonun generic satırından (tablo yoksa koddaki sabitler).
+ * Dönüş { id, w, h, len, cable_d, reach, v, generic, source } ya da null (aile yok ve kesit bilinmiyor). reach: fişin
+ * kavranabileceği en büyük ön yüz derinliği = len − grip_min. v: zarf varsayım mı; generic: genel yedekten mi.
  */
-export function plugEnvelope(name, ov, plugs) {
-  const reach0 = Number.isFinite(plugs?.reach_max) ? plugs.reach_max : 5;
+export function plugEnvelope(name, ov, plugs, secW, secH) {
+  const gen = { ...PLUG_GENERIC, ...(plugs?.generic || {}) };
+  const grip = Number.isFinite(plugs?.grip_min) ? plugs.grip_min : PLUG_GRIP_MIN;
+  const out = (o) => ({ ...o, reach: Math.round((o.len - grip) * 100) / 100 });
   const w = Number(ov?.plugW);
   const h = Number(ov?.plugH);
-  if (w > 0 && h > 0) return { id: 'user', w, h, reach: reach0, source: 'kullanıcı' };
-  for (const t of plugs?.types || []) {
-    let re = null;
-    try { re = new RegExp(t.match, 'i'); } catch { re = null; }
-    if (re && re.test(String(name || ''))) {
-      return { id: t.id, w: t.w, h: t.h, reach: Number.isFinite(t.reach) ? t.reach : reach0, source: t.source || '' };
-    }
+  if (w > 0 && h > 0) {
+    return out({ id: 'user', w, h, len: posNum(ov?.plugLen) ?? gen.len, cable_d: posNum(ov?.cableD) ?? gen.cable_d, v: false, generic: false, source: 'kullanıcı' });
   }
-  return null;
+  // Kullanıcının fiş boyu ve kablo çapı, fiş kesiti girilmeden de aile satırını ve genel yedeği ezer (spec §4.3)
+  const uLen = posNum(ov?.plugLen);
+  const uCable = posNum(ov?.cableD);
+  const fam = connectorFamily(name);
+  const t = fam ? (plugs?.types || []).find((q) => q.id === fam) : null;
+  if (t) {
+    return out({ id: t.id, w: t.w, h: t.h, len: uLen ?? posNum(t.len) ?? gen.len, cable_d: uCable ?? t.cable_d ?? null, v: t.v !== false, generic: false, source: t.source || '' });
+  }
+  const sw = posNum(secW);
+  const sh = posNum(secH);
+  if (!sw || !sh) return null;
+  const r2 = (v) => Math.round(v * 100) / 100;
+  return out({ id: 'generic', w: r2(sw + 2 * gen.pad), h: r2(sh + 2 * gen.pad), len: uLen ?? gen.len, cable_d: uCable ?? gen.cable_d, v: true, generic: true,
+    source: `genel yedek: konnektör kesiti + kenar başına ${gen.pad} mm (V)` });
 }
 
 /** Zarfı port ayarına çevirir (adjustedSection biçimi): zarfın uzun kenarı kesitin uzun kenarına paralel */
@@ -256,18 +418,26 @@ export function coverSeatPlane({ outerPlane, dir, z0, zc0, ta }) {
 }
 
 const COVER_MODES = ['side', 'vertical'];
+const AXIS_NAME = ['X', 'Y'];
 const boxesHit = (p, q) => p.a0 < q.a1 && q.a0 < p.a1 && p.z0 < q.z1 && q.z0 < p.z1;
 
 /**
  * Port kapakları (Spec §4.3). ctx: { ports, frames, groove: { width, depth }, land, cs, T, z0, cavTop, rOut, wall, fastener,
  * webMin, ta, pitchMax, avoid }.
- * - ports: kapaklı portlar { key, name, side, a0, a1, zLo, zTop } (açıklık dikdörtgeni, dünya koordinatı; a duvar boyunca).
+ * - ports: kapaklı portlar { key, name, side, a0, a1, zLo, zTop, zLoNat? } (açıklık dikdörtgeni, dünya koordinatı; a duvar
+ *   boyunca; zLoNat: tabanla kırpılmamış alt kenar, yoksa zLo).
  * - frames[side]: { axis, along, dir, outerPlane, inner, aMin, aMax } (aMin/aMax: kavitenin duvar boyunca sınırları).
- * - avoid[side]: aynı duvarda kapaksız açıklıklar { a0, a1, z0, z1 }; kapak bunlara 0,5 mm'den yaklaşmaz.
+ * - avoid[side]: aynı duvarda kapaksız açıklıklar { key, a0, a1, z0, z1 }; kapak bunlara 0,5 mm'den yaklaşmaz.
  * Sınırlar: duvar boyunca kavite sınırından rOut + 0,5 içeride (kapak ve gövdedeki burçları iç köşeye ve dik duvara
  * girmez), alt kenar z0 + 0,5, üst kenar cavTop − 0,5. Her port önce yan vidalarla, olmazsa üst/alt vidalarla yerleşir;
- * arası 2 mm'den az kalan kapaklar birleşip yeniden yerleşir. İki düzen de sınıra takılırsa fails: neden, yalnızca duvar
- * üstüne taşan düzen varsa 'top' (needTop: en az gereken üst boşluk artışı), yoksa üst/alt düzenin ilk nedeni.
+ * arası 2 mm'den az kalan kapaklar birleşip yeniden yerleşir. İki düzen de sınıra takılırsa fails.
+ * Düzeltme ölçüleri (V2.11, spec §4.5; yalnız o ihlali olan düzenlerin en azı, yoksa o ihlali olan ilk düzenden):
+ * needTop: üst boşluk artışı; needFloor: kartın yükselmesi (alt kenarın sınıra eksiği; açıklık tabanla kırpılmışsa kapak
+ * tabanla birlikte iner, kırpma payı eklenir); needEdge { side, mm, other }: duvar boyunca en çok taşan uç (a0'da taşarsa duvar
+ * boyu ekseninin '-' kenarı, a1'de '+' kenarı) ve taşma; öbür uç da taşıyorsa other { side, mm } (yoksa null; gereken büyüme
+ * iki ucun toplamı); overlap: kapağın bindiği açıklıkların anahtarları. fixable: tek başına
+ * giderilince bir düzenin sığdığı ihlaller (top, floor, edge), gereken büyümeye (mm) göre artan. Neden: fixable'ın ilki
+ * (en az büyüme), yoksa üst/alt düzenin ilk ihlali.
  * Dönüş: { covers, holes (panel.holes biçimi, gövdede), seats (yalnız ta > 0: dikey oturma cebi), fails }.
  */
 export function planCovers(ctx) {
@@ -280,9 +450,10 @@ export function planCovers(ctx) {
   for (const side of sides) {
     const fr = frames[side];
     if (!fr) continue;
-    const list = ports.filter((p) => p.side === side).map((p) => ({ key: p.key, name: p.name, open: { a0: p.a0, a1: p.a1, z0: p.zLo, z1: p.zTop } }));
+    const list = ports.filter((p) => p.side === side).map((p) => ({ key: p.key, name: p.name, open: { a0: p.a0, a1: p.a1, z0: p.zLo, z1: p.zTop },
+      clip: Number.isFinite(p.zLoNat) ? Math.max(0, p.zLo - p.zLoNat) : 0 }));
     const lim = { a0: fr.aMin + rOut + 0.5, a1: fr.aMax - rOut - 0.5, z0: z0 + 0.5, z1: cavTop - 0.5 };
-    const av = (avoid[side] || []).map((q) => ({ a0: q.a0 - 0.5, a1: q.a1 + 0.5, z0: q.z0 - 0.5, z1: q.z1 + 0.5 }));
+    const av = (avoid[side] || []).map((q) => ({ key: q.key ?? null, a0: q.a0 - 0.5, a1: q.a1 + 0.5, z0: q.z0 - 0.5, z1: q.z1 + 0.5 }));
     const violations = (r) => {
       const v = [];
       if (r.a0 < lim.a0 - EPS || r.a1 > lim.a1 + EPS) v.push('edge');
@@ -299,10 +470,34 @@ export function planCovers(ctx) {
       });
       const ok = tries.find((t) => !t.v.length);
       if (ok) return { ok: true, mode: ok.mode, L: ok.L };
-      const tops = tries.filter((t) => t.v.length === 1 && t.v[0] === 'top').map((t) => t.L.rect.z1 - lim.z1);
-      const needTop = tops.length ? Math.min(...tops) : null;
+      // Gereken büyüme (mm) ihlal türüne göre; tabanla kırpılmış açıklıkta kapak tabanla birlikte iner (kırpma payı eklenir)
+      const clip = Math.max(0, ...group.map((g) => g.clip || 0));
+      // Duvar yüzünden geniş kapak iki uçtan taşar: büyük taşan uç side/mm, öbür uç da taşıyorsa other (iki kenar birlikte açılır;
+      // biri açılınca öbürü hâlâ taşar). Gereken büyüme iki ucun toplamı
+      const edgeOf = (t) => {
+        const lo = lim.a0 - t.L.rect.a0;
+        const hi = t.L.rect.a1 - lim.a1;
+        const L = { side: `-${AXIS_NAME[fr.along]}`, mm: lo };
+        const H = { side: `+${AXIS_NAME[fr.along]}`, mm: hi };
+        const [a, b] = lo >= hi ? [L, H] : [H, L];
+        return { ...a, other: b.mm > EPS ? b : null };
+      };
+      const NEED = { top: (t) => t.L.rect.z1 - lim.z1, floor: (t) => lim.z0 - t.L.rect.z0 + clip,
+        edge: (t) => { const e = edgeOf(t); return e.mm + (e.other ? e.other.mm : 0); } };
+      // Gereken ölçü: yalnız o ihlali olan düzenlerden en azı; yoksa o ihlali olan ilk düzenden (yan düzen önce)
+      const only = (k) => tries.filter((t) => t.v.length === 1 && t.v[0] === k).sort((p, q) => NEED[k](p) - NEED[k](q));
+      const pickT = (k) => only(k)[0] || tries.find((t) => t.v.includes(k)) || null;
+      const tT = pickT('top');
+      const tF = pickT('floor');
+      const tE = pickT('edge');
+      const hitsOf = (t) => av.filter((q) => boxesHit(t.L.rect, q)).map((q) => q.key).filter((k) => k !== null);
+      const ovOnly = tries.filter((t) => t.v.length === 1 && t.v[0] === 'overlap');
+      const overlap = [...new Set((ovOnly.length ? ovOnly : tries.filter((t) => t.v.includes('overlap')).slice(0, 1)).flatMap(hitsOf))];
+      // Tek başına giderilince bir düzeni sığdıran ihlaller, en az büyümeden; neden onların ilki, yoksa üst/alt düzenin ilk ihlali
+      const fixable = ['top', 'floor', 'edge'].filter((k) => only(k).length).sort((p, q) => NEED[p](only(p)[0]) - NEED[q](only(q)[0]));
       // Birleştirme denetimi başarısız yerleşimde yan düzenin dikdörtgeniyle yapılır
-      return { ok: false, mode: tries[0].mode, L: tries[0].L, reason: needTop !== null ? 'top' : tries[1].v[0], needTop };
+      return { ok: false, mode: tries[0].mode, L: tries[0].L, reason: fixable.length ? fixable[0] : tries[1].v[0], fixable,
+        needTop: tT ? NEED.top(tT) : null, needFloor: tF ? NEED.floor(tF) : null, needEdge: tE ? edgeOf(tE) : null, overlap };
     };
     let groups = list.map((g) => [g]);
     let placed = groups.map(place);
@@ -316,7 +511,8 @@ export function planCovers(ctx) {
       const pl = placed[i];
       const keys = g.map((q) => q.key);
       if (!pl.ok) {
-        fails.push({ ports: keys, face: side, reason: pl.reason, needTop: pl.needTop });
+        fails.push({ ports: keys, face: side, reason: pl.reason, fixable: pl.fixable, needTop: pl.needTop, needFloor: pl.needFloor, needEdge: pl.needEdge,
+          overlap: pl.overlap });
         return;
       }
       const L = pl.L;

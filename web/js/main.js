@@ -12,7 +12,7 @@ import { createDesignUI } from './design-ui.js';
 import { readUiMode, writeUiMode, UI_MODES } from './ui-mode.js';
 import { STEPS, STEP_LABELS, stepOfStage, stepStatus, boardFacts } from './steps.js';
 
-const APP_VERSION = '0.31.0 (V2.10)';
+const APP_VERSION = '0.32.0 (V2.11)';
 
 const LARGE_FILE_MB = 50;
 
@@ -719,6 +719,10 @@ const SAMPLES = [
   { id: 'raspberry-pi-4b', label: 'Raspberry Pi 4 B', sub: '85 × 56 · USB, RJ45, HDMI' },
   { id: 'esp32-devkitc', label: 'ESP32-DevKitC', sub: 'modül + pin başlıkları' },
   { id: 'nucleo-64', label: 'STM32 Nucleo-64', sub: 'ST-LINK, Arduino başlıkları' },
+  { id: 'pico-w', label: 'Raspberry Pi Pico W', sub: '51 × 21 · mikro-USB, Wi-Fi' },
+  { id: 'beaglebone-black', label: 'BeagleBone Black', sub: '86,4 × 54,6 · RJ45, USB, microHDMI' },
+  { id: 'olimex-esp32-evb', label: 'Olimex ESP32-EVB', sub: '75,2 × 74,7 · LAN, röle, klemens' },
+  { id: 'jetson-nano', label: 'Jetson Nano Dev Kit', sub: '100 × 79 · USB 3.0, RJ45, HDMI/DP' },
 ];
 const sampleById = (id) => SAMPLES.find((s) => s.id === id) || SAMPLES[0];
 

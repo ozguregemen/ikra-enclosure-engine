@@ -1,6 +1,6 @@
 // Üç adımlı akış: 1 Kart, 2 Üretim ve sabitleme, 3 Kutu. Adım modeli, adım durumları, 2. adımın seçim
 // kartları ve özet metinleri. Saf modül: DOM'a dokunmaz; design-ui.js ve main.js kullanır, web/test/catalog.html sınar.
-import { isConnectorName } from './ports.js';
+import { isPortName } from './ports.js';
 
 export const STEPS = ['kart', 'uretim', 'kutu'];
 export const STEP_LABELS = { kart: 'Kart', uretim: 'Üretim ve sabitleme', kutu: 'Kutu' };
@@ -142,7 +142,7 @@ export function boardFacts(analysis) {
   const dias = new Set(mount.map((h) => nfx.format(h.d)));
   const holes = !mount.length ? 'yok' : dias.size === 1 ? `${mount.length} × Ø${[...dias][0]}` : `${mount.length} delik`;
   const edge = [...new Set((analysis.parts || [])
-    .filter((p) => !p.isBoard && (p.edges || []).some((e) => e.kind === 'overhang' || (e.kind === 'near' && isConnectorName(p.name))))
+    .filter((p) => !p.isBoard && (p.edges || []).some((e) => e.kind === 'overhang' || (e.kind === 'near' && isPortName(p.name))))
     .map((p) => p.name))];
   return [
     ['Kart', `${nfx.format(b.length)} × ${nfx.format(b.width)} mm, ${nfx.format(b.thickness)} mm`],

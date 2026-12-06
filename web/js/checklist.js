@@ -3,7 +3,7 @@
 // cevap satırları (kart sığıyor mu, toleranslar, montaj yerleri). Saf modül: DOM'a dokunmaz; design-ui.js kullanır,
 // web/test/catalog.html sınar.
 import { RULES } from './dfm/catalog.js';
-import { SEAL_PATH_LABEL } from './ipport.js';
+import { SEAL_PATH_LABEL, USAGE_LABEL } from './ipport.js';
 import { ctrlCat, worstOf } from './steps.js';
 
 /** "Kart sığıyor mu" cevabını belirleyen kurallar (açık bulgularının en kötü düzeyi cevabın düzeyidir) */
@@ -115,8 +115,9 @@ function answerRows(findings, design, mount, materialLabel) {
 const PORT_RULE_RE = /^(IP-PORT-|PORT-PLUG|IP-COVER-)/;
 
 /**
- * IP seçiliyken açık port başına sızdırmazlık yolu satırı (Spec §4.1; Gelişmiş görünümde port listesindeki seçim).
- * Düzey o parçaya ait açık yol, fiş ve kapak bulgularının en kötüsü; metin yolun parçası (kapak, panel parçası, rakor).
+ * IP seçiliyken port başına kullanım satırı (V2.11 Spec §4.1; Gelişmiş görünümde port listesindeki seçim). Başlık portun
+ * kullanımı; düzey o parçaya ait açık yol, fiş ve kapak bulgularının en kötüsü; metin yolun parçası (kapak, panel parçası,
+ * rakor) ya da duvarın tam kaldığı (servis, kullanılmıyor).
  */
 function portRows(open, design) {
   const s = design.sealing;
@@ -135,10 +136,15 @@ function portRows(open, design) {
       text = !it ? (pt.path === 'panel' ? 'Kütüphanede IP67 panel parçası yok; panel deliği verisi girilmeli.' : 'Kablo rakoru yerleştirilemedi.')
         : it.kind === 'gland' ? `${it.size} kablo rakoru${it.pd?.clamp ? ` (kablo Ø${f(it.pd.clamp[0])}–${f(it.pd.clamp[1])} mm)` : ''}.`
           : `${it.title}${it.pigtail ? `; içte ${f(it.pigtail)} mm kablo` : ''}.`;
+    } else if (pt.path === 'lid') {
+      text = 'Duvar tam; bağlantı kapak açılarak yapılır.';
+    } else if (pt.usage === 'none' || !pt.path) {
+      text = 'Duvar tam; konnektör kutunun içinde kalır.';
     } else {
       text = 'Açıklık açık kalır; kutu bu portta sızdırmaz değil.';
     }
-    return { kind: 'answer', id: `port:${pt.key}`, level: levelOf(worstOf(mine)), title: `${pt.name}: ${SEAL_PATH_LABEL[pt.path] || pt.path}`, text, action: `port:${pt.key}` };
+    const label = USAGE_LABEL[pt.usage] || SEAL_PATH_LABEL[pt.path] || pt.path;
+    return { kind: 'answer', id: `port:${pt.key}`, level: levelOf(worstOf(mine)), title: `${pt.name}: ${label}`, text, action: `port:${pt.key}` };
   });
 }
 

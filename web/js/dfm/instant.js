@@ -10,33 +10,49 @@
  * Arama: belirlenimci en-iyi-önce (best-first) arama. Her aday tasarım döngüsünden (loop.js) geçer; sayısal ölçüleri
  * döngü kendisi ayarlar, arama yalnızca kesikli kararları değiştirir. Hamleler açık hata/uyarı bulgularının
  * düzeltmelerinden (fix, fixes; INSTANT_KEYS) ve kapak bağlantısı seçeneklerinden (köşe vidası, geçme kancası) gelir.
- * Sayısal öneriler (auto: false) ve setParam kilitli değer olarak uygulanır. Bir düğümün açık sayısını düşüren
+ * Sayısal öneriler (auto: false), setParam ve döngünün reddettiği (açık bulguda kalan) otomatik sayısal düzeltmeler
+ * kilitli değer olarak uygulanır; böylece tek adımda yeni hata doğuran zorunlu bir ölçü (ör. IP-RIM et kalınlığı) diğer
+ * ölçüler onunla yeniden ayarlanarak denenir (açgözlü döngünün yerel minimumu). Bir düğümün açık sayısını düşüren
  * hamleler ayrıca birlikte de denenir (birleşik hamle). Puan sözlük sıralıdır: hata, uyarı, karar bedeli, bilgi sayısı.
  * Karar bedeli varsayılandan sapmanın göreli maliyetidir (INSTANT_COST): kullanılmayan delik 3, köşe vidası 2,
- * geçme kancası 3, vidasız kapak 6, vida malzemesi 2, varsayılandan küçük freze 2, diğer her seçim 1.
+ * geçme kancası 3, vidasız kapak 6, vida malzemesi 2, varsayılandan küçük freze 2, port kullanımı 3 (yalnız varsayılan
+ * kullanımlı portta), diğer her seçim 1.
  * Çözüm (hatasız ve uyarısız) bulunduktan sonra bedeli ondan küçük olmayan düğümler açılmaz (dal-sınır).
  * Kart tutması için en az minHolesKept(n) montaj deliği korunur. Bütçe: en fazla `budget` döngü hesabı.
  * Saat ve rastgelelik yoktur: aynı girdi aynı sonucu verir. Katı model sonrası (GEO) bulgular aramaya girmez.
  */
-import { runDesignLoop, AUTO_KEYS } from './loop.js';
+import { runDesignLoop, AUTO_KEYS, LOOP_BOUNDS } from './loop.js';
 import { RULES } from './catalog.js';
 import { MOUNT_SIZES } from '../mount.js';
 import { OPPOSITE_SIDE } from '../insertpath.js';
+import { USAGES, isUserUsage } from '../ipport.js';
 
 /** Aramanın uygulayabildiği düzeltme anahtarları. Ölçü ya da gereksinim isteyenler (portEdit, panelAdd, panelAuto,
  * mountType, material, lidMaterial) ve port sızdırmazlık yolu (portSeal) kullanıcıya kalır. portPlug: açıklık fiş zarfı
  * tablosuna göre; portEnclose: taşan parça kutunun içine alınır (IP'de kart dik insin diye). insertRoom: duvarı geçen
- * konnektörlü kart kaydırılarak takılsın diye karşı duvar uzatılır (kaydırma payı). */
+ * konnektörlü kart kaydırılarak takılsın diye karşı duvar uzatılır (kaydırma payı). portUsage (V2.11, spec §4.5): portun
+ * kullanımı yalnız kullanıcı seçmediyse değişir (isUserUsage); sideRoom: port kapağı ya da rakor sığsın diye duvarın dikey
+ * kenarı uzatılır (kenar payı). Rakor ölçüsü (portGland) kullanıcıya kalır. lidSel (V2.11, korpus): iletken gövdede dahili
+ * anten için RF geçirgen kapak; yalnız kullanıcı kapak malzemesi seçmediyse (ctx.lidFixed değilse) ve aday kural dosyası
+ * önceden yüklendiyse (ctx.lidChoices). */
 export const INSTANT_KEYS = Object.freeze(['holeOff', 'lidMode', 'cornerAxis', 'snapRelease', 'snapCount', 'screwType', 'screwSize',
   'screwLength', 'screwMaterial', 'washer', 'insertType', 'nutType', 'standoffType', 'fitLid', 'edgeHold', 'mountAxis',
-  'mountCount', 'mountSize', 'toolDiameter', 'portStyle', 'portEnable', 'portPlug', 'portEnclose', 'insertRoom', 'setParam']);
+  'mountCount', 'mountSize', 'toolDiameter', 'portStyle', 'portEnable', 'portPlug', 'portEnclose', 'insertRoom', 'setParam',
+  'portUsage', 'sideRoom', 'lidSel']);
 
 /** Karar bedelleri (varsayılandan sapma): sağlamlık, parça sayısı ve işçilik farkının göreli ölçüsü. Vida boyutu ve malzemesi
- * tüm deliklere uygulandığından 2, kullanılmayan delik kartın bir tutma noktasını kaldırdığından 3. */
-export const INSTANT_COST = Object.freeze({ hole: 3, lid: { corner: 2, snap: 3, none: 6 }, screwSize: 2, screwMaterial: 2, smallerTool: 2, other: 1 });
+ * tüm deliklere uygulandığından 2, kullanılmayan delik kartın bir tutma noktasını kaldırdığından 3. Port kullanımı 3: ürünün
+ * nasıl kullanılacağını (servis yolu, kablo, açıklık) değiştirir; ölçü ve kenar payı kararlarından sonra gelir. Kapak
+ * malzemesi 3: ikinci malzeme ve tedarik demek, kullanım kararıyla aynı ağırlıkta. */
+export const INSTANT_COST = Object.freeze({ hole: 3, lid: { corner: 2, snap: 3, none: 6 }, screwSize: 2, screwMaterial: 2, smallerTool: 2, usage: 3,
+  lidMaterial: 3, other: 1 });
 
 /** Varsayılan bütçe (döngü hesabı; örnek kartlarda hesap başına ~1–3 ms) ve en derin karar zinciri */
 export const INSTANT_BUDGET = 200;
+/** Hata kalırsa ek bütçe (anytime arama, Zilberstein 1996): bütçe bitince en iyi kararlarda hâlâ hata varsa arama en çok bu
+ * kadar hesap daha sürer; hata giderilince uyarılar için bir taban bütçesi daha aranıp durulur (örnek kartlarda en çok ~4 s
+ * ek). Yalnız uyarı kaldıysa uzatılmaz. */
+export const INSTANT_EXTEND = 800;
 const MAX_DEPTH = 6;
 const LID_IDS = ['screw', 'corner', 'snap', 'none'];
 const PROACTIVE_LIDS = ['corner', 'snap']; // vidasız kapak önleyici olarak denenmez (yalnızca dille tutunur)
@@ -69,6 +85,8 @@ export function instantBase(ctx) {
     ports: {},
     encl: {}, // içeri alınan parçalar (partId → true); kullanıcının encloseOverrides seçiminin üstüne yazılır
     room: {}, // kaydırma payı (kenar → mm); kullanıcının insertRoom seçiminin üstüne yazılır
+    sroom: {}, // kenar payı (kenar → mm); kullanıcının sideRoom seçiminin üstüne yazılır
+    lid: null, // RF geçirgen kapak (kural kimliği, ör. cnc/pc); null: kapak kullanıcının seçimi (ya da gövdeyle aynı)
     locks: {},
   };
 }
@@ -76,7 +94,7 @@ export function instantBase(ctx) {
 const cloneSpec = (s) => ({
   ...s, snap: { ...s.snap }, holes: [...s.holes], screw: { ...s.screw }, insert: { ...s.insert },
   ports: Object.fromEntries(Object.entries(s.ports).map(([k, v]) => [k, { ...v }])), encl: { ...(s.encl || {}) }, room: { ...(s.room || {}) },
-  locks: { ...s.locks },
+  sroom: { ...(s.sroom || {}) }, locks: { ...s.locks },
 });
 
 const sortedEntries = (o, map) => Object.keys(o).sort().map((k) => [k, map(o[k])]);
@@ -84,7 +102,8 @@ const sortedObj = (o) => Object.fromEntries(Object.keys(o).sort().map((k) => [k,
 /** Kararların kararlı anahtarı (aynı karar kümesi bir kez hesaplanır) */
 export const specKey = (s) => JSON.stringify([s.lidMode, s.cornerAxis, s.snap.release, s.snap.count, s.holes, sortedObj(s.screw), sortedObj(s.insert),
   s.fitLid, s.edgeHold, s.mountAxis, s.mountCount ?? null, s.mountSize ?? null, s.tool,
-  sortedEntries(s.ports, (v) => [v.style ?? null, v.enabled ?? null, v.plug ?? null]), sortedObj(s.encl || {}), sortedObj(s.room || {}), sortedEntries(s.locks, (v) => v)]);
+  sortedEntries(s.ports, (v) => [v.style ?? null, v.enabled ?? null, v.plug ?? null, v.usage ?? null]), sortedObj(s.encl || {}), sortedObj(s.room || {}),
+  sortedObj(s.sroom || {}), s.lid ?? null, sortedEntries(s.locks, (v) => v)]);
 
 /** Port ayarları: kullanıcının girdileri (basePorts: ek pay, fiş gövdesi, elle port, açık/kapalı) + aramanın biçim seçimleri */
 export function instantPorts(ctx, s) {
@@ -122,12 +141,15 @@ export function instantOptions(ctx, s) {
     portOverrides: instantPorts(ctx, s),
     encloseOverrides: instantEnclose(ctx, s),
     insertRoom: { ...(o.insertRoom || {}), ...(s.room || {}) },
+    sideRoom: { ...(o.sideRoom || {}), ...(s.sroom || {}) },
     screwSpec: { ...s.screw },
     insertSpec: { ...s.insert },
     fits: { ...(o.fits || { screw: 'normal' }), lid: s.fitLid },
     edgeHold: s.edgeHold,
     mount: Object.keys(mo).length ? { ...(o.mount || {}), ...mo } : o.mount,
     toolDiameter: ctx.cnc ? s.tool : null,
+    // Aramanın seçtiği RF geçirgen kapak: ön yüklenmiş kural dosyası, toleransı kural değeri
+    ...(s.lid && ctx.lidChoices?.[s.lid] ? { lidRules: ctx.lidChoices[s.lid], lidTolerance: null } : {}),
   };
 }
 
@@ -175,9 +197,15 @@ export function instantCost(s, base, ctx = {}) {
   if ((s.mountCount ?? null) !== (base.mountCount ?? null)) c += C.other;
   if ((s.mountSize ?? null) !== (base.mountSize ?? null)) c += C.other;
   if (s.tool !== base.tool) c += Number.isFinite(ctx.ruleTool) && Number.isFinite(s.tool) && s.tool < ctx.ruleTool - 1e-9 ? C.smallerTool : C.other;
-  c += C.other * Object.keys(s.ports).length;
+  // Port başına: biçim, açma ya da fiş kararı 1; kullanım değişikliği INSTANT_COST.usage
+  for (const v of Object.values(s.ports)) {
+    if (Object.keys(v).some((k) => k !== 'usage')) c += C.other;
+    if (v.usage !== undefined) c += C.usage;
+  }
   c += C.other * Object.keys(s.encl || {}).length;
   c += C.other * Object.keys(s.room || {}).length;
+  c += C.other * Object.keys(s.sroom || {}).length;
+  if ((s.lid ?? null) !== (base.lid ?? null)) c += C.lidMaterial;
   c += C.other * Object.keys(s.locks).length;
   return c;
 }
@@ -199,9 +227,22 @@ function fieldOf(m) {
     case 'portPlug': return `port:${m.value}:portPlug`;
     case 'portEnclose': return `encl:${m.value}`;
     case 'insertRoom': return `room:${String(m.value).split('|')[0]}`;
+    case 'sideRoom': return `sroom:${String(m.value).split('|')[0]}`;
+    case 'portUsage': { const [a, b] = String(m.value).split('|'); return `port:${a}|${b}:portUsage`; }
     case 'setParam': return `lock:${String(m.value).split(':')[0]}`;
     default: return m.key;
   }
+}
+
+/**
+ * Düzeltme kullanıcının kararına mı dokunuyor: kullanıcının seçtiği port kullanımı (port başına seçim, kapatılan ya da elle
+ * eklenen port, senaryo usageAll) aramada değişmez (spec §4.5). Kalan bulgunun nedeni bu düzeltme için "denendi" değildir
+ */
+export function userKeeps(ctx, fx) {
+  if (fx?.key !== 'portUsage') return false;
+  const [a, b] = String(fx.value).split('|');
+  const user = (ctx?.basePorts || []).find(([key]) => key === `${a}|${b}`)?.[1];
+  return isUserUsage(user, ctx?.options?.usageAll);
 }
 
 /** Hamleyi uygula: yeni karar kümesi ya da (uygulanamıyor / değişiklik yok) null */
@@ -277,11 +318,39 @@ export function applyMove(ctx, s, m) {
       n.room[side] = mm;
       break;
     }
+    case 'sideRoom': {
+      // Kenar payı: değer "kenar|mm" (toplam uzama); kavite o kenarda uzar (design.js options.sideRoom), mm 0,1'e yuvarlanır.
+      // with { kenar: mm }: birlikte açılan öbür kenarlar (iki uçtan taşan port kapağı); geçersiz kenar ve 0 atlanır
+      const [side, mmS] = String(v).split('|');
+      const mm = Math.round(Number(mmS) * 10) / 10;
+      if (!(side in OPPOSITE_SIDE) || !(mm > 0)) return null;
+      n.sroom[side] = mm;
+      for (const [s2, v2] of Object.entries(m.with || {})) {
+        const mm2 = Math.round(Number(v2) * 10) / 10;
+        if (s2 in OPPOSITE_SIDE && mm2 > 0) n.sroom[s2] = mm2;
+      }
+      break;
+    }
+    case 'portUsage': {
+      // Port kullanımı: değer "partId|kenar|kullanım". Kullanıcının seçtiği kullanım (basePorts: usage, eski seal, enabled
+      // false, elle eklenen port) ve senaryo (usageAll) korunur; arama yalnız varsayılan kullanımı değiştirir (spec §4.5)
+      const [a, b, u] = String(v).split('|');
+      if (!b || !USAGES.includes(u) || userKeeps(ctx, m)) return null;
+      const k = `${a}|${b}`;
+      n.ports[k] = { ...(n.ports[k] || {}), usage: u };
+      break;
+    }
     case 'setParam': {
       const [k, pv] = String(v).split(':');
       const num = Number(pv);
       if (!AUTO_KEYS.includes(k) || !Number.isFinite(num) || k in (ctx.userLocks || {})) return null;
       n.locks[k] = Math.round(num * 100) / 100;
+      break;
+    }
+    case 'lidSel': {
+      // RF geçirgen kapak: kullanıcı kapak malzemesi seçtiyse dokunulmaz; aday kural dosyası önceden yüklenmiş olmalı
+      if (ctx.lidFixed || !ctx.lidChoices?.[String(v)]) return null;
+      n.lid = String(v);
       break;
     }
     default: return null;
@@ -309,6 +378,12 @@ function movesOf(ctx, node, base) {
         push({ key: fx.key, value: fx.value, label: fx.label || '', with: fx.with ? { ...fx.with } : null, src: srcOf(fd) });
       } else if (AUTO_KEYS.includes(fx.key) && fx.auto === false && Number.isFinite(Number(fx.value))) {
         // Döngünün uygulamadığı sayısal öneri (ör. CNC-CORNER-DEPTH radyüsü): kilitli değer olarak
+        push({ key: 'setParam', value: `${fx.key}:${fx.value}`, label: fx.label || '', with: null, src: srcOf(fd) });
+      } else if (AUTO_KEYS.includes(fx.key) && Number.isFinite(Number(fx.value)) && Number(fx.value) > Number(node.params?.[fx.key]) + 1e-9 &&
+        Number(fx.value) <= LOOP_BOUNDS[fx.key] + 1e-9) {
+        // Açık bulguda kalan otomatik düzeltme: döngü reddetti (tek adımda yeni hatalar doğurdu; ör. et 2 → 4 büyük fiş
+        // açıklığını açıp köprü hatası getirir). Kilitli değerle döngü diğer ölçüleri yeniden ayarlar; açgözlü döngünün
+        // yerel minimumundan çıkış. Sınır üstü hedef denenmez (döngü de uygulamaz).
         push({ key: 'setParam', value: `${fx.key}:${fx.value}`, label: fx.label || '', with: null, src: srcOf(fd) });
       }
     }
@@ -349,7 +424,14 @@ function effective(m, s) {
     case 'portPlug': return s.ports[String(v)]?.plug === 'table';
     case 'portEnclose': return s.encl?.[String(v)] === true;
     case 'insertRoom': { const [side, mmS] = String(v).split('|'); return s.room?.[side] === Math.round(Number(mmS) * 10) / 10; }
+    case 'sideRoom': {
+      const [side, mmS] = String(v).split('|');
+      return [[side, mmS], ...Object.entries(m.with || {})].every(([sd, x]) => !(sd in OPPOSITE_SIDE) || !(Math.round(Number(x) * 10) / 10 > 0) ||
+        s.sroom?.[sd] === Math.round(Number(x) * 10) / 10);
+    }
+    case 'portUsage': { const [a, b, u] = String(v).split('|'); return s.ports[`${a}|${b}`]?.usage === u; }
     case 'setParam': return String(v).split(':')[0] in s.locks;
+    case 'lidSel': return s.lid === String(v);
     default: return true;
   }
 }
@@ -376,12 +458,14 @@ function stepDiff(parent, child) {
  * ctx = { analysis, rules, options (computeDesign seçenekleri: bağlantı kütüphaneleri, sızdırmazlık, panel, tolerans, kapak
  *         kuralları, montaj, kutu içi ayarları), userLocks { anahtar: değer }, waivers, mountHoles [delik indeksi],
  *         basePorts [[anahtar, {…}]] (kullanıcı port girdileri, biçimsiz), cnc, toolFixed, toolDiameter, ruleTool,
- *         normalizeScrew?, validTool?, recess?, minHoles?, compute? (test) }
- * seçenekler = { budget, tick?: async (hesap, bütçe) => void } — tick her hesaptan sonra beklenir (arayüz kendini çizer)
+ *         normalizeScrew?, validTool?, recess?, minHoles?, lidChoices? { kural kimliği: kural dosyası } (RF geçirgen kapak
+ *         adayı), lidFixed? (kullanıcı kapak malzemesi seçti), compute? (test) }
+ * seçenekler = { budget, extend? (hata kalırsa ek bütçe; 0 kapatır), tick?: async (hesap, bütçe) => void } — tick her
+ *   hesaptan sonra beklenir (arayüz kendini çizer)
  * Dönüş = { spec, base, changed, solved, before {errors, warns}, after {errors, warns, cost}, decisions: [{ moves, resolved,
- *   introduced }], remaining: [açık bulgu], params, evaluations, budget, exhausted }
+ *   introduced }], remaining: [açık bulgu], params, evaluations, budget, extended (ek bütçe kullanıldı), exhausted }
  */
-export async function runInstant(ctx, { budget = INSTANT_BUDGET, tick = null } = {}) {
+export async function runInstant(ctx, { budget = INSTANT_BUDGET, extend = INSTANT_EXTEND, tick = null } = {}) {
   const base = ctx.base ? cloneSpec(ctx.base) : instantBase(ctx);
   let order = 0;
   let evals = 0;
@@ -392,14 +476,28 @@ export async function runInstant(ctx, { budget = INSTANT_BUDGET, tick = null } =
     return { spec, parent, moves, ...ev, cost: instantCost(spec, base, ctx), order: order++, depth: parent ? parent.depth + 1 : 0 };
   };
   const root = mk(base, null, []);
-  if (tick) await tick(evals, budget);
   let best = root;
+  // Bütçe bitince en iyi kararlarda hâlâ hata varsa arama ek bütçeyle sürer. Hata giderilince uyarılar için bir taban bütçesi
+  // daha aranır (giderildiği anda durulursa ilk hatasız aday uyarılarıyla kalır); toplam bütçe + ek bütçeyi aşmaz.
+  let extended = false;
+  let clearedAt = null; // ek bütçede hatanın ilk giderildiği hesap
+  const limit = () => (!extended ? budget : clearedAt === null ? budget + extend : Math.min(budget + extend, clearedAt + budget));
+  const more = () => {
+    if (evals < budget) return true;
+    if (!(extend > 0)) return false;
+    if (best.errors > 0) extended = true;
+    return extended && evals < limit();
+  };
+  if (tick) await tick(evals, limit());
   const open = [root];
   const consider = (child) => {
     open.push(child);
-    if (instantCmp(child, best) < 0) best = child;
+    if (instantCmp(child, best) < 0) {
+      if (extended && clearedAt === null && best.errors > 0 && child.errors === 0) clearedAt = evals;
+      best = child;
+    }
   };
-  while (evals < budget && open.length) {
+  while (more() && open.length) {
     let bi = 0;
     for (let i = 1; i < open.length; i++) if (instantCmp(open[i], open[bi]) < 0) bi = i;
     const node = open.splice(bi, 1)[0];
@@ -407,7 +505,7 @@ export async function runInstant(ctx, { budget = INSTANT_BUDGET, tick = null } =
     if (solved(best) && node.cost >= best.cost) continue; // dal-sınır: çocukların bedeli düşmez
     const kids = [];
     for (const m of movesOf(ctx, node, base)) {
-      if (evals >= budget) break;
+      if (!more()) break;
       const s = applyMove(ctx, node.spec, m);
       if (!s) continue;
       const k = specKey(s);
@@ -416,11 +514,11 @@ export async function runInstant(ctx, { budget = INSTANT_BUDGET, tick = null } =
       const child = mk(s, node, [m]);
       kids.push(child);
       consider(child);
-      if (tick) await tick(evals, budget);
+      if (tick) await tick(evals, limit());
     }
     // Birleşik hamle: düğümün hata ya da uyarı sayısını tek başına düşüren hamleler birlikte (en iyiden başlayarak, alan başına bir)
     const good = kids.filter((c) => c.errors < node.errors || (c.errors === node.errors && c.warns < node.warns)).sort(instantCmp);
-    if (good.length >= 2 && evals < budget) {
+    if (good.length >= 2 && more()) {
       let s = node.spec;
       const used = [];
       const fields = new Set();
@@ -438,7 +536,7 @@ export async function runInstant(ctx, { budget = INSTANT_BUDGET, tick = null } =
       if (used.length >= 2 && !seen.has(k)) {
         seen.add(k);
         consider(mk(s, node, used));
-        if (tick) await tick(evals, budget);
+        if (tick) await tick(evals, limit());
       }
     }
   }
@@ -463,6 +561,7 @@ export async function runInstant(ctx, { budget = INSTANT_BUDGET, tick = null } =
     params: { ...best.params },
     evaluations: evals,
     budget,
-    exhausted: evals >= budget,
+    extended,
+    exhausted: evals >= limit(),
   };
 }

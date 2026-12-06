@@ -91,6 +91,25 @@ function cutoutPrism(c) {
 }
 
 /**
+ * Kapak vidası boss'u, işlemsiz: silindir + duvara uzanan blok (design.js block: XY dikdörtgen; köşe boss'unda köşeyi,
+ * kenar boss'unda (V2.11) silindirden duvar düzlemine uzanan şeridi doldurur). grow > 0: blok duvar tarafındaki kenarından
+ * bu kadar dışa uzar (enjeksiyonda açılı cep duvarına gömülür).
+ */
+function bossPlain(c, grow = 0) {
+  const [wx, wy] = c.wall;
+  const blk = c.block || { min: [Math.min(wx, c.x), Math.min(wy, c.y)], max: [Math.max(wx, c.x), Math.max(wy, c.y)] };
+  const min = [blk.min[0], blk.min[1], c.z0 - 0.5];
+  const max = [blk.max[0], blk.max[1], c.z1];
+  if (grow > 0) {
+    [c.x, c.y].forEach((cv, k) => {
+      if (c.wall[k] < cv - 1e-6) min[k] = Math.min(min[k], c.wall[k]) - grow;
+      else if (c.wall[k] > cv + 1e-6) max[k] = Math.max(max[k], c.wall[k]) + grow;
+    });
+  }
+  return makeCylinder(c.od / 2, c.z1 - c.z0 + 0.5, [c.x, c.y, c.z0 - 0.5], [0, 0, 1]).fuse(makeBox(min, max));
+}
+
+/**
  * 90° havşa: geçiş deliği çapından (alt) üst yüzde dTop çapına genişleyen kesik koni.
  * Üst yüzün 0,5 mm üstüne kadar uzatılır (temiz boolean). Doğrusal profil ile uçtaki ölçek = üst/alt yarıçap.
  */
@@ -278,12 +297,9 @@ function legacyBase(g) {
   }
   // Kart kenarı tutucu: tabana ve duvara bağlı alt destekler (kartı kenar bandından taşır)
   for (const pd of g.edgePads || []) base = base.fuse(makeBox(pd.min, pd.max));
-  // Köşe kapak vidası boss'ları: duvarlara yaslı silindir + köşeyi dolduran blok, üstten vida deliği
-  for (const c of g.cornerBosses || []) {
-    base = base.fuse(makeCylinder(c.od / 2, c.z1 - c.z0 + 0.5, [c.x, c.y, c.z0 - 0.5], up));
-    const [wx, wy] = c.wall;
-    base = base.fuse(makeBox([Math.min(wx, c.x), Math.min(wy, c.y), c.z0 - 0.5], [Math.max(wx, c.x), Math.max(wy, c.y), c.z1]));
-  }
+  // Köşe kapak vidası boss'ları: duvarlara yaslı silindir + köşeyi (kenar boss'unda duvara uzanan şeridi) dolduran blok,
+  // üstten vida deliği
+  for (const c of g.cornerBosses || []) base = base.fuse(bossPlain(c));
   for (const c of g.cornerBosses || []) {
     base = base.cut(makeCylinder(c.holeD / 2, c.depth + 0.5, [c.x, c.y, c.z1 - c.depth], up));
     if (c.countersink) base = base.cut(countersinkCone({ x: c.x, y: c.y, holeD: c.holeD, countersink: c.countersink }, c.z1));
@@ -1296,11 +1312,14 @@ function buildBaseTreated(g, T, rep, st) {
   }
   // Köşe boss'ları: 2B dış hat, iki duvar birleşiminde içbükey radyüs; enjeksiyonda kesitler arası loft (açılı duvarı izler)
   for (const c of g.cornerBosses || []) {
-    const plain = () => {
-      const [wx, wy] = c.wall;
-      return makeCylinder(c.od / 2, c.z1 - c.z0 + 0.5, [c.x, c.y, c.z0 - 0.5], up)
-        .fuse(makeBox([Math.min(wx, c.x), Math.min(wy, c.y), c.z0 - 0.5], [Math.max(wx, c.x), Math.max(wy, c.y), c.z1]));
-    };
+    // Kenar boss'u (V2.11): silindir + duvara uzanan blok, işlemsiz (içbükey radyüs ve çıkma açısı yok). Enjeksiyonda cep
+    // duvarı yukarı doğru dışa açılır: blok duvar tarafında boss üstündeki açılma kadar uzar, açılı duvara gömülü kalır
+    if (c.edge) {
+      const grow = st.pocketGrow ? Math.max(0, c.z1 - floorTop) * tanD(st.baseDraft) + 0.3 : 0;
+      adds.push({ key: 'edgeboss', feature: "kenar boss'u", shape: null, plain: () => bossPlain(c, grow), treats: [] });
+      continue;
+    }
+    const plain = () => bossPlain(c);
     const R = c.od / 2;
     const tb = tanD(B.bossDraftDeg);
     const tw = st.pocketGrow ? tanD(st.baseDraft) : 0;
@@ -1457,10 +1476,10 @@ function buildBaseTreated(g, T, rep, st) {
     }
   });
   (g.cornerBosses || []).forEach((c, i) => {
-    plainTool('hole.corner', "köşe boss'u deliği", () => makeCylinder(c.holeD / 2, c.depth + 0.5, [c.x, c.y, c.z1 - c.depth], up));
+    plainTool('hole.corner', c.edge ? "kenar boss'u deliği" : "köşe boss'u deliği", () => makeCylinder(c.holeD / 2, c.depth + 0.5, [c.x, c.y, c.z1 - c.depth], up));
     if (c.countersink) plainTool('csk.helicoil', 'Helicoil havşası', () => countersinkCone({ x: c.x, y: c.y, holeD: c.holeD, countersink: c.countersink }, c.z1));
     const en = hs.corners?.[i]?.entry;
-    if (en) entryTool('entry.corner', "köşe boss'u deliği", hs.corners[i].method, c.x, c.y, c.holeD, en, c.z1);
+    if (en) entryTool('entry.corner', c.edge ? "kenar boss'u deliği" : "köşe boss'u deliği", hs.corners[i].method, c.x, c.y, c.holeD, en, c.z1);
   });
   // Port açıklıkları: enjeksiyonda dış uç açılı duvar payı kadar uzar, çentik yanları açılı; CNC'de dış kenara pah
   const outerExt = outerGrow + 0.5;

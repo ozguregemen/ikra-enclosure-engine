@@ -10,9 +10,20 @@ const AX = ['X', 'Y', 'Z'];
 export const NEAR_GAP = 1.0; // mm: duvara bu kadar yakın (değmeyen) gövdeler kenara dayalı sayılır
 const NEAR_FACE_DEPTH = 0.6; // mm: kenara dayalı gövdede duvara bakan ön yüz kalınlığı
 
-// Dışarıdan erişim gerektiren bileşen ipuçları (ad içinde)
-const CONNECTOR_SUBSTR = /(usb|rj-?45|rj-?11|ethernet|jack|conn|jst|terminal|sma|bnc|hdmi|barrel|dc_?jack|type-?c|micro_?b|molex|phoenix|xt-?30|xt-?60|sim|micro_?sd|sd_?card|d-?sub|db9|m12|button|switch|sw_push|tact)/i;
+// Dışarıdan erişim gerektiren arayüz türü ipuçları (ad içinde)
+const INTERFACE_SUBSTR = /(usb|rj-?45|rj-?11|ethernet|jack|jst|terminal|sma|bnc|hdmi|barrel|dc_?jack|type-?c|micro_?b|molex|phoenix|xt-?30|xt-?60|sim|micro_?sd|sd_?card|d-?sub|db9|m12|button|switch|sw_push|tact)/i;
+// Konnektör sınıfı: arayüz türü ya da yalnız "conn" (KiCad Connector_* kütüphaneleri ve IPC adlarında iç ve dış bütün
+// konnektörler bu sınıftadır; tür söylemez). RF parçasının konnektör mü modül mü olduğu bununla ayrılır
+const CONNECTOR_SUBSTR = new RegExp(`${INTERFACE_SUBSTR.source}|conn`, 'i');
+// İç ara bağlantı sınıfları (V2.11, görülmemiş kartlar): kartın üstünden ya da altından takılır (pin başlığı, köprü, pin
+// soketi, IDC, yassı kablo FFC/FPC, kart-kart, modül soketi SO-DIMM); duvardan erişilen port değildir. Kablo ucu
+// konnektörleri (klemens, Phoenix, JST, Molex, XT) hariç: üreticileri kart parçasına da "header" der (ör. Phoenix "PCB header")
+const INTERNAL_SUBSTR = /(header|jumper|pin_?socket|idc|ffc|fpc|board[_-]?to[_-]?board|mezzanine|dimm)/i;
+export const CABLE_NAME_RE = /terminal|phoenix|jst|molex|xt-?30|xt-?60/i;
 export const isConnectorName = (name) => CONNECTOR_SUBSTR.test(String(name || ''));
+export const isInternalConnectorName = (name) => INTERNAL_SUBSTR.test(String(name || '')) && !CABLE_NAME_RE.test(String(name || ''));
+/** Kenar portu adı: dış arayüz türü adı var ve iç ara bağlantı sınıfı değil. Varsayılan olarak açılan port bu ölçütle seçilir */
+export const isPortName = (name) => INTERFACE_SUBSTR.test(String(name || '')) && !isInternalConnectorName(name);
 
 function emptyBox() {
   return { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
@@ -93,7 +104,7 @@ export function manualPort(analysis, part, side, cav, zRange) {
   if (isEmpty(sec)) return null;
   return {
     key: `${part.id}|${side}`, partId: part.id, name: part.name, side, axis: s.axis, along: s.along, dir: s.dir,
-    axisName: AX[s.axis], connectorLike: isConnectorName(part.name), crossing: false, pulledIn: false, manual: true,
+    axisName: AX[s.axis], connectorLike: isPortName(part.name), crossing: false, pulledIn: false, manual: true,
     front: g.front, a0: sec.min[s.along], a1: sec.max[s.along], z0: sec.min[2], z1: sec.max[2],
     width: sec.max[s.along] - sec.min[s.along], height: sec.max[2] - sec.min[2],
   };
@@ -138,7 +149,7 @@ export function detectPorts(analysis, cav, zRange, grow = null) {
         if (!map.has(key)) {
           map.set(key, {
             key, partId: part.id, name: part.name, side: s.side, axis: s.axis, along: s.along, dir: s.dir,
-            cross: null, pulled: null, near: null, connectorLike: isConnectorName(part.name),
+            cross: null, pulled: null, near: null, connectorLike: isPortName(part.name),
           });
         }
         const pt = map.get(key);

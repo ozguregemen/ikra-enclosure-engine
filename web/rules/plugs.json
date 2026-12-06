@@ -1,14 +1,119 @@
 {
-  "aciklama": "Karşı fiş gövdesi zarfları (mm). Konnektör ön yüzü duvarın 1,5 mm'den fazla içinde kaldığında açıklık fiş gövdesine göre açılır (ipport.js plugEnvelope). Yalnızca kaynağı olan tipler bulunur. reach_max: fiş gövdesinin kavranabileceği en büyük derinlik; varsayımdır (V), yayımlanmış kaynak yok.",
-  "reach_max": 5,
+  "version": 2,
+  "aciklama": "Karşı fiş gövdesi zarfları (mm), konnektör ailesine göre. Aile bileşen adından ipport.js connectorFamily ile bulunur; id aile kimliğidir. w × h: fiş gövdesinin duvardan geçen kesiti; len: fiş + gerilme giderici boyu (fiş bölgesi); cable_d: kablo dış çapı (rakor sıkma aralığı). Ön yüz duvarın 1,5 mm'den fazla içinde kaldığında açıklık fiş gövdesine göre açılır (plugEnvelope). Aile tanınmazsa genel yedek: kesit + kenar başına pad, len ve cable_d generic satırından.",
+  "note": "v: true → zarf (w × h) varsayımdır (V), kaynağı doğrulanmadı. len ve cable_d microSD dışında bütün ailelerde varsayımdır (V). Erişim (fişin kavranabileceği en büyük ön yüz derinliği) = len − grip_min; grip_min parmakla kavrama payı, varsayım (V).",
+  "grip_min": 10,
+  "generic": { "pad": 2, "len": 30, "cable_d": 5 },
   "types": [
     {
       "id": "usb-c",
       "label": "USB Type-C fiş gövdesi",
-      "match": "type-?c([^a-z]|$)|usb[_-]?c([^a-z]|$)",
       "w": 12.35,
       "h": 6.5,
+      "len": 25,
+      "cable_d": 4.5,
+      "v": false,
       "source": "USB-IF, USB Type-C Connectors and Cable Assemblies Compliance Document rev 1.2 / 2.0: fiş gövdesi (overmold) en çok 12,35 × 6,5 mm"
+    },
+    {
+      "id": "micro-b",
+      "label": "Mikro-USB B fiş gövdesi",
+      "w": 10.6,
+      "h": 8.5,
+      "len": 25,
+      "cable_d": 4,
+      "v": true,
+      "source": "Micro-USB 1.01 belirtiminde fiş gövdesi sınırı var; değer metinden doğrulanmadı (V)"
+    },
+    {
+      "id": "mini-b",
+      "label": "Mini-USB B fiş gövdesi",
+      "w": 11,
+      "h": 8.5,
+      "len": 25,
+      "cable_d": 4,
+      "v": true,
+      "source": ""
+    },
+    {
+      "id": "usb-a",
+      "label": "USB-A fiş gövdesi",
+      "w": 16,
+      "h": 8.5,
+      "len": 35,
+      "cable_d": 4.5,
+      "v": true,
+      "source": ""
+    },
+    {
+      "id": "usb-b",
+      "label": "USB-B fiş gövdesi",
+      "w": 16,
+      "h": 14,
+      "len": 35,
+      "cable_d": 5,
+      "v": true,
+      "source": ""
+    },
+    {
+      "id": "rj45",
+      "label": "RJ45 fiş gövdesi (kilit dili ve kılıf dahil)",
+      "w": 14,
+      "h": 15,
+      "len": 40,
+      "cable_d": 6,
+      "v": true,
+      "source": "Fiş gövdesi 11,7 × 7,9 mm (IEC 60603-7-1 uyumlu Phoenix Contact veri sayfası); kilit dili ve kılıf payı varsayım (V)"
+    },
+    {
+      "id": "hdmi",
+      "label": "HDMI A fiş gövdesi",
+      "w": 21,
+      "h": 11,
+      "len": 40,
+      "cable_d": 7.5,
+      "v": true,
+      "source": ""
+    },
+    {
+      "id": "micro-hdmi",
+      "label": "Mikro-HDMI fiş gövdesi",
+      "w": 11,
+      "h": 7,
+      "len": 30,
+      "cable_d": 5,
+      "v": true,
+      "source": ""
+    },
+    {
+      "id": "dc",
+      "label": "DC jak fişi",
+      "w": 10,
+      "h": 10,
+      "len": 30,
+      "cable_d": 4,
+      "v": true,
+      "source": ""
+    },
+    {
+      "id": "audio",
+      "label": "3,5 mm ses fişi",
+      "w": 9,
+      "h": 9,
+      "len": 30,
+      "cable_d": 4,
+      "v": true,
+      "source": ""
+    },
+    {
+      "id": "sd",
+      "label": "microSD kart",
+      "w": 11,
+      "h": 1,
+      "len": 15,
+      "cable_d": null,
+      "v": false,
+      "source": "SD Association: microSD kart 11 × 15 × 1 mm"
     }
   ]
 }

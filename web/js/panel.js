@@ -116,7 +116,7 @@ export function planPanel(ctx) {
   const {
     specs = [], types = [], analysis, rules, p, cav, center, wall, floorTop, cavTop, zTop, z0, lidT, rIn, rOut, outer, fit, lipT,
     lipBars = [], standoffs = [], lidTubes = [], cornerBosses = [], lidHoles = [], screws = [], ports = [], groove, seal,
-    obstacles = [], boardObstacles = [], rfParts = [], boardTop, tol = null, lidTol = null,
+    obstacles = [], boardObstacles = [], rfParts = [], boardTop, tol = null, lidTol = null, sideRoom = {},
   } = ctx;
   const out = { items: [], holes: [], spots: [], visuals: [], bom: [], parts: [], checks: [], hasRf: false };
   // Yapılandırılmış malzeme listesi satırı (design.js parts biçimi)
@@ -143,7 +143,7 @@ export function planPanel(ctx) {
   for (const c of cornerBosses) {
     solids.push({
       box: { min: [Math.min(c.wall[0], c.x - c.od / 2), Math.min(c.wall[1], c.y - c.od / 2), c.z0], max: [Math.max(c.wall[0], c.x + c.od / 2), Math.max(c.wall[1], c.y + c.od / 2), c.z1] },
-      name: 'köşe boss',
+      name: c.edge ? 'kenar boss' : 'köşe boss',
     });
   }
   for (const hh of lidHoles) if (hh.pad) solids.push({ box: cylBox(hh.x, hh.y, hh.pad.od, cavTop - hh.pad.h, cavTop), name: 'köşe vidası yastığı' });
@@ -371,7 +371,10 @@ export function planPanel(ctx) {
       const us = sp.u != null ? [sp.u] : steps(fr.aMin + mA - fr.aC, fr.aMax - mA - fr.aC, 40, pref ? pref.u : 0);
       const vs = sp.v != null ? [sp.v] : steps(zLo, zHi, 30, pref ? pref.v : zPref);
       const load = faceLoad(face);
-      for (const u of us) for (const v of vs) {
+      // Izgaranın yanında sütunun en alçak konumu da denenir: yüksekliği ancak yeten duvarda tek geçerli konum odur ve
+      // üst boşluk önerisi (heightNeed) de ona göre hesaplanır (1e-7: engelin üstüyle çakışma sınırında kayan nokta payı)
+      const vsAt = (u) => (sp.v != null ? vs : [...vs, colLow(fr, fr.aC + u, E, pd) - z0 + 1e-7]);
+      for (const u of us) for (const v of vsAt(u)) {
         const iss = wallIssues(pd, fr, fr.aC + u, z0 + v, E, spot);
         if (iss.some((x) => x.level === 'error' || x.code === 'below')) continue;
         let sc;
@@ -391,21 +394,26 @@ export function planPanel(ctx) {
     return best;
   }
 
-  /** Hiçbir duvara sığmıyorsa: üst boşluk ne kadar artarsa sığar (bileşenlerin üstüne) */
-  function heightNeed(pd, faces) {
+  /** Duvar sütununun en alçak merkez yüksekliği: tabanın ya da sütundaki engelin (kapak dili hariç; dil kavite üstüyle
+   * birlikte yükselir) üstü + boşluk + zarf/2 */
+  function colLow(fr, a, E, pd) {
+    const col = innerBox(fr, a, 0, E, pd.inner);
+    col.min[2] = -1e9; col.max[2] = 1e9;
+    let zHigh = floorTop;
+    for (const s of solids) if (!s.lip && hit(col, s.box)) zHigh = Math.max(zHigh, s.box.max[2]);
+    return zHigh + GAP + E / 2;
+  }
+
+  /** Hiçbir duvara sığmıyorsa: üst boşluk ne kadar artarsa sığar (bileşenlerin üstüne; aramanın denediği sütunlarda) */
+  function heightNeed(pd, faces, pref = null) {
     const spot = spotFor(pd, false);
     const E = envelope(pd, spot);
     let need = Infinity;
     for (const face of faces) {
       const fr = frames[face];
       const mA = rIn + (pd.kind === 'gland' ? 2 : GAP) + E / 2;
-      for (const u of steps(fr.aMin + mA - fr.aC, fr.aMax - mA - fr.aC, 40, 0)) {
-        const a = fr.aC + u;
-        const col = innerBox(fr, a, 0, E, pd.inner);
-        col.min[2] = -1e9; col.max[2] = 1e9;
-        let zHigh = floorTop;
-        for (const s of solids) if (!s.lip && hit(col, s.box)) zHigh = Math.max(zHigh, s.box.max[2]);
-        const zc = zHigh + GAP + E / 2;
+      for (const u of steps(fr.aMin + mA - fr.aC, fr.aMax - mA - fr.aC, 40, pref ? pref.u : 0)) {
+        const zc = colLow(fr, fr.aC + u, E, pd);
         let top = zc + E / 2 + GAP + (fr.lipDepth > 0 ? fr.lipDepth + GAP : 0);
         if (groove) top = Math.max(top, zc + Math.max(pd.hole.d / 2, spot ? spot.d / 2 : 0) + groove.depth + (seal?.land ?? 1));
         need = Math.min(need, top - cavTop);
@@ -463,10 +471,23 @@ export function planPanel(ctx) {
       if (alt) item.fix = { key: 'panelAuto', value: `${sp.uid}:${same ? 'uv' : 'all'}`, label: same ? 'bu duvarda otomatik konuma al' : 'otomatik konuma al' };
     }
     if (autoFail && !onLid) {
-      const need = heightNeed(pd, sp.face ? [sp.face] : pd.faces.includes('wall') ? WALL_FACES : []);
+      const need = heightNeed(pd, sp.face ? [sp.face] : pd.faces.includes('wall') ? WALL_FACES : [], sp.pref || null);
+      const fixes = [];
       if (Number.isFinite(need) && need > 0 && need < 60) {
         const tc = Math.ceil((p.topClearance + need) * 10) / 10;
-        item.fix = { key: 'topClearance', value: tc, label: `üst boşluğu ${f(tc)} mm yap` };
+        fixes.push({ key: 'topClearance', value: tc, label: `üst boşluğu ${f(tc)} mm yap` });
+      }
+      // Porttan eklenen parça (V2.11, spec §4.5): tercih edilen konumun yanındaki dikey kenara kenar payı (bir parça zarfı
+      // + 1 mm (V), o kenarın bugünkü payının üstüne); kullanıcının büyük seçtiği rakorda kablo çapına uyan en küçük ölçü
+      if (sp.autoPort) {
+        const side = `${(sp.pref?.u ?? 0) >= 0 ? '+' : '-'}${frames[face].along === 0 ? 'X' : 'Y'}`;
+        const mm = Math.ceil(((sideRoom[side] || 0) + E + 1) * 10 - 1e-6) / 10;
+        fixes.push({ key: 'sideRoom', value: `${side}|${mm}`, label: 'Kenar payı aç' });
+        if (pd.kind === 'gland' && sp.glandMin) fixes.push({ key: 'portGland', value: `${sp.key}|${sp.glandMin}`, label: `${sp.glandMin} rakor` });
+      }
+      if (fixes.length) {
+        item.fix = fixes[0];
+        if (fixes.length > 1) item.fixes = fixes;
       }
     }
     // Duvara izinli parça yükseklik yetmediği için kapağa konduysa: duvara almak için gereken üst boşluk
@@ -570,7 +591,8 @@ export function planPanel(ctx) {
       // Otomatik yerleşim başarısız: tek satır (neden + düzeltme önerisi)
       const why = errs[0] ? ` Gösterilen konumda ${errs[0].text}.` : '';
       const where = it.faceAuto ? `hiçbir ${it.pd.faces.includes('lid') ? 'duvara ya da kapağa' : 'duvara'}` : `${FACE_LABEL[it.face]} üzerinde ${it.uAuto && it.vAuto ? 'hiçbir yere' : 'verilen hizada'}`;
-      add('error', `${label(it)}: ${where} çakışmasız sığmadı.${why}`, it.fix || null, errs[0] ? focusOf(errs[0]) : null, 'PNL-AUTO-FAIL');
+      add('error', `${label(it)}: ${where} çakışmasız sığmadı.${why}`, it.fix || null, errs[0] ? focusOf(errs[0]) : null, 'PNL-AUTO-FAIL',
+        it.fixes ? { fixes: it.fixes } : null);
       for (const q of it.issues.filter((x) => x.level !== 'error')) add(q.level, `${label(it)}: ${q.text}.`, null, focusOf(q), itemRule(it));
     } else {
       let fixUsed = false;

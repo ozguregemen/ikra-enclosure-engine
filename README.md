@@ -85,7 +85,7 @@ indirmeden önce açık hatalar listelenip onay istenir. Alttaki durum çubuğu 
 "Geri al" düğmeli bildirimler, kaydedilmemiş tasarımda dosya değiştirmeden önce onay, açık / koyu / sistem teması,
 WCAG 2.2 AA renk ve odak belirteçleri, zorlanmış renk modu, klavyeyle tam kullanım (seçim gruplarında ve menülerde ok tuşları; WAI-ARIA APG radyo grubu ve menü düğmesi desenleri).
 
-## Şu anki durum: V2.10 (kaydırarak takma yolu: duvarı geçen konnektörlü kart karşı duvara kaydırılmış indirilip pencereye itilir, yol hesaplanır, gerekirse Kaydırma payı aç + IP portları: port başına sızdırmazlık yolu, O-ring'li vidalı port kapağı, otomatik IP67 panel parçası ve kablo rakoru, karşı fiş zarfına göre açıklık + IP contasında standart metrik O-ring: ölçü ve malzeme seçimi + üç adımlı arayüz, Temel ve Gelişmiş görünüm, kontrol listesi ve tek tıkla STL ZIP'i + kaynaklı DFM incelemesi ve düzeltme döngüsü + anında tasarım: uyarısız kararları kendisi seçer, kulak sayısı ve montaj vidası dahil + katmanlı patlatma ve malzemeye göre 3B görünüm + geçmeli kapak: kanca kolu, duvar penceresi, takma ve sökme kuvveti + port düzeltme: ek pay, fiş gövdesi, elle açıklık + Toolbox: 18 vida tipi, Phillips / Pozidriv, eski DIN karşılıkları + malzeme kütüphanesi + proje dosyası + kutunun sabitlenmesi + kapak malzemesi + kart kenarı tutucu + DIN ray klipsi)
+## Şu anki durum: V2.11 (IP portlarının kullanımı: kart kutunun içinde kalır, duvara yalnız kullanılan bağlantılar açılır; fişin kutuda kalan bölgesi, kapak sıkıştırmasının hesabı ve kenar vidaları, sızdırmaz kutuda ısı, 9 kartlık korpusla doğrulama + kaydırarak takma yolu: duvarı geçen konnektörlü kart karşı duvara kaydırılmış indirilip pencereye itilir, yol hesaplanır, gerekirse Kaydırma payı aç + IP portları: port başına sızdırmazlık yolu, O-ring'li vidalı port kapağı, otomatik IP67 panel parçası ve kablo rakoru, karşı fiş zarfına göre açıklık + IP contasında standart metrik O-ring: ölçü ve malzeme seçimi + üç adımlı arayüz, Temel ve Gelişmiş görünüm, kontrol listesi ve tek tıkla STL ZIP'i + kaynaklı DFM incelemesi ve düzeltme döngüsü + anında tasarım: uyarısız kararları kendisi seçer, kulak sayısı ve montaj vidası dahil + katmanlı patlatma ve malzemeye göre 3B görünüm + geçmeli kapak: kanca kolu, duvar penceresi, takma ve sökme kuvveti + port düzeltme: ek pay, fiş gövdesi, elle açıklık + Toolbox: 18 vida tipi, Phillips / Pozidriv, eski DIN karşılıkları + malzeme kütüphanesi + proje dosyası + kutunun sabitlenmesi + kapak malzemesi + kart kenarı tutucu + DIN ray klipsi)
 
 **Analiz**
 - STEP (.step / .stp) yükleme: dosya seçme ya da sürükle-bırak
@@ -152,26 +152,50 @@ WCAG 2.2 AA renk ve odak belirteçleri, zorlanmış renk modu, klavyeyle tam kul
 - IP65 / IP66 / IP67: duvar üstünde kordon conta kanalı (derinlik = çap × (1 − sıkıştırma), genişlik doluluk
   sınırına göre); et kalınlığı kanal + iki yan et payına göre otomatik (FDM'de nozul katına yuvarlanır)
 - IP'de port açıklıkları pencere olur ve üstünde kanal için duvar payı bırakılır (gerekirse üst boşluk artırılır)
-- IP portları (V2.9): her portun bir sızdırmazlık yolu vardır; varsayılanı bileşen adından gelir, Gelişmiş'te port
-  listesinden ("Sızdırmazlık"), Temel'de kontrol listesinin port satırından değişir; Anında tasarım yolu değiştirmez
+- IP portlarının kullanımı (V2.11): kart kutunun içinde kalır, duvara yalnız kullanılan bağlantılar açılır. Her portun
+  bir kullanımı vardır ve sızdırmazlık yolu ondan türetilir: kullanılmıyor (açıklık yok), servis (kapak açılarak),
+  kalıcı kablo (rakor), sahada tak-çıkar (IP67 panel parçası), dışarıdan servis (O-ring'li vidalı port kapağı), açık
+  (yalnız kullanıcı seçerse; hata). Varsayılan en az penetrasyondur: RF koaksiyel sahada tak-çıkar, kablo ucu (klemens,
+  JST, Molex, XT) ve kartın güç girişi kalıcı kablo, diğer konnektörler kullanılmıyor. Kullanım Gelişmiş'te port
+  listesinden, Temel'de kontrol listesinden port başına seçilir; Anında tasarım kullanıcının seçtiğini değiştirmez
+  - Port adla tanınır: adında arayüz türü (USB, RJ45, HDMI, jak, SD, buton, klemens…) olan ve iç ara bağlantı sınıfında
+    olmayan parça (pin başlığı, köprü, IDC, FFC/FPC, kart-kart, SO-DIMM duvardan erişilmez)
+  - Fiş bölgesi: servis, kalıcı kablo ve sahada tak-çıkarda fiş ve kablosu kutunun içinde kalır; konnektörün önünde fiş
+    boyu (+ rakorun ya da panel parçasının iç boyu) kadar yer bırakılır, kavite o kenarda uzar. Fiş zarfları ve boyları
+    aile tablosundan (`web/rules/plugs.json`; USB-C zarfı ve microSD kart ölçüsü kaynaklı, diğerleri varsayım); fiş, boyu − 10 mm'den derine yetişmez
+  - Kalıcı kablonun rakoru kablo çapından seçilir (M12–M25); kalabalık kenarda rakorlar dağıtılır
+  - Kapak sıkıştırması: iki vida arasındaki en büyük aralık sabit tablo yerine kapak kenarının sehiminden hesaplanır
+    (Lindley O-ring tepkisi, Gent sertlik–modül bağıntısı; FDM PETG kapakta IP65 için ≈ 37 mm). Köşe vidalı kapakta
+    aralık aşılırsa kenar boss'ları ve vidaları otomatik eklenir; port kapağında ara vida ya da kalın plaka
+  - Isı: sızdırmaz kutuda iç sıcaklık artışı ΔT ≈ 0,21·Q/A + 0,6 °C; ısı yükü girilirse malzemenin sürekli kullanım
+    sıcaklığıyla karşılaştırılır (IP-THERMAL)
+  - Örnek kartın varsayılan çıktısı değişti (FDM PETG IP65, Anında tasarımdan sonra; ikisinde de 0 hata, 0 uyarı):
+    USB-C artık kullanılmıyor (V2.10'da O-ring'li vidalı kapaklı açıklık); klemens güç girişidir ve M12 rakorla kalıcı
+    kablodur, önünde 37 mm fiş bölgesi kalır (genel fiş boyu 30 mm, varsayım + rakorun iç boyu 7 mm); kapakta 4 köşe
+    vidasına 8 kenar vidası eklenir. Kutu 76,3 × 66,1 × 30,7 mm'den 91,8 × 102 × 29,9 mm'ye büyür, O-ring 80 × 1,5'ten
+    112 × 1,5 EPDM 70'e geçer
+- IP portları (V2.9): her portun bir sızdırmazlık yolu vardır; V2.9–V2.10'da varsayılanı bileşen adından geliyordu,
+  V2.11'den beri portun kullanımından türetilir (yukarıda). Anında tasarım yolu değiştirmez
   - Panel parçası (SMA): kart konnektörüne açıklık açılmaz, konnektör kutunun içine alınır; duvara IP67 SMA kablo
     takımı (panel ucu O-ring'li) otomatik eklenir, içteki kablo boyu mesafeden seçilir. Kütüphanede olmayan panel
     parçası (BNC, M12) için port ayarına panel deliği verisi girilir
   - Kablo rakoru (klemens, JST, Molex, XT): açıklık yok, duvara M12 rakor (XT'de M16) otomatik eklenir
   - Vidalı kapak (USB, Ethernet, HDMI, DC jak…): ön yüzü 1,5 mm'den derin konnektörün açıklığı karşı fiş gövdesine
-    göre açılır (`web/rules/plugs.json`; USB-C 12,35 × 6,5 mm, USB-IF); fiş 5 mm'den derine yetişmez (varsayım).
+    göre açılır (`web/rules/plugs.json`; USB-C 12,35 × 6,5 mm, USB-IF); fiş, boyu − 10 mm'den derine yetişmez
+    (varsayım; V2.10'a kadar sabit 5 mm).
     Açıklığı duvarın dış yüzüne oturan düz kapak kapatır: iç yüzünde O-ring kanalı (O-ring kanal iç duvarından
     seçilir), halkanın içinden iki vida ve sızdırmazlık pulu; FDM'de geniş açıklığın üstü pahlanır
   - Açık: yalnızca kullanıcı seçerse; IP'de hata verir
   - Kapak 3B'de, Patlat'ta, STEP'te ayrı gövde, montaj STEP'inde, STL ZIP'inde, "Port kapakları" paftasında ve
-    malzeme listesinde görünür. Örnek kart FDM PETG IP65'te Anında tasarımdan sonra 0 hata, 1 uyarı (USB-C iç duvarı
-    0,06 mm geçiyor; kaydırarak takma modelde doğrulanmıyor)
+    malzeme listesinde görünür. Örnek kart FDM PETG IP65'te Anında tasarımdan sonra V2.9'da 0 hata, 1 uyarı (USB-C iç
+    duvarı 0,06 mm geçiyordu), V2.10'da kaydırarak takma yoluyla 0 uyarı; V2.11'de USB-C kullanılmıyor, kapak yok
 - Kontroller: kapak sıkıştırma aralığı, vida başı sızdırmazlık pulu, port sızdırmazlık yolları ve port kapakları,
   FDM'de katmanlar arası sızma; malzeme listesine O-ring ve pullar eklenir
 - O-ring (V2.8): kanal iç duvar çevresinden standart metrik ölçü (iç çap × kesit) seçilir; halka iç duvara oturur,
   ISO 3601-1 iç çap toleransıyla gevşemez ve en çok %5 gerilir. Malzeme ortamdan ve en yüksek çalışma sıcaklığından
   (NBR 70, EPDM 70, VMQ 70; contalı kutuda varsayılan EPDM 70). Örnek kart IP65: V2.8'de 75 × 1,5 EPDM 70 (%1,4 gerili); V2.9'da SMA ve klemens kutunun içine
-  alındığından kavite büyür ve 80 × 1,5 EPDM 70 seçilir (%1,1 gerili).
+  alındığından kavite büyür ve 80 × 1,5 EPDM 70 seçilir (%1,1 gerili); V2.11'de kenar boss'ları ve klemensin fiş
+  bölgesiyle kavite 83,8 × 94 mm olur, 112 × 1,5 EPDM 70 seçilir (%1,4 gerili).
   Malzeme listesinde, gövde paftası notunda, montaj STEP'inde (kanalda ayrı katı), montaj paftasında (patlatılmış
   görünüşte gövdeyle kapak arasında, parça listesinde ayrı satır) ve 3B'de görünür; uygun ölçü yoksa kordon kalır, uyarı verilir
 - Teknik resim: gizli çizgi kaldırmalı izdüşümlerden A4 yatay iki pafta (gövde, kapak); ön/sağ/üst ve port olan
@@ -388,9 +412,11 @@ Vida ölçüleri (geçiş deliği, kılavuz matkabı, insert deliği/boyu, baş 
 IP seviyelerinin kordon çapı, sıkıştırma, et payı ve kapak sıkıştırma aralığı `web/rules/sealing.json` içindedir.
 O-ring ölçü listesi (kesit başına iç çaplar, aralık ve adımla ya da tek tek), iç çap toleransı, en büyük gerilme ve malzemeler
 `web/rules/orings.json` içindedir; liste kurum varsayılanıdır, kendi stoğunuza göre düzenlenebilir.
-Karşı fiş gövdesi zarfları (IP'de kapaklı portun açıklığı) `web/rules/plugs.json` içindedir: her tip için bileşen adı
-deseni, en × yükseklik ve kaynak; yalnızca kaynağı olan tipler eklenir. `reach_max` fişin kavranabileceği en büyük
-derinliktir (varsayım).
+Karşı fiş gövdesi zarfları (IP'de kapaklı portun açıklığı ve fiş bölgesi) `web/rules/plugs.json` içindedir (sürüm 2):
+konnektör ailesi başına (`id`: usb-c, micro-b, mini-b, usb-a, usb-b, rj45, hdmi, micro-hdmi, dc, audio, sd; aile bileşen
+adından kodda tanınır) en × yükseklik (`w`, `h`), fiş boyu (`len`), kablo çapı (`cable_d`), varsayım işareti (`v`) ve
+kaynak. `generic` aile tanınmazsa kullanılan genel yedektir (konnektör kesiti + kenar başına `pad`, `len`, `cable_d`);
+`grip_min` fişin kavrama payıdır, fiş en çok boyu − `grip_min` derinliğe yetişir (varsayım).
 Toolbox kütüphanesi `web/rules/toolbox/iso-screws.json` (gruplar › tipler): vida tipi başına baş ölçüleri (dk, k), diş adımı, tahrik ölçüsü
 ve standart boy serisi. Yeni vida tipi eklemek için bu dosyaya bir `types` kaydı eklemek yeterli. İsteğe bağlı alanlar:
 `recesses` (izinli yıldız izleri, ör. `["H", "Z"]`) ve boyutta `mZ` (Pozidriv iz çapı), `raised` + boyutta `f` / `rf`
@@ -439,6 +465,7 @@ Dişli burçlar `web/rules/toolbox/inserts.json`: insert varyantları (boy, dı�
 | **V2.8** | IP contasında standart metrik O-ring: kanal iç duvar çevresinden iç çap × kesit seçimi (halka iç duvara oturur; ISO 3601-1 B iç çap toleransıyla gevşemez, en çok %5 gerilir; enjeksiyonda çıkma açısıyla kayan kanala göre), malzeme ortamdan ve en yüksek çalışma sıcaklığından (NBR 70, EPDM 70, VMQ 70; contalı kutuda EPDM 70); malzeme listesi satırı, gövde paftası notu, montaj STEP'inde kanalda ayrı katı, montaj paftasında patlatılmış görünüşte gövdeyle kapak arasında halka ve parça listesi satırı, 3B halka ve Patlat'ta kendi katmanı; uygun ölçü yoksa kordon kalır ve uyarı verilir; ölçü listesi `web/rules/orings.json`; 2 yeni kural (139) |
 | **V2.9** | IP portları: port başına sızdırmazlık yolu (IP67 panel parçası, kablo rakoru, O-ring'li vidalı kapak, açık; varsayılan bileşen adından, Gelişmiş'te port listesinden ve Temel'de kontrol listesinden değişir, arama değiştirmez); panel ve rakor yolunda açıklık yerine konnektör kutunun içine alınır ve duvara IP67 SMA kablo takımı ya da M12 rakor otomatik eklenir (panel listesinde "otomatik (port)"); kapak yolunda açıklık karşı fiş zarfına göre (`web/rules/plugs.json`, USB-C USB-IF), FDM'de geniş açıklığın üstü pahlı; duvarın dış yüzüne oturan, iç yüzünde O-ring kanalı olan, halkanın içinden iki vida ve sızdırmazlık puluyla bağlanan port kapağı (3B, Patlat, STEP, montaj STEP'i, STL ZIP'i, "Port kapakları" paftası, montaj paftası, malzeme listesi); IP-OPEN-PORT yerine 6 yeni kural (144) |
 | **V2.10** | Kaydırarak takma yolu: duvar düzlemini geçen konnektörün kapalı penceresi tek duvardaysa kart karşı duvara kaydırılmış olarak indirilip konnektör ekseni boyunca pencereye itilir; gereken kayma (geçme + PCB–duvar boşluğu) ile açık yol kavite duvarı ve iç köşe yayı, köşe boss'ları, standoff ve kenar destekleri, yan duvar açıklıklarına karşı hesaplanır (`web/js/insertpath.js`); yol açıksa PORT-INSERT-SLIDE bilgisi ve montaj paftasında "Takma sırası" notu, kapalıysa PORT-INSERT uyarısı; IP'de yolu duvar ya da köşe boss'u kesiyorsa "Kaydırma payı aç" (`insertRoom`, Anında arama da seçer); örnek kart IP65'te 0 uyarı; 1 yeni kural (145) |
+| **V2.11** | IP portlarının kullanımı: kart kutunun içinde kalır, duvara yalnız kullanılan bağlantılar açılır. Örnek kart dışındaki dört kartta IP65 kutu tasarlanamıyordu; nedeni her konnektöre adından bir yol (çoğuna kapaklı açıklık) verilmesi ve iç ara bağlantıların port sayılmasıydı (`docs/IP65-LITERATUR.md`). Her portun bir kullanımı (kullanılmıyor, servis, kalıcı kablo, sahada tak-çıkar, dışarıdan servis, açık) ve ondan türeyen sızdırmazlık yolu vardır; varsayılan en az penetrasyondur (RF sahada tak-çıkar, kablo ucu ve kartın güç girişi kalıcı kablo, diğerleri kullanılmıyor); kullanıcının seçimi korunur (Anında tasarım yalnız varsayılanı değiştirir, kalan bulguda "Kullanıcı kararı gerekir"). Fiş zarfı aile tablosu (11 aile; USB-C zarfı ve microSD kart ölçüsü dışındakiler varsayım), kavrama derinliği fiş boyu − 10 mm, fişin kutuda kalan bölgesi (IP-PLUG-ZONE), kablo çapından rakor ölçüsü, kalabalık kenarda rakor dağıtımı. Kapak sıkıştırması sabit tablo yerine kapak kenarının sehiminden (Lindley, Gent; IP-CLAMP-PITCH); köşe vidalı kapakta otomatik kenar boss'ları ve vidaları, port kapağında ara vida ya da kalın plaka. Sızdırmaz kutuda ısı (IP-THERMAL). Port adı ve RF tanıma genelleştirildi: port yalnız arayüz türü adıyla açılır, iç ara bağlantılar (pin başlığı, köprü, IDC, FFC/FPC, kart-kart, SO-DIMM) port sayılmaz; kablosuz yonga aileleri RF sayılır; iletken gövdede ada bağlı olmayan RF-METAL-BODY bilgisi ve RF geçirgen kapak önerisi; "HDMI Type A" USB-A sanılmaz. Anında tasarıma port kullanımı, kenar payı ve kapak malzemesi kararları; hata kalırsa arama uzatılır. IP'siz tasarımda kullanım, fiş bölgesi, kenar boss'u ve ısı kuralı devreye girmez; iki fark kalır: aile tablosu, tanıdığı her ailede gömük konnektörün PORT-RECESS uyarısına "Fiş zarfına göre büyüt" ekler (V2.10'da yalnız USB-C) ve Anında bunu uygular; kablosuz yongalı kartta RF kuralları çalışır. Eski beş kartın IP'siz çıktısı V2.10 ile aynıdır; görülmemiş dört kartta kutu aynı kalır, gömük konnektörlerin açıklığı fiş zarfına göre büyür. 9 kartlık korpus (`tools/corpus.ps1`, `docs/KORPUS.md`; Pico W, BeagleBone Black, Olimex ESP32-EVB ve Jetson Nano yeni örnek kartlar): 144 hücrenin 138'i hatasız, 9 kartın hepsinde varsayılan IP65 FDM katı model kurulur; eski beş kart 80 / 80; görülmemiş dört kart ilk koşuda 57 / 64, genel düzeltmelerden sonra 58 / 64 (kalan 6 hata: dışarıdan servis senaryosunda microSD yuvası kavranamıyor, "Servise çevir"). Örnek kartın varsayılanı değişti: USB-C kullanılmıyor, klemense M12 rakor ve 37 mm fiş bölgesi, kapakta 8 kenar vidası; kutu 76,3 × 66,1 mm'den 91,8 × 102 mm'ye büyür. 3 yeni kural (148) |
 
 ## Yerelde çalıştırma
 

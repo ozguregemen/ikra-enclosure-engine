@@ -1,6 +1,6 @@
 # Kaynaklar
 
-[TASARIM-ALGORITMASI.md](TASARIM-ALGORITMASI.md) ve kural kataloğunda (`web/js/dfm/catalog.js`, 145 kural) atıf yapılan kaynaklar. Her girdi: anahtar, yayıncı, başlık, bağlantı, Ikra'da ne için kullanıldığı ve doğrulama durumu. Katalogdaki kaynak adlarının bu anahtarlarla eşlemesi sondaki "Katalog anahtarları" tablosundadır; uygulamada her bulgunun "Neden?" bölümü ve DFM rapor paftasının kaynak listesi aynı başlık ve bağlantıları gösterir.
+[TASARIM-ALGORITMASI.md](TASARIM-ALGORITMASI.md) ve kural kataloğunda (`web/js/dfm/catalog.js`, 148 kural) atıf yapılan kaynaklar. V2.11'deki IP65 literatür taramasının tam listesi `docs/IP65-LITERATUR.md` §9'dadır; burada yalnızca atıf yapılanlar vardır. Her girdi: anahtar, yayıncı, başlık, bağlantı, Ikra'da ne için kullanıldığı ve doğrulama durumu. Katalogdaki kaynak adlarının bu anahtarlarla eşlemesi sondaki "Katalog anahtarları" tablosundadır; uygulamada her bulgunun "Neden?" bölümü ve DFM rapor paftasının kaynak listesi aynı başlık ve bağlantıları gösterir.
 
 **Doğrulama durumu.** Kurallar kaynaklardan çıkarıldıktan sonra ayrı bir doğrulama adımında kaynağın kendisiyle karşılaştırıldı.
 
@@ -114,6 +114,8 @@ Bir kaynağın bazı maddeleri doğrulanıp bazıları doğrulanmamışsa ayrın
   Kullanım: teknik resimde genel kenar notu (GEO-EDGE-BREAK). Durum: kontrol edilmedi.
 - **[C25]** Boedeker Plastics — *Plastic Drilling Machining Guidelines*. <https://www.boedeker.com/Technical-Resources/Plastic-Machining-Guidelines/Plastic-Drilling-Machining-Guidelines>
   Kullanım: işlenmiş plastikte sac vidası yerine kılavuz ya da insert (FAS-SCREW-PROCESS). Durum: kontrol edilmedi.
+- **[C26]** Parmak freze katalogları — Hoffmann Group *DIN 6535 HA saplı parmak freze* ürün sayfası ve Gühring *Milling cutters* kataloğu (2017). <https://hoffmann-group.com/IE/en/brownlo/p/202480-6>, <https://guehring.com/wp-content/uploads/2018/dokumente/EN/milling-cutters/Katalog_Fraeswerkzeuge_EN_2017_lowres.pdf>
+  Kullanım: standart freze çaplarının Ø6'dan sonra Ø8, Ø10, Ø12 ile sürmesi (`treat.js` `STD_CUTTERS`; 24–48 mm'lik kutu ceplerinde CNC-POCKET-DEPTH önerisi). Durum: **varsayım (V)**; arama bu seriyi bir normda ya da katalog tablosunda doğrulamadı, çaplar yaygın katalog çapları olarak alındı (V2.11).
 
 ## Enjeksiyon kalıplama
 
@@ -208,6 +210,8 @@ V2.4'te geçme kancasının takma ve sökme kuvveti için plastik kural dosyalar
   Kullanım: basılı numunede Young modülü X-Y 2460 MPa, Z 1340 MPa (ISO 527) → FDM PETG-CF 1340 MPa (Z). Durum: doğrulandı.
 - **[D21]** Bambu Lab — *PLA Basic teknik veri sayfası*. <https://cdn.shopify.com/s/files/1/0380/5149/files/Bambu_PLA_Basic_Technical_Data_Sheet.pdf>
   Kullanım: basılı numunede Young modülü X-Y 2680 MPa, Z 2160 MPa (ISO 527) → FDM PLA 2160 MPa (Z). Durum: doğrulandı.
+- **[D22]** ASM Aerospace Specification Metals — *Aluminum 6061-T6* (MatWeb veri sayfası).
+  Kullanım: elastisite modülü 68,9 GPa → CNC Al 6061 `tensile_modulus_mpa` 68 900 (IP-CLAMP-PITCH'te alüminyum kapağın E'si). Durum: yaygın referans değeri; sayfa bu sürümde açılmadı, bağlantı doğrulanmadı (V2.11).
 
 ## Malzeme görünümü (V2.6, yalnızca 3B önizleme)
 
@@ -231,7 +235,7 @@ Bu kaynaklar yalnızca 3B önizlemedeki varsayılan renkler için kullanıldı (
 - **[M1]** Parker Hannifin O-Ring Division — *Parker O-Ring Handbook ORD 5700* (Arizona Üniv. kopyası). <https://nfc.arizona.edu/sites/default/files/2022-02/parker_o-ring_handbook.pdf>
   Kullanım: sıkıştırma penceresi; en az 0,2 mm; kanal doluluğu; uzama; yüz contası kanal tablosu; kanal köşe radyüsü ≥ 3 W (IP-GROOVE-RADIUS); yüzey pürüzlülüğü. Durum: doğrulandı; %30 sıkıştırmanın mutlak sınır değil "en çok önerilen" olduğu düzeltildi.
 - **[M2]** Element Materials Technology — *Electrotechnology Enclosure Testing: IEC 60529 and NEMA 250*. <https://www.element.com/resources/articles/electrotechnology-enclosure-testing-iec-60529-and-nema-250>
-  Kullanım: IP prob ölçüleri; toz ve su test parametreleri. Durum: doğrulandı; IPX3 süresi IEC 60529 parametrelerine göre düzeltildi.
+  Kullanım: IP prob ölçüleri; toz ve su test parametreleri; V2.11'de IP-PORT-USAGE kuralının IP kodu dayanağı (bu kullanım kural metniyle birebir karşılaştırılmadı). Durum: doğrulandı; IPX3 süresi IEC 60529 parametrelerine göre düzeltildi.
 - **[M3]** Rogers Corporation — *The Mechanics of Enclosure Seal Design: Gap, Spacing, CFD and Compressibility*. <https://rogerscorp.com/blog/2025/the-mechanics-of-enclosure-seal-design-gap-spacing-cfd-and-compressibility>
   Kullanım: köpük contada %25–35 sıkıştırma; plastik gövdede düşük sıkıştırma kuvveti. Durum: doğrulandı; vida aralığı ve kapak sehim yöntemi bu kaynakta yok (doğrulanamadı).
 - **[M4]** RST — *Expertise: Pressure equalisation*. <https://www.rst.eu/en/products/pressure-equalisation/expertise-pbe.html>
@@ -257,7 +261,7 @@ Bu kaynaklar yalnızca 3B önizlemedeki varsayılan renkler için kullanıldı (
 - **[M14]** Rittal — *System Technology Handbook, Climate control*, s. 7. <https://www.rittal.de/downloads/eBook/TSH/EN/climate_control/pubData/SEO/Page_7.html>
   Kullanım: rakıma göre fan debisi katsayısı. Durum: doğrulandı.
 - **[M15]** AutomationDirect — *Enclosure environment* (teknik destek notu). <https://support.automationdirect.com/notes/enclosure_environment.html>
-  Kullanım: altı yüzü serbest kutuda ampirik sıcaklık artışı. Durum: doğrulandı.
+  Kullanım: altı yüzü serbest kutuda ampirik sıcaklık artışı; V2.11'de IP-THERMAL bağıntısı ΔT = 4,08·Q/A + 1,1 (°F, ft²), metrik karşılığı 0,21·Q/A + 0,6 °C (Q W, A m²), [M53] ile birlikte. Durum: doğrulandı.
 - **[M16]** Würth Elektronik — *UG011 Thermal Gap Filler Pad WE-TGF* (kullanım kılavuzu). <https://www.we-online.com/components/products/media/489339>
   Kullanım: ısıl pedde %10–30 sıkışma, 6,9 N/cm² basınç, tek kullanım. Durum: doğrulandı.
 - **[M17]** R. Brewer, G. Fenical — *Shielding: The Hole Problem* (Electronic Design). <https://www.electronicdesign.com/home/article/21200214/shielding-the-hole-problem>
@@ -271,7 +275,7 @@ Bu kaynaklar yalnızca 3B önizlemedeki varsayılan renkler için kullanıldı (
 - **[M21]** OBO Bettermann — *Hat profile rail 35 × 7.5 mm, DIN EN 60715* (2069 T60 FS veri sayfası). <https://www.obo-bettermann.com/datasheet/en-xi/1115380/2069_T60_FS-1115380-en_GB.pdf>
   Kullanım: DIN klipsinin oturduğu TS35 ray ölçüleri. Durum: kontrol edilmedi.
 - **[M22]** Lapp — *T21 Technical Tables* (kablo rakorları). <https://contentmedia.lappcdn.com/e/lapp/M54SitxM8Gk9LnRHkhruMw~~>
-  Kullanım: rakor delik çapı, aralığı ve sıkma momenti (sonraki rakor kuralları için). Durum: kontrol edilmedi.
+  Kullanım: rakor delik çapı, aralığı ve sıkma momenti; V2.11'de rakorun iç boyu ve anahtar ağzı (fiş bölgesi, kalabalık kenarda rakor aralığı; IP-PLUG-ZONE). Durum: kontrol edilmedi; rakor ölçüleri `toolbox` panel tipi ve `ipport.js` yedek tablosundadır (sıkma aralıkları SKINTOP ST-M).
 - **[M23]** Universidad de Sevilla — *Vibration analysis of PCBs*, bölüm 7 (Steinberg yaklaşımının özeti). <https://ereding.etsi.us.es/bibing/proyectos/abreproy/4124/fichero/Proyecto%252F7+-+SPECIFIC+SOLUTIONS.pdf>
   Kullanım: titreşimde kart destek aralığı (sonraki aşama). Durum: kontrol edilmedi.
 - **[M24]** D. E. Whitney — *Design for Assembly*, MIT OpenCourseWare 2.875. <https://ocw.mit.edu/courses/2-875-mechanical-assembly-and-its-role-in-product-development-fall-2004/319a0f903d70a1a731d869d2a1c70c7c_class16_dfa04.pdf>
@@ -302,7 +306,7 @@ Bu kaynaklar yalnızca 3B önizlemedeki varsayılan renkler için kullanıldı (
 - **[M36]** USB-IF — *USB Type-C Connectors and Cable Assemblies Compliance Document* rev 1.2 ve rev 2.0. <https://www.usb.org/sites/default/files/USB_Type-C_Compliance_Document_rev_1_2.pdf>, <https://www.usb.org/sites/default/files/USB%20Type-C_Compliance%20Document_rev_2_0_April_29_2020.pdf>
   Kullanım: USB Type-C fiş gövdesi (overmold) zarfı en çok 12,35 × 6,5 mm (`web/rules/plugs.json`, PORT-PLUG, PORT-PLUG-REACH; kapaklı portun açıklığı). Durum: değer belge metninden arama aracıyla okundu; belge açılmadı (usb.org PDF'i tarayıcıda indirme penceresi açar, indirme izni istenmedi). Daha yeni bir revizyonun zarfı 12,85 × 7,0 mm'ye büyüttüğü bir açık kaynak projesinde yazıyor (<https://github.com/crimpdeq/crimpdeq-case/pull/7>), birincil kaynakta doğrulanamadı. Belge açılıp yeniden doğrulanmalıdır; zarf büyürse açıklık ve kapak birkaç onda bir milimetre büyür.
 - **[M37]** Eng-Tips forumu — *O-ring grooves design* (mühendislik forumu başlığı). <https://www.eng-tips.com/threads/o-ring-grooves-design.492655>
-  Kullanım: port kapağında kanal ile vida deliği arası en az 0,5 × vida çapı et (IP-COVER-FIT). Durum: **varsayım (V)**; forumdaki pratik kuraldır, yayımlanmış bir kaynak bulunamadı. Fişin kavranabileceği derinlik (`reach_max` 5 mm) ve kablo bükme payı (25 mm) için de yayımlanmış değer bulunamadı; ikisi de varsayımdır.
+  Kullanım: port kapağında kanal ile vida deliği arası en az 0,5 × vida çapı et (IP-COVER-FIT). Durum: **varsayım (V)**; forumdaki pratik kuraldır, yayımlanmış bir kaynak bulunamadı. Fişin kavranabileceği derinlik (V2.9–V2.10'da `reach_max` 5 mm; V2.11'de fiş boyu − `grip_min` 10 mm) ve kablo bükme payı (panel parçası kablosunda 25 mm, V2.11 fiş bölgesinde 10 mm) için de yayımlanmış değer bulunamadı; hepsi varsayımdır.
 - **[M38]** GitHub — dudgeon/count-fidget, konu #4 (USB-C ağzının duvara göre konumu). <https://github.com/dudgeon/count-fidget/issues/4>
   Kullanım: USB Type-C şartnamesi R2.0'a göre fişin dayanma düzlemi (Datum A) ağzın 6,20 mm gerisindedir; açıklık fiş gövdesini almıyorsa ağız dış yüze ≈0,3 mm yaklaşmalıdır (Şekil 3-80). Kapaklı portun açıklığı fiş zarfına göre açıldığından (PORT-PLUG) ön yüz derinliği PORT-PLUG-REACH ile sınırlıdır; kaydırarak takma ağzı duvarın gerisine çekmeden konnektörün kartla takılmasını sağlar (PORT-INSERT-SLIDE). Durum: okundu, ikincil kaynak (V2.10); şartname açılmadı.
 - **[M39]** GitHub — crimpdeq/crimpdeq-case, PR #7 (USB-C fiş gövdesi için duvar cebi). <https://github.com/crimpdeq/crimpdeq-case/pull/7>
@@ -319,6 +323,28 @@ Bu kaynaklar yalnızca 3B önizlemedeki varsayılan renkler için kullanıldı (
   Kullanım: kartın iç raylara kaydırılarak takılması, konnektörlerin uç panellerden çıkması (PORT-INSERT-SLIDE). Durum: arama özetinden (V2.10).
 - **[M45]** TE Connectivity — *DEUTSCH PCB enclosures and headers*. <https://te.com/en/products/connectors/automotive-connectors/intersection/deutsch-pcb-enclosures-and-headers.html>
   Kullanım: kartın kutuya kaydırılıp başlık ile kutu kilitlenene kadar itilmesi (kaydırarak takmanın endüstriyel örneği, PORT-INSERT-SLIDE). Durum: arama özetinden (V2.10).
+- **[M46]** XMB Seal — *How to calculate rubber seal compression force* (Lindley 1967 bağıntısı ve örnek hesap; ikincil kaynak). <https://www.xmbestseal.com/info/how-to-calculate-rubber-seal-compression-force-103529791.html>
+  Kullanım: O-ring'in birim boydaki tepkisi q = E_s·d·(1,25·ε^1,5 + 50·ε^6) (IP-CLAMP-PITCH, `web/js/ipcalc.js`, §9.2). Durum: V2.11 literatür taramasından (IP65-LITERATUR §9); özgün makale (P. B. Lindley, *Compression characteristics of laterally unrestrained rubber O-rings*, J. IRI, 1967) okunamadı. Mertebesi Parker'ın 0,070" kesit grafiğiyle karşılaştırıldı (IP65-LITERATUR §3.2, §7).
+- **[M47]** Wikipedia — *Shore durometer* (Gent bağıntısı). <https://en.wikipedia.org/wiki/Shore_durometer>
+  Kullanım: Shore A sertliğinden elastomer modülü E_s = 0,0981·(56 + 7,62336·S) / (0,137505·(254 − 2,54·S)) MPa; 70 Shore A → ≈ 5,5 MPa (IP-CLAMP-PITCH). Durum: V2.11 literatür taramasından (IP65-LITERATUR §9); ikincil kaynak, A. N. Gent'in özgün makalesi okunmadı.
+- **[M48]** Apple Rubber — *Seal Design Guide: Seal Compression / Squeeze*. <https://www.applerubber.com/seal-design-guide/operating-environment-factors/seal-compression-squeeze/>
+  Kullanım: statik contada izin verilen sıkışma bandı (~%10–40); alt sınırı ε_min %10 (`sealing.json` `squeeze_min`; IP-CLAMP-PITCH). Durum: V2.11 literatür taramasından (IP65-LITERATUR §3.1, §9); kural metniyle birebir karşılaştırılmadı.
+- **[M49]** Marco Rubber — *O-Ring Gland General Design Considerations* (PDF). <https://www.marcorubber.com/downloads/Marco-O-Ring-Gland-General-Design-Considerations.pdf>
+  Kullanım: yüz contasında önerilen sıkıştırma %20–30 ([M1] ile aynı aralık; §9.2 conta tablosu). Yalnızca TASARIM-ALGORITMASI.md'de; katalogda kaynak değil. Durum: V2.11 literatür taramasından (IP65-LITERATUR §3.1, §9); kural metniyle birebir karşılaştırılmadı.
+- **[M50]** Wevolver / Jiga — *Designing a Waterproof Enclosure: A Simple Guide*. <https://www.wevolver.com/article/designing-a-waterproof-enclosure-a-simple-guide>
+  Kullanım: su geçirmez kutunun genel ilkeleri (tek ve sürekli conta halkası, köşe radyüsü, düz oturma yüzeyi; IP-PORT-USAGE) ve plastik el cihazında bağlantı elemanları arası en çok ~35 mm pratiği (IP-CLAMP-PITCH'in FDM sonucuyla karşılaştırma, §9.2). Durum: V2.11 literatür taramasından (IP65-LITERATUR §3.1, §3.2, §9); kural metniyle birebir karşılaştırılmadı.
+- **[M51]** icotek — *KEL-FG-ER* (önceden fişlenmiş kablo için bölünebilen kablo girişi; ürün sayfası). <https://www.icotek.com/en/products/cable-entry-systems/kel-fg-er>
+  Kullanım: fişi rakordan geçmeyen kabloda bölünebilen kablo girişi (IP-PLUG-ZONE; malzeme listesi ve montaj notu). Durum: V2.11 literatür taramasından (IP65-LITERATUR §3.3, §9); kural metniyle birebir karşılaştırılmadı.
+- **[M52]** Phoenix Contact — *CES kablo girişi sistemi* (Mouser tanıtım sayfası). <https://www.mouser.in/new/phoenix-contact/PhoenixCES/>
+  Kullanım: [M51] ile aynı (fişli kablo için kablo girişi). Durum: V2.11 literatür taramasından (IP65-LITERATUR §3.3, §9); kural metniyle birebir karşılaştırılmadı.
+- **[M53]** Polycase — *How to calculate temperature rise inside enclosures*. <https://www.polycase.com/techtalk/aluminum-enclosures/how-to-calculate-temperature-rise-inside-enclosures.html>
+  Kullanım: kapalı kutuda sıcaklık artışı bağıntısı ([M15] ile birlikte; IP-THERMAL). Durum: V2.11 literatür taramasından (IP65-LITERATUR §3.5, §9); kural metniyle birebir karşılaştırılmadı.
+- **[M54]** AIM Processing — *4 Tips for Waterproofing Electronic Enclosures*. <https://www.aimprocessing.com/blog/4-tips-for-waterproofing-electronic-enclosures>
+  Kullanım: her delik, vida, konnektör ve rakor bir sızıntı yoludur, sayıları en aza indirilir (IP-PORT-USAGE varsayılanı: en az penetrasyon). Durum: V2.11 literatür taramasından (IP65-LITERATUR §3.3, §9); kural metniyle birebir karşılaştırılmadı.
+- **[M55]** Bud Industries — *Selecting an IP67 Enclosure for Outdoor Electronics Applications* (2026). <https://www.budind.com/blog/2026/04/selecting-an-ip67-enclosure-for-outdoor-electronics-applications/>
+  Kullanım: [M54] ile aynı. Durum: V2.11 literatür taramasından (IP65-LITERATUR §3.3, §9); kural metniyle birebir karşılaştırılmadı.
+- **[M56]** SD Association — microSD kart ölçüsü (SD Physical Layer Specification, mekanik bölüm: microSD 11 × 15 × 1,0 mm).
+  Kullanım: `plugs.json` `sd` satırı (w 11, h 1, len 15; `v: false`): microSD açıklığı kart kesitine göre açılır, kartın kavranabileceği derinlik 15 − 10 = 5 mm (PORT-PLUG-REACH; kavrama payı varsayım). Durum: yaygın standart ölçüsü (spec §4.3 tablosu); belge bu sürümde açılmadı, bağlantı verilmedi (V2.11).
 
 ## Anten ve RF
 
@@ -368,6 +394,8 @@ Bu kaynaklar yalnızca 3B önizlemedeki varsayılan renkler için kullanıldı (
   Kullanım: 1 MHz dielektrik sabitleriyle malzeme sıralaması. Durum: kontrol edilmedi.
 - **[R23]** Journal of Microwaves, Optoelectronics and Electromagnetic Applications (SciELO) — *Characterization of the Dielectric Properties of 3D Printing Filaments Using Cavity Perturbation Technique for 5G Applications*. <https://www.scielo.br/j/jmoea/a/LfyhQSc9nZZzpRwtYbKCTNs/?lang=en>
   Kullanım: FDM dolgu oranına göre dielektrik sabiti. Durum: kontrol edilmedi.
+- **[R24]** Kablosuz yonga ve modül aile adları (üreticilerin ürün hatları; iç mühendislik notu).
+  Kullanım: RF parçasının adından tanınması (`design.js` `RF_FAMILY`): Espressif ESP32/ESP8266 ve WROOM/WROVER, Infineon CYW43, Broadcom BCM43, Nordic nRF24/51–54/70/91, TI CC1101/CC13xx/CC25xx/CC26xx/CC32xx ve WL18xx, Semtech SX126x/SX127x ve LLCC68, HopeRF RFM, Digi XBee, ST STM32WB/WL, Silicon Labs EFR32, Realtek RTL87xx, Microchip ATWINC; genel sözcükler WLAN, wireless, Zigbee (RF-METAL-BODY, RF-KEEPOUT-METAL, RF-LOSSY-MATERIAL). Örnekler: Pico W veri sayfası kablosuz yongayı "CYW43439" diye [B1], Olimex ESP32-EVB kart dosyası modülü "ESP32-WROOM-32E" diye adlandırır [B3]. Durum: **varsayım (V)**; liste eksik kalabilir (adından tanınmayan radyo için iletken gövdede bilgi verilir) ya da radyosuz bir aile üyesini RF sayabilir (ör. ESP32-P4).
 
 ## Algoritma ve raporlama
 
@@ -437,6 +465,8 @@ Bu gruptaki kaynaklar sayısal eşik değil, yöntem ve sunum ilkesi için kulla
   Kullanım: hata, uyarı ve karar bedelinin öncelik sırasıyla karşılaştırılması (§6.10). Durum: tanım kaynakta okundu (V2.5).
 - **[A32]** Wikipedia — *Design for assembly* (Boothroyd–Dewhurst yöntemi). <https://en.wikipedia.org/wiki/Design_for_assembly>
   Kullanım: yukarıdan takma ve en az yön değişimi ilkesi; kaydırarak takma tek ek hareket ekler (PORT-INSERT-SLIDE, [M24] ile birlikte). Durum: arama özetinden (V2.10).
+- **[A33]** S. Zilberstein — *Using Anytime Algorithms in Intelligent Systems*, AI Magazine 17(3), 1996.
+  Kullanım: anytime arama: taban bütçe bitince en iyi aday hâlâ hata içeriyorsa Anında tasarım en çok 800 hesap daha sürer (`INSTANT_EXTEND`, §6.10). Durum: yalnızca atıf; makale bu sürümde açılmadı, bağlantı verilmedi (V2.11).
 
 ## Geometri çekirdeği
 
@@ -513,6 +543,23 @@ Kaynaklarda bulunan, bu sürümde düzeltilmeyen veri notları: mevcut ISO 7045 
 
 V2.1 inceleme düzeltmeleri: DIN 7985 M2 uç no. PH1 (boltport [T11]: no. 1, m H 2,5, m Z 2,4), ISO 7045 M2 PH0 (ISO 7045:2011 Tablo 1: no. 0, m H 1,9) — ISO 7045 notu M2 farkını yazar. DIN 963 M6 k en büyük 3 (Würth broşürü Tabelle 2 [T8]: 0,96 / 1,2 / 1,5 / 1,65 / 1,93 / 2,2 / 2,5 / 3 / 4 / 5; fasten.it DIN 965 de 3 verir, fasten.it DIN 963 sayfasındaki 3,3 ISO değeridir) — ISO 2009 notu DIN 965/966 notlarıyla aynı "M6 dk/k 11/3→11,3/3,3" biçimindedir.
 
+## Örnek kartlar (korpus, V2.11)
+
+Görülmemiş dört örnek kartın (`web/samples/`, `tools/make-sample-step.ps1`) modellendiği belgeler. Kart ölçüleri, delikler, konnektör konumları ve parça adları bunlardandır; kaynaksız ölçüler üretici betiğinde `YAKLASIK` diye işaretlidir. Sonuçlar `docs/KORPUS.md`'dedir.
+
+- **[B1]** Raspberry Pi — *Raspberry Pi Pico W Datasheet* (RP-008312-DS-2). <https://pip-assets.raspberrypi.com/categories/686-raspberry-pi-pico-w/documents/RP-008312-DS-2-pico-w-datasheet.pdf>
+  Kullanım: kart 51 × 21 × 1 mm, 4 × Ø2,1 delik (Şekil 3), bileşen yerleşimi (Ek C, Şekil 14), anten bölgesinde malzeme olmaması, parça etiketleri. Durum: PDF (≈ 20 MB) indirilip okundu, depoya eklenmedi (V2.11).
+- **[B2]** BeagleBoard.org — *BeagleBone Black System Reference Manual*: genel bakış, konnektörler ve mekanik bölümler. <https://docs.beagleboard.io/boards/beaglebone/black/ch04.html>, <https://docs.beagleboard.io/boards/beaglebone/black/ch07.html>, <https://docs.beagleboard.io/boards/beaglebone/black/ch09.html>
+  Kullanım: kart 86,36 × 54,61 mm, delik konumları ve konnektör gövdeleri (mekanik çizimler), parça etiketleri (Şekil 430; P8/P9 için "Expansion Connectors"). Durum: sayfalar okundu (V2.11); delik çapı ve yükseklikler yaklaşık.
+- **[B3]** Olimex — *ESP32-EVB* Rev. L KiCad kart dosyası (GitHub OLIMEX/ESP32-EVB). <https://github.com/OLIMEX/ESP32-EVB>, <https://raw.githubusercontent.com/OLIMEX/ESP32-EVB/master/HARDWARE/REV-L/ESP32-EVB_Rev_L.kicad_pcb>
+  Kullanım: kart 75,184 × 74,676 mm, 3 × Ø3,3 delik (MH1–MH3), ayak izlerinden parça konumları, parça adları (başvuru kodu + BOM değeri). Durum: dosya tarayıcıda okundu, kaydedilmedi (V2.11); yükseklikler yaklaşık.
+- **[B4]** NVIDIA — *Jetson Nano Developer Kit User Guide* (DA_09402_003). <https://developer.download.nvidia.com/embedded/L4T/r32-3-1_Release_v1.0/Jetson_Nano_Developer_Kit_User_Guide.pdf>
+  Kullanım: konnektör konumları ve etiketleri (üst ve ön görünüş çizimlerinden ölçekle, ±2 mm). Durum: PDF indirilip okundu, depoya eklenmedi (V2.11).
+- **[B5]** Farnell — *NVIDIA Jetson Nano Developer Kit* veri sayfası (3799946). <https://www.farnell.com/datasheets/3799946.pdf>
+  Kullanım: kit ölçüsü 100 × 79 × 30,21 mm. Durum: PDF indirilip okundu, depoya eklenmedi (V2.11).
+- **[B6]** NVIDIA Developer Forums — *Jetson Nano Dev kit mounting holes?* (2023; P3449 PCB çizimi), *Jetson Nano Hole Layout (Developer Kit)*, *Jetson Nano mounting holes pattern schematic*. <https://forums.developer.nvidia.com/t/jetson-nano-dev-kit-mounting-holes/239242>, <https://forums.developer.nvidia.com/t/jetson-nano-hole-layout-developer-kit/73624>, <https://forums.developer.nvidia.com/t/jetson-nano-mounting-holes-pattern-schematic/75437>; çizim: <https://global.discourse-cdn.com/nvidia/original/3X/f/f/ffeda5153dce60b64d4447e915e688e8fbd2033d.jpeg>
+  Kullanım: taşıyıcı kartın 4 × Ø2,75 NPTH deliği, 86 × 58 desen, sol kenardan 4, G/Ç kenarından 17 mm (NVIDIA'nın taşıyıcı kart belirtiminde delik konumu yok). Durum: başlıklar ve çizim okundu; ikincil kaynak (V2.11).
+
 ## Kullanılmayan ya da erişilemeyen kaynaklar
 
 - GlobalSpec'in Ensinger veri sayfası listesi güvenlik denetimi (403) gösterdi; okunmadı. Yerine Ensinger'in kendi ürün sayfaları okundu ([V1]–[V5]).
@@ -530,7 +577,7 @@ V2.1 inceleme düzeltmeleri: DIN 7985 M2 uç no. PH1 (boltport [T11]: no. 1, m H
 | FDM | F1 `ultimaker`, F2 `prusaModel`, F3 `prusaElephant`, F4 `prusaWarp`, F5 `formlabsWall`, F7 `stratasysFdm`, F8 `hubsFdm`, F9 `hubsShell`, F10 `hubsEnclosure`, F11 `hubsThreaded`, F12 `hubsInterlock`, F13 `hubsAccuracy`, F16 `heBridge`, F17 `cncKitchen`, F18 `cncKitchenTable`, F20 `spirol`, F22 `hubsSnap`, F23 `fictivSnap` |
 | CNC | C1 `hubsCnc`, C2 `hubsCncCost`, C4 `xometryCnc`, C5 `xometryCorner`, C7 `xometryChamfer`, C8 `ensinger`, C11 `protolabsMill`, C12 `protolabsComplex`, C16 `protolabsFillet`, C18 `fictivCnc`, C19 `fictivGlossary`, C20 `nasa`, C21 `bossard`, C22 `mcam`, C23 `boedeker`, C24 `iso13715`, C25 `boedekerDrill` |
 | Enjeksiyon | K1 `protolabsWall`, K2 `protolabsStronger`, K3 `protolabsBasics`, K4 `protolabsBoss`, K5 `protolabsDraft`, K6 `protolabsDfm1`, K7 `protolabsCorners`, K8 `dupont`, K9 `ticona`, K10 `avient`, K11 `boellhoff`, K12 `bonenberger`, K14 `fathom`, K17 `fictivEnclosure`, K18 `fictivImSpec`, K19 `bayerSnap`, K21 `bayerAti` |
-| Muhafaza | M1 `parker`, M2 `element`, M3 `rogers`, M4 `rst`, M5 `gore`, M20 `pcbway`, M21 `obo`, M22 `lapp`, M23 `sevilla`, M24 `mitDfa`, M25 `standoffBlog`, M26 `iso7089`, M27 `rsMount`, M28 `macrofab`, M29 `ulRti`, M30 `ensingerTemp`, M31 `parkerFace`, M32 `parkerMat`, M33 `oringTol`, M35 `sma67`, M36 `usbif`, M44 `hammondSlide` |
+| Muhafaza | M1 `parker`, M2 `element`, M3 `rogers`, M4 `rst`, M5 `gore`, M15 `automationDirect`, M20 `pcbway`, M21 `obo`, M22 `lapp`, M23 `sevilla`, M24 `mitDfa`, M25 `standoffBlog`, M26 `iso7089`, M27 `rsMount`, M28 `macrofab`, M29 `ulRti`, M30 `ensingerTemp`, M31 `parkerFace`, M32 `parkerMat`, M33 `oringTol`, M35 `sma67`, M36 `usbif`, M44 `hammondSlide`, M46 `lindley`, M47 `gent`, M48 `appleRubber`, M50 `wevolver`, M51 `icotek`, M52 `phoenixCes`, M53 `polycase`, M54 `aim`, M55 `bud` |
 | RF | R1 `espressif`, R3 `microchip`, R4 `digi`, R7 `tiMatch`, R8 `taoglasFlex`, R14 `antenova`, R16 `johanson`, R18 `pasternack` |
 | Algoritma | A1 `kicad`, A22 `autodeskDfm`, A23 `altiumDfma` |
 | Standartlar | N1 `vdi2230`, N2 `iso273`, N3 `en60715`, N4 `isoScrews`, N5 `din974`, N6 `iec60529`, N7 `galvanic`, N8 `materialTds` |
@@ -539,6 +586,8 @@ V2.1 inceleme düzeltmeleri: DIN 7985 M2 uç no. PH1 (boltport [T11]: no. 1, m H
 | Malzeme veri sayfaları (V2.4) | D1, D8–D21 `snapModulus` (LID-SNAP-FORCE) |
 
 ## Sürüm geçmişi
+
+- **V2.11 (Aralık 2026):** IP portlarının kullanımı, kapak sıkıştırmasının hesabı, ısı ve görülmemiş kartlar için kaynaklar. Literatür taramasının tam listesi `docs/IP65-LITERATUR.md` §9'dadır. Atıf yapılanlar eklendi: [M46] Lindley (ikincil, özgün okunamadı), [M47] Gent, [M48] Apple Rubber, [M49] Marco, [M50] Wevolver, [M51] icotek, [M52] Phoenix CES, [M53] Polycase, [M54] AIM, [M55] Bud, [M56] SD Association (microSD kart ölçüsü; belge açılmadı); [M15] IP-THERMAL'de kullanıldı. [R24] kablosuz yonga aile adları (V), [A33] Zilberstein (yalnızca atıf), [C26] freze çapı serisi (V; arama doğrulamadı), [D22] Al 6061 modülü. Yeni "Örnek kartlar" bölümü ([B1]–[B6]): Pico W ve Jetson PDF'leri indirilip okundu, depoya eklenmedi; Olimex kart dosyası tarayıcıda okundu. Katalogda `lindley`, `gent`, `appleRubber`, `wevolver`, `aim`, `bud`, `icotek`, `phoenixCes`, `automationDirect`, `polycase` kaynakları eklendi; IP-PORT-USAGE, IP-PLUG-ZONE ve IP-THERMAL eklendi (148 kural).
 
 - **V2.10 (Aralık 2026):** kaydırarak takma yolu için kaynaklar. IP standartları ve rehberleri yapım kuralı vermez ([N9], [N10]); karar sızdırmaz konnektör ve kutu üreticilerinin uygulamasından ([M40]–[M45]) ve DFA ilkesinden ([A32], [M24]) çıkarıldı. [M38] ve [M39] okundu (ikincil); diğerleri arama özetinden, PDF'ler açılmadı. Katalogda `hammondSlide` eklendi; PORT-INSERT-SLIDE eklendi (145 kural).
 

@@ -35,11 +35,11 @@
 import { RULES, ruleInfo, CATEGORIES, LEVELS, PROCESSES, TREAT_RULE_IDS } from '../js/dfm/catalog.js';
 import { findingsFromChecks, reviewBuild, summarize, fingerprint, mergeBuildFindings, staleWaivers } from '../js/dfm/review.js';
 import { runDesignLoop, baseParams, AUTO_KEYS } from '../js/dfm/loop.js';
-import { defaultParams, libraryTypes, usesTapOverrun, hexCornerFit, computeDesign, paramHint, portAdjust } from '../js/design.js';
-import { treatmentFor, nutMaxTool, nutDogboneR, cncToolDiameter, concaveMinR, lidTubeDraft, stdCutterAtMost, bossRoot, cncDepthMachinable, stdCutterForDepth, cncCornerLimits } from '../js/treat.js';
+import { defaultParams, libraryTypes, usesTapOverrun, hexCornerFit, computeDesign, paramHint, portAdjust, RF_LID_ORDER } from '../js/design.js';
+import { treatmentFor, nutMaxTool, nutDogboneR, cncToolDiameter, concaveMinR, lidTubeDraft, stdCutterAtMost, bossRoot, cncDepthMachinable, stdCutterForDepth, cncCornerLimits, STD_CUTTERS } from '../js/treat.js';
 import * as fitsMod from '../js/fits.js';
 import { SNAP_STRAIN, SNAP_FALLBACK, snapAllow, armStrain, armLength, SNAP_FRICTION, SNAP_FRICTION_ROW, snapFriction, armForce, snapForce } from '../js/snap.js';
-import { runInstant, minHolesKept, applyMove, instantBase, instantCost, instantPorts, instantOptions, INSTANT_KEYS, specKey } from '../js/dfm/instant.js';
+import { runInstant, minHolesKept, applyMove, instantBase, instantCost, instantPorts, instantOptions, INSTANT_KEYS, INSTANT_COST, INSTANT_EXTEND, specKey } from '../js/dfm/instant.js';
 import { explodeLayout, explodeGap } from '../js/explode.js';
 import { appearanceFor, checkAppearanceTable } from '../js/appearance.js';
 import { UI_MODE_KEY, UI_MODES, readUiMode, writeUiMode } from '../js/ui-mode.js';
@@ -676,7 +676,8 @@ for (const [rid, extra] of cases) {
     lkSc.fixes[1].value === 2 && lkSc.fixes[1].auto === false && !lkSc.fixAuto && lkS.stop === 'needs-user', `${lkSc?.level} derinlik ${lkS.design.z.cavTop - lkS.design.z.floorTop} ${JSON.stringify(lkSc?.fixes)} ${lkS.stop}`);
   const lk2 = runDesignLoop(analysis, pom, { userParams: { cornerRadius: 1.6 } }, opts({ toolDiameter: 2 }));
   check('dfm3: Ø2 freze seçilince kilitli 1,6 mm köşe CNC-CORNER-TOOL\'u geçer', lk2.findings.find((fd) => fd.rule === 'CNC-CORNER-TOOL')?.level === 'ok');
-  check('dfm3: standart freze önerisi (1, 1,5 … 6)', stdCutterAtMost(2.75) === 2.5 && stdCutterAtMost(0.9) === null && stdCutterAtMost(7) === 6 && stdCutterAtMost(2) === 2);
+  check('dfm3: standart freze önerisi (1, 1,5 … 6, 8, 10, 12)', stdCutterAtMost(2.75) === 2.5 && stdCutterAtMost(0.9) === null && stdCutterAtMost(7) === 6 && stdCutterAtMost(2) === 2 &&
+    stdCutterAtMost(9) === 8 && stdCutterAtMost(30) === 12);
   const n25 = runDesignLoop(analysis, pom, { userParams: {} }, opts({ toolDiameter: 2.5, insertSpec: nutSpec }));
   const n25f = n25.findings.filter((fd) => fd.rule === 'CNC-NUT-POCKET-TOOL');
   const tr25 = treatmentFor(n25.design, pom);
@@ -1735,7 +1736,8 @@ for (const [rid, extra] of cases) {
   // yoluna geçer (açıklık açılmaz); pencere ve takma yolu kapaklı yoldaki konnektörle (DC jakı) sınanır
   const DCJ = { ...SMA, name: 'DC_Jack_Edge' };
   const DCJ2 = { ...SMA2, name: 'DC_Jack_Edge_2' };
-  const I4 = runDesignLoop(tall([CAP, DCJ, DCJ2]), petg, { userParams: {} }, opts({ sealing: ip67 }));
+  // V2.11: kapaklı yol kullanıcı seçimidir (dışarıdan servis); varsayılanda DC jakı kalıcı kablo, ikinci jak kullanılmıyor
+  const I4 = runDesignLoop(tall([CAP, DCJ, DCJ2]), petg, { userParams: {} }, opts({ sealing: ip67, portOverrides: new Map([['2|+X', { usage: 'access' }], ['3|-X', { usage: 'access' }]]) }));
   const i4 = insOf(I4);
   check('v272: IP67\'de pencere kalır (çentik conta kanalını keser); karşılıklı duvarları geçen kapaklı konnektörler PORT-INSERT hatası, düzeltme önerilmez, IP-PORT-NOTCH çıkmaz',
     portBy(I4, DCJ.name)?.crossing && portBy(I4, DCJ.name).style === 'window' && portBy(I4, DCJ2.name)?.crossing && portBy(I4, DCJ2.name).style === 'window' &&
@@ -2345,25 +2347,26 @@ const oringTable = await getJson('../rules/orings.json').catch(() => null);
 const ipMod = await import('../js/ipport.js').catch(() => ({}));
 const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
 {
-  const { SEAL_PATHS, SEAL_PATH_LABEL, defaultSealPath, sealPathOf, panelTypeFor, plugEnvelope, plugAdjust, roofOpening, roofProfile,
+  const { SEAL_PATHS, SEAL_PATH_LABEL, defaultUsage, usageOf, USAGE_PATH, panelTypeFor, plugEnvelope, plugAdjust, roofOpening, roofProfile,
     coverLayout, mergeGroups, coverFasteners, coverSeatPlane, pickLength } = ipMod;
   const T = (fn) => { try { return fn(); } catch (e) { return `hata: ${e?.message || e}`; } };
   const near = (a, b, e = 1e-6) => Number.isFinite(a) && Math.abs(a - b) <= e;
   const J = (v) => JSON.stringify(v);
-  check('v29: yollar ve etiketleri', T(() => SEAL_PATHS.join())  === 'panel,gland,cover,open' && SEAL_PATH_LABEL?.cover === 'Vidalı kapak' &&
+  check('v29: yollar ve etiketleri', T(() => SEAL_PATHS.join())  === 'lid,panel,gland,cover,open' && SEAL_PATH_LABEL?.cover === 'Vidalı kapak' &&
     SEAL_PATH_LABEL?.panel === 'Panel parçası (IP67)', J(SEAL_PATHS));
-  const pathsOf = (list) => T(() => list.map((n) => defaultSealPath(n)).join());
+  // V2.11: yol kullanımdan çıkar (defaultSealPath / sealPathOf kalktı): varsayılan kullanımın yolu ve eski projelerin seal alanı
+  const pathsOf = (list) => T(() => list.map((n) => USAGE_PATH[defaultUsage(n, null, null)] ?? 'yok').join());
   const pPanel = pathsOf(['SMA_Edge_Mount', 'Conn_Coaxial_SMA', 'RP-SMA_Jack', 'BNC_Jack', 'M12_A_Coded']);
   const pGland = pathsOf(['TerminalBlock_Phoenix_MKDS', 'JST_XH_B2B', 'XT60_Male']);
-  const pCover = pathsOf(['USB_C_Receptacle', 'D_SMA', 'SMAJ15A', '']);
-  check('v29: varsayılan yol addan: SMA, RP-SMA, BNC, M12 → panel; klemens, JST, XT60 → rakor',
+  const pNone = pathsOf(['USB_C_Receptacle', 'D_SMA', 'SMAJ15A', '']);
+  check('v29: varsayılan yol addan (kullanımdan): SMA, RP-SMA, BNC, M12 → panel; klemens, JST, XT60 → rakor',
     pPanel === 'panel,panel,panel,panel,panel' && pGland === 'gland,gland,gland', `${pPanel} | ${pGland}`);
-  check('v29: varsayılan yol: USB-C, diyot kılıfı D_SMA, TVS SMAJ15A ve adsız → kapak (SMA sözcüğü yalnız konnektörde)',
-    pCover === 'cover,cover,cover,cover', pCover);
+  check('v29: varsayılan kullanım: USB-C, diyot kılıfı D_SMA, TVS SMAJ15A ve adsız → kullanılmıyor, yol yok (SMA sözcüğü yalnız konnektörde)',
+    pNone === 'yok,yok,yok,yok', pNone);
   const ovm = new Map([['p|-X', { seal: 'open' }], ['q|-X', { seal: 'xyz' }]]);
-  const sp = T(() => [sealPathOf({ key: 'p|-X', name: 'USB_C_Receptacle' }, ovm), sealPathOf({ key: 'q|-X', name: 'USB_C_Receptacle' }, ovm),
-    sealPathOf({ key: 'p|-Y', name: 'USB_C_Receptacle' }, ovm), sealPathOf({ key: 'p|-X', name: 'SMA_Edge_Mount' }, null)].join());
-  check('v29: kullanıcının yolu kenar başına (partId|kenar); geçersiz yol yok sayılır', sp === 'open,cover,cover,panel', sp);
+  const sp = T(() => [usageOf({ key: 'p|-X', name: 'USB_C_Receptacle' }, ovm), usageOf({ key: 'q|-X', name: 'USB_C_Receptacle' }, ovm),
+    usageOf({ key: 'p|-Y', name: 'USB_C_Receptacle' }, ovm), usageOf({ key: 'p|-X', name: 'SMA_Edge_Mount' }, null)].map((u) => u.usage).join());
+  check('v29: eski projenin yolu (seal) kenar başına kullanıma çevrilir (partId|kenar); geçersiz yol yok sayılır', sp === 'open,none,none,field', sp);
   const pt = T(() => [panelTypeFor('SMA_Edge_Mount', 'panel'), panelTypeFor('RP-SMA_Jack', 'panel'), panelTypeFor('BNC_Jack', 'panel'),
     panelTypeFor('USB_C_Receptacle', 'panel'), panelTypeFor('XT60_Male', 'gland'), panelTypeFor('USB_C_Receptacle', 'gland')]);
   check('v29: panel tipi: SMA → sma-bh-ip67, RP-SMA → rpsma-bh-ip67, BNC/USB → yok; rakor M12, XT → M16',
@@ -2371,9 +2374,9 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     pt[4]?.type === 'gland' && pt[4]?.size === 'M16' && pt[5]?.type === 'gland' && pt[5]?.size === 'M12', J(pt));
   const ev = T(() => [plugEnvelope('USB_C_Receptacle', {}, plugsTable), plugEnvelope('HDMI_A', {}, plugsTable),
     plugEnvelope('HDMI_A', { plugW: 15, plugH: 5 }, plugsTable), plugEnvelope('USB_C', {}, null), plugEnvelope('X', { plugW: 10, plugH: 4 }, null)]);
-  check('v29: fiş zarfı: USB-C tablodan 12,35 × 6,5 (erişim 5); bilinmeyen → yok; kullanıcı ölçüsü önce; tablo yoksa yalnız kullanıcı',
-    Array.isArray(ev) && ev[0]?.id === 'usb-c' && ev[0].w === 12.35 && ev[0].h === 6.5 && ev[0].reach === 5 && ev[1] === null &&
-    ev[2]?.id === 'user' && ev[2].w === 15 && ev[2].h === 5 && ev[3] === null && ev[4]?.id === 'user' && ev[4].reach === 5, J(ev));
+  check('v29/v211: fiş zarfı: USB-C tablodan 12,35 × 6,5 (erişim 25 − 10 = 15); HDMI aile satırından 21 × 11; kullanıcı ölçüsü önce; tablo da kesit de yoksa yok; tablo yoksa kullanıcı ölçüsü genel boyla (erişim 20)',
+    Array.isArray(ev) && ev[0]?.id === 'usb-c' && ev[0].w === 12.35 && ev[0].h === 6.5 && ev[0].reach === 15 && ev[1]?.id === 'hdmi' && ev[1].w === 21 &&
+    ev[1].h === 11 && ev[2]?.id === 'user' && ev[2].w === 15 && ev[2].h === 5 && ev[3] === null && ev[4]?.id === 'user' && ev[4].reach === 20, J(ev));
   const pa = T(() => [plugAdjust(8.94, 3.26, { w: 12.35, h: 6.5 }), plugAdjust(3, 9, { w: 12.35, h: 6.5 })]);
   check('v29: zarfın uzun kenarı kesitin uzun kenarına paralel', Array.isArray(pa) && pa[0].plugW === 12.35 && pa[0].plugH === 6.5 &&
     pa[0].pad === 0 && pa[0].plugDu === 0 && pa[0].plugDz === 0 && pa[1].plugW === 6.5 && pa[1].plugH === 12.35, J(pa));
@@ -2432,8 +2435,9 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
   const pl = T(() => pickLength([4, 5, 6, 8, 10], 5, 4, 2.8));
   check('v29: pickLength ipport.js\'te (davranış aynı)', pl?.L === 8 && near(pl.engagement, 3) && pl.ok === true && pl.next === 10, J(pl));
   const usbc = plugsTable?.types?.find((t) => t.id === 'usb-c');
-  check('v29: plugs.json: erişim sınırı 5 mm; USB-C fiş gövdesi 12,35 × 6,5 mm, kaynak USB-IF',
-    plugsTable?.reach_max === 5 && usbc?.w === 12.35 && usbc?.h === 6.5 && /USB-IF/.test(usbc?.source || ''), J(usbc));
+  check('v29/v211: plugs.json v2: kavrama payı 10 mm, genel yedek (kenar 2, boy 30), sabit erişim sınırı yok; USB-C fiş gövdesi 12,35 × 6,5 mm, boy 25, kaynak USB-IF',
+    plugsTable?.version === 2 && plugsTable.grip_min === 10 && plugsTable.generic?.pad === 2 && plugsTable.generic?.len === 30 && !('reach_max' in plugsTable) &&
+    usbc?.w === 12.35 && usbc?.h === 6.5 && usbc?.len === 25 && /USB-IF/.test(usbc?.source || ''), J(usbc));
 }
 
 // ---------- V2.9 IP portları: tasarımda yol, fiş zarfına göre açıklık, Kontrol kuralları, köşe payı ve Anında anahtarları ----------
@@ -2472,7 +2476,7 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     ` · et ${L.design.params.wall} boşluk ${L.design.params.pcbClearanceEff?.toFixed?.(2)}` : 'port yok');
 
   // 1) IP65 kapaklı USB-C: açıklık fiş zarfına göre, FDM'de pahlı tavan
-  const L1 = run(anOver, { sealing: ip65 });
+  const L1 = run(anOver, { sealing: ip65, portOverrides: ovOf(K, { usage: 'access' }) });
   const u1 = portOf(L1);
   const rec1 = fdOf(L1, 'PORT-RECESS')[0];
   const br1 = fdOf(L1, 'FDM-BRIDGE')[0];
@@ -2483,15 +2487,14 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     !fdOf(L1, 'PORT-PLUG').length && !fdOf(L1, 'PORT-PLUG-REACH').length && c1.length === 1 && near(c1[0].roof, u1.roof) && near(c1[0].z1, u1.zHi),
     `${geo(L1, u1)} · RECESS ${rec1?.level} · BRIDGE ${br1?.level} ${br1?.measured}`);
 
-  // 2) Zarfı bilinmeyen kapaklı port
-  const anH = anOf([{ ...usbOver, name: 'HDMI_A_Receptacle' }]);
-  const L2 = run(anH, { sealing: ip65 });
+  // 2) Ailesi tanınmayan kapaklı port (V2.11): genel yedek zarf = kesit + kenar başına 2 mm
+  const anH = anOf([{ ...usbOver, name: 'Conn_Custom_Receptacle' }]);
+  const L2 = run(anH, { sealing: ip65, portOverrides: ovOf(K, { usage: 'access' }) });
   const h2 = portOf(L2);
   const pp2 = fdOf(L2, 'PORT-PLUG')[0];
-  check('v29: IP65 kapaklı portta fiş zarfı bilinmiyor (HDMI): PORT-PLUG hata ("Fiş ölçüsü gir"); PORT-RECESS susar, açıklık konnektör kesitinden',
-    RULES['PORT-PLUG']?.level === 'error' && h2?.seal === 'cover' && !h2.plugOpen && !h2.adj && pp2?.level === 'error' && pp2.fix?.key === 'portEdit' &&
-    pp2.fix.value === K && pp2.fix.label === 'Fiş ölçüsü gir' && !fdOf(L2, 'PORT-RECESS').length && near(h2.openWidth, 8.94 + 2 * (0.4 + relief), 1e-3) &&
-    // Döngü IP-RIM et düzeltmesini fiş hatası yüzünden reddetmez (SOFT_ERRORS)
+  check('v29/v211: IP65 kapaklı portta aile tanınmıyor: açıklık genel yedek zarftan (8,94 + 2 × 2); PORT-PLUG uyarı ("Fiş ölçüsü gir"); döngü IP-RIM et düzeltmesini reddetmez',
+    RULES['PORT-PLUG']?.level === 'warn' && h2?.seal === 'cover' && h2.plugOpen === true && h2.plugEnv?.generic === true && pp2?.level === 'warn' &&
+    pp2.fix?.key === 'portEdit' && pp2.fix.value === K && pp2.fix.label === 'Fiş ölçüsü gir' && near(h2.openWidth, 8.94 + 4 + 2 * (0.4 + relief), 1e-3) &&
     !L2.findings.some((x) => x.rule === 'IP-RIM' && (x.level === 'error' || x.level === 'warn')) && L2.design.params.wall >= 4 - 1e-9,
     `${geo(L2, h2)} · PLUG ${pp2?.level} ${JSON.stringify(pp2?.fix)}`);
 
@@ -2508,26 +2511,26 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     near(u3t.openWidth, wUsb, 1e-3) && u3t.roof === 0,
     `${geo(L3, u3)} · ${rec3?.level} ${keysOf(rec3)} · zarfla: ${geo(L3t, u3t)} ${rec3t?.level}`);
 
-  // 4) Fişin yetişmesi: ön yüz kart kenarından 3 mm içeride (algılanmaz, elle eklenir; IP'siz et 2 ile de 5 mm'yi aşar)
-  const anIn = anOf([{ name: 'USB_C_Receptacle', box: usbX(3) }]);
+  // 4) Fişin yetişmesi: ön yüz kart kenarından 14 mm içeride (algılanmaz, elle eklenir; IP'siz et 2 ile de 15 mm'yi aşar)
+  const anIn = anOf([{ name: 'USB_C_Receptacle', box: usbX(14) }]);
   const L4 = run(anIn, { sealing: ip65, portOverrides: ovOf(K, { add: true }) });
   const u4 = portOf(L4);
   const re4 = fdOf(L4, 'PORT-PLUG-REACH')[0];
   const L4n = run(anIn, { portOverrides: ovOf(K, { add: true, plug: 'table' }) });
   const re4n = fdOf(L4n, 'PORT-PLUG-REACH')[0];
-  check('v29: PORT-PLUG-REACH: zarfa göre açılan açıklıkta ön yüz erişim sınırının (5 mm) ötesinde → IP\'de hata ("Yolu değiştir"), IP\'siz uyarı',
-    RULES['PORT-PLUG-REACH']?.level === 'error' && u4?.plugOpen === true && u4.recess > 5 && re4?.level === 'error' && re4.limit === 5 &&
-    (re4.fixes || [re4.fix]).some((x) => x?.key === 'portEdit' && x.value === K && x.label === 'Yolu değiştir' && x.field === 'seal') && portOf(L4n)?.plugOpen === true &&
-    re4n?.level === 'warn' && !(re4n.fixes || [re4n.fix]).some((x) => x?.label === 'Yolu değiştir'),
+  check('v29/v211: PORT-PLUG-REACH: zarfa göre açılan açıklıkta ön yüz erişim sınırının (len − 10; USB-C 15 mm) ötesinde → IP\'de hata ("Servise çevir"), IP\'siz uyarı',
+    RULES['PORT-PLUG-REACH']?.level === 'error' && u4?.plugOpen === true && u4.recess > 15 && re4?.level === 'error' && re4.limit === 15 &&
+    (re4.fixes || [re4.fix]).some((x) => x?.key === 'portUsage' && x.value === `${K}|service` && x.label === 'Servise çevir') && portOf(L4n)?.plugOpen === true &&
+    portOf(L4n).recess > 15 && re4n?.level === 'warn' && !(re4n.fixes || [re4n.fix]).some((x) => x?.key === 'portUsage'),
     `${geo(L4, u4)} · IP ${re4?.level} ${keysOf(re4)} · IP'siz ${re4n?.level}`);
 
   // 5) IP'de açık bırakılan port
   const L5 = run(anFlush, { sealing: ip65, portOverrides: ovOf(K, { seal: 'open' }) });
   const s5 = fdOf(L5, 'IP-PORT-SEAL')[0];
   const L5d = run(anFlush, { sealing: ip65, portOverrides: ovOf(K, { seal: 'open', enabled: false }) });
-  check('v29: IP-PORT-SEAL: IP\'de açık bırakılan port hata, düzeltme vidalı kapak (portSeal); IP-OPEN-PORT kalktı; kapatılan port yol istemez',
+  check('v29: IP-PORT-SEAL: IP\'de açık bırakılan port hata, düzeltme dışarıdan servis (portUsage); IP-OPEN-PORT kalktı; kapatılan port yol istemez',
     RULES['IP-PORT-SEAL']?.level === 'error' && !RULES['IP-OPEN-PORT'] && portOf(L5)?.seal === 'open' && s5?.level === 'error' && s5.cat === 'ip' &&
-    s5.fix?.key === 'portSeal' && s5.fix.value === `${K}|cover` && !fdOf(L5d, 'IP-PORT-SEAL', null).length,
+    s5.fix?.key === 'portUsage' && s5.fix.value === `${K}|access` && !fdOf(L5d, 'IP-PORT-SEAL', null).length,
     `${s5?.level} ${JSON.stringify(s5?.fix)} · kapalı portta ${fdOf(L5d, 'IP-PORT-SEAL', null).length} bulgu`);
 
   // 6) Review Focus 1: IP'siz projede port yolu yok sayılır
@@ -2544,7 +2547,7 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     { name: 'USB_C_Receptacle', box: { min: [30, -1, 1.6], max: [38.94, 6.35, 4.86] }, edges: [{ side: '-Y', kind: 'overhang', value: 1 }] },
   ]);
   const C0 = run(anC, { lidMode: 'corner' });
-  const C1 = run(anC, { lidMode: 'corner', sealing: ip65 });
+  const C1 = run(anC, { lidMode: 'corner', sealing: ip65, portOverrides: ovOf('5|-Y', { usage: 'access' }) });
   check('v29: köşe payı ekseni IP\'de yalnızca kapaklı ya da açık konnektör kenarlarını sayar (SMA panel, JST rakor sayılmaz): IP\'siz Y, IP65 X; FAS-CORNER-AXIS yok',
     C0.design.cornerPlan?.axis === 1 && C1.design.cornerPlan?.axis === 0 && !C1.findings.some((x) => x.rule === 'FAS-CORNER-AXIS'),
     `IP'siz ${C0.design.cornerPlan?.axis} · IP65 ${C1.design.cornerPlan?.axis} · ${C1.findings.filter((x) => x.rule === 'FAS-CORNER-AXIS').map((x) => x.level).join()}`);
@@ -2556,28 +2559,33 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
   const sp8 = L8.design.sealing?.ports || [];
   const sx8 = sp8.find((q) => q.key === '3|-X');
   const sy8 = sp8.find((q) => q.key === '3|-Y');
-  check('v29: iki duvardan port veren parçada yol kenar başına: −X kapaklı (varsayılan), −Y açık (kullanıcı); sealing.ports ikisini listeler',
-    portOf(L8, '3|-X')?.seal === 'cover' && portOf(L8, '3|-Y')?.seal === 'open' && sx8?.path === 'cover' && sx8.auto === true && sx8.partId === 3 &&
+  check('v29: iki duvardan port veren parçada yol kenar başına: −X rakor (varsayılan; V2.11 tek USB-C güç portu → kalıcı kablo), −Y açık (kullanıcı); sealing.ports ikisini listeler',
+    portOf(L8, '3|-X')?.seal === 'gland' && portOf(L8, '3|-Y')?.seal === 'open' && sx8?.path === 'gland' && sx8.usage === 'cable' && sx8.auto === true && sx8.partId === 3 &&
     sx8.name === 'USB_C_Receptacle' && sx8.side === '-X' && sy8?.path === 'open' && sy8.auto === false && sy8.side === '-Y', `${(L8.design.ports || []).map((p) => `${p.key}:${p.seal}`).join()} · ${JSON.stringify(sp8)}`);
 
   // 9–10) Duvarı geçen kapaklı port, PCB–duvar boşluğu 1,5 mm (kilitli): kaydırma yolunu kavite duvarı kesiyor → "Kaydırma
   // payı aç" (V2.10); "İçeri al" derinliği artırır
   const anX = anOf([{ name: 'USB_C_Receptacle', box: usbX(-2.5), edges: [{ side: '-X', kind: 'overhang', value: 2.5 }] }]);
   const lock15 = { pcbClearance: 1.5 };
-  const L9 = run(anX, { sealing: ip65 }, lock15);
+  const L9 = run(anX, { sealing: ip65, portOverrides: ovOf(K, { usage: 'access' }) }, lock15);
   const u9 = portOf(L9);
   const in9 = fdOf(L9, 'PORT-INSERT')[0];
   check('v29/v210: IP\'de duvarı geçen kapaklı port, kaydırma yolunu kavite duvarı kesiyor: PORT-INSERT düzeltmesi "Kaydırma payı aç" (insertRoom, +X|mm)',
     u9?.crossing === true && u9.seal === 'cover' && in9?.level === 'warn' && in9.fix?.key === 'insertRoom' && /^\+X\|\d+(\.\d)?$/.test(in9.fix.value) &&
     in9.fix.label === 'Kaydırma payı aç',
     `${geo(L9, u9)} · ${in9?.level} ${JSON.stringify(in9?.fix)}`);
-  const L10 = run(anX, { sealing: ip65, encloseOverrides: new Map([[3, true]]) }, lock15);
+  const L10 = run(anX, { sealing: ip65, portOverrides: ovOf(K, { usage: 'access' }), encloseOverrides: new Map([[3, true]]) }, lock15);
   const u10 = portOf(L10);
   const re10 = fdOf(L10, 'PORT-PLUG-REACH')[0];
-  check('v29: IP\'de içeri alınan kapaklı konnektörün açıklığı kalır; ön yüz derinleşir (boşluk + et > 5 mm) → PORT-PLUG-REACH hata',
-    (L10.design.enclosed || []).some((e) => e.partId === 3) && u10?.enabled === true && !u10.crossing && u10.plugOpen === true && u10.recess > 5 && re10?.level === 'error',
-    `${geo(L10, u10)} · ${re10?.level}`);
-  const cX = { analysis: anX, rules: petg, options: opts({ sealing: ip65 }), userLocks: lock15, waivers: {}, mountHoles: [0, 1, 2, 3], basePorts: [],
+  // Kullanıcının kısa fişi (boy 14 → erişim 14 − 10 = 4): içeride değilken ön yüz 3 mm gömük, içeri alınınca 5,5
+  const shortPlug = { usage: 'access', plugW: 12.35, plugH: 6.5, plugLen: 14 };
+  const L10s = run(anX, { sealing: ip65, portOverrides: ovOf(K, shortPlug), encloseOverrides: new Map([[3, true]]) }, lock15);
+  const re10s = fdOf(L10s, 'PORT-PLUG-REACH')[0];
+  check('v29/v211: IP\'de içeri alınan kapaklı konnektörün açıklığı kalır; ön yüz derinleşir (boşluk + et 5,5 mm): USB-C erişimi (15) içinde REACH yok, kullanıcının kısa fişinde (erişim 4) hata',
+    (L10.design.enclosed || []).some((e) => e.partId === 3) && u10?.enabled === true && !u10.crossing && u10.plugOpen === true && u10.recess > 5 && u10.recess < 15 &&
+    !re10 && re10s?.level === 'error' && re10s.limit === 4,
+    `${geo(L10, u10)} · ${re10?.level} · kısa fiş ${re10s?.level} ${re10s?.limit}`);
+  const cX = { analysis: anX, rules: petg, options: opts({ sealing: ip65 }), userLocks: lock15, waivers: {}, mountHoles: [0, 1, 2, 3], basePorts: [[K, shortPlug]],
     cnc: false, toolFixed: false, toolDiameter: null, ruleTool: null };
   const r10 = await runInstant(cX);
   check('v29: Anında arama, derinliği erişim sınırını aşan "İçeri al"ı seçmez (Review Focus 2)',
@@ -2597,10 +2605,10 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
 
   // 12) Önbellek: fiş tablosu seçeneklerin anahtarında
   const anK = anOf([usbOver]);
-  const K1 = run(anK, { sealing: ip65 });
-  const K2 = run(anK, { sealing: ip65, plugs: null });
-  check('v29: döngü önbelleği fiş tablosunu ayırt eder: tablo yokken aynı kartta PORT-PLUG hata',
-    !fdOf(K1, 'PORT-PLUG').length && fdOf(K2, 'PORT-PLUG')[0]?.level === 'error', `${fdOf(K1, 'PORT-PLUG').length} / ${fdOf(K2, 'PORT-PLUG').map((x) => x.level).join()}`);
+  const K1 = run(anK, { sealing: ip65, portOverrides: ovOf(K, { usage: 'access' }) });
+  const K2 = run(anK, { sealing: ip65, portOverrides: ovOf(K, { usage: 'access' }), plugs: null });
+  check('v29/v211: döngü önbelleği fiş tablosunu ayırt eder: tablo yokken aynı kartta PORT-PLUG uyarı (genel yedek zarf)',
+    !fdOf(K1, 'PORT-PLUG').length && fdOf(K2, 'PORT-PLUG')[0]?.level === 'warn', `${fdOf(K1, 'PORT-PLUG').length} / ${fdOf(K2, 'PORT-PLUG').map((x) => x.level).join()}`);
 
   // ---------- V2.10 Kaydırarak takma ----------
   {
@@ -2657,40 +2665,40 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     check('v210: N3 aynı yönde iki port: adlar virgülle, "pencerelerine"', typeof n3 === 'string' && n3.includes('itilerek A, B pencerelerine oturtulur;'), n3);
 
     // Tasarım (design.js): kaydırma yolunun sınanması, kavite uzatma, mesajlar ve düzeltmeler
-    check('v210: katalogda PORT-INSERT-SLIDE bilgi kuralı; toplam 145 kural', RULES['PORT-INSERT-SLIDE']?.level === 'info' && ids.length === 145, `${ids.length} kural`);
+    check('v210: katalogda PORT-INSERT-SLIDE bilgi kuralı; toplam 148 kural (V2.11: IP-PLUG-ZONE, IP-THERMAL)', RULES['PORT-INSERT-SLIDE']?.level === 'info' && ids.length === 148, `${ids.length} kural`);
     const usb12 = { name: 'USB_C_Receptacle', box: usbX(-1.2), edges: [{ side: '-X', kind: 'overhang', value: 1.2 }] };
     const ant = partsDef[3]; // Module_PCB_Antenna: +X'te 8 mm taşar, kendiliğinden içeri alınır
     const insText = (L, key = K) => `${geo(L, portOf(L, key))} · ins ${JSON.stringify(portOf(L, key)?.insert)} · ` +
       (L.findings.filter((x) => /^PORT-INSERT/.test(x.rule)).map((x) => `${x.rule} ${x.level}: ${x.text} → ${JSON.stringify(x.fix || null)}`).join(' | ') || 'PORT-INSERT yok');
-    const D1 = run(anOf([usb12, ant]), { sealing: ip65 });
+    const D1 = run(anOf([usb12, ant]), { sealing: ip65, portOverrides: ovOf(K, { usage: 'access' }) });
     const u1 = portOf(D1);
     const sl1 = fdOf(D1, 'PORT-INSERT-SLIDE')[0];
     check('v210: D1 yol açık (IP65, anten içeride): kaydırarak takma doğrulanır, PORT-INSERT-SLIDE bilgi, PORT-INSERT yok, ön yüz derinliği 4 − geçme',
       u1?.crossing === true && u1.style === 'window' && u1.insert?.mode === 'slide' && u1.insert.ok === true && u1.insert.side === '+X' &&
       near(u1.insert.need, u1.protrude + 0.5) && u1.insert.free >= u1.insert.need - 1e-6 && u1.insert.by?.kind === 'wall' &&
       sl1?.level === 'info' && /kaydırılmış olarak indirilir/.test(sl1.text) && !fdOf(D1, 'PORT-INSERT').length && near(u1.recess, 4 - u1.protrude), insText(D1));
-    const D2 = run(anOf([usb12]), { sealing: ip65 });
+    const D2 = run(anOf([usb12]), { sealing: ip65, portOverrides: ovOf(K, { usage: 'access' }) });
     const u2 = portOf(D2);
     const w2 = fdOf(D2, 'PORT-INSERT')[0];
     check('v210: D2 yolu iç köşe yayı kesiyor (IP65): PORT-INSERT uyarı, ölçülen < gereken, düzeltme "Kaydırma payı aç" (insertRoom, +X|mm)',
       w2?.level === 'warn' && /Kaydırarak takmak için/.test(w2.text) && w2.measured < w2.limit && w2.fix?.key === 'insertRoom' &&
       /^\+X\|\d+(\.\d)?$/.test(w2.fix.value) && w2.fix.label === 'Kaydırma payı aç' && u2?.insert?.ok === false && u2.insert.by?.kind === 'wall', insText(D2));
     const room2 = Number(String(w2?.fix?.value || '').split('|')[1]);
-    const D2b = run(anOf([usb12]), { sealing: ip65, insertRoom: { '+X': room2 } });
+    const D2b = run(anOf([usb12]), { sealing: ip65, portOverrides: ovOf(K, { usage: 'access' }), insertRoom: { '+X': room2 } });
     const sl2 = fdOf(D2b, 'PORT-INSERT-SLIDE')[0];
     check('v210: D2 düzeltmesi uygulanınca +X duvarı uzar, yol açılır: PORT-INSERT-SLIDE bilgi ("uzatıldı"), PORT-INSERT yok, kavite boyu değer kadar artar',
       room2 > 0 && sl2?.level === 'info' && /uzatıldı/.test(sl2.text) && !fdOf(D2b, 'PORT-INSERT').length && portOf(D2b)?.insert?.ok === true &&
       near(D2b.design.cavity.L - D2.design.cavity.L, room2) && D2b.design.cavity.insertRoom?.['+X'] === room2, insText(D2b));
     const st3 = (D2.design.standoffs || []).find((s) => s.x > 70 && s.y < 10);
     const blk = st3 ? { name: 'Bottom_Block', box: { min: [st3.x - st3.od / 2 - 2.2, st3.y - 1, -1.5], max: [st3.x - st3.od / 2 - 0.2, st3.y + 1, 0] } } : null;
-    const D3 = blk ? run(anOf([usb12, blk]), { sealing: ip65 }) : null;
+    const D3 = blk ? run(anOf([usb12, blk]), { sealing: ip65, portOverrides: ovOf(K, { usage: 'access' }) }) : null;
     const u3 = D3 ? portOf(D3) : null;
     const w3 = D3 ? fdOf(D3, 'PORT-INSERT')[0] : null;
     check('v210: D3 yolu kart altı parçanın önündeki standoff kesiyor (IP65): uyarı, sınır standoff 0,2 mm\'de, düzeltme İçeri al',
       !!st3 && w3?.level === 'warn' && u3?.insert?.by?.kind === 'standoff' && near(u3.insert.free, 0.2) && /standoff/.test(w3.text) &&
       w3.fix?.key === 'portEnclose' && w3.fix.value === 3 && w3.fix.label === 'İçeri al', D3 ? insText(D3) : `standoff yok: ${JSON.stringify(D2.design.standoffs)}`);
     const usb15 = { name: 'USB_C_Receptacle_2', box: { min: [-1.5, 5, 1.6], max: [5.85, 13.94, 4.86] }, edges: [{ side: '-X', kind: 'overhang', value: 1.5 }] };
-    const D4 = run(anOf([usb12, usb15, ant]), { sealing: ip65 });
+    const D4 = run(anOf([usb12, usb15, ant]), { sealing: ip65, portOverrides: new Map([['3|-X', { usage: 'access' }], ['4|-X', { usage: 'access' }]]) });
     const pa4 = portOf(D4, '3|-X'), pb4 = portOf(D4, '4|-X');
     const sl4 = fdOf(D4, 'PORT-INSERT-SLIDE', null);
     check('v210: D4 aynı duvarda iki port: gereken yol ortak (en büyük geçme + 0,5), ikisinde de PORT-INSERT-SLIDE bilgi',
@@ -2709,8 +2717,8 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
 
     // Önbellek (dfm/loop.js optionsKey): aynı analizde yalnız kaydırma payı farklı seçenekler ayrı hesaplanır
     const anC = anOf([usb12]);
-    const C1 = run(anC, { sealing: ip65 });
-    const C2 = run(anC, { sealing: ip65, insertRoom: { '+X': 0.3 } });
+    const C1 = run(anC, { sealing: ip65, portOverrides: ovOf(K, { usage: 'access' }) });
+    const C2 = run(anC, { sealing: ip65, portOverrides: ovOf(K, { usage: 'access' }), insertRoom: { '+X': 0.3 } });
     check('v210: döngü önbelleği kaydırma payını ayırt eder: aynı kartta uzatmalı tasarımda yol açılır, kavite 0,3 mm uzar',
       fdOf(C1, 'PORT-INSERT')[0]?.level === 'warn' && !fdOf(C2, 'PORT-INSERT').length && near(C2.design.cavity.L - C1.design.cavity.L, 0.3),
       `${fdOf(C1, 'PORT-INSERT').map((x) => x.level).join()} / ${fdOf(C2, 'PORT-INSERT').map((x) => x.level).join() || 'yok'} · L ${C1.design.cavity.L} → ${C2.design.cavity.L}`);
@@ -2727,11 +2735,13 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
       applyMove(cR, bR, { key: 'insertRoom', value: 'Z|1' }) === null && applyMove(cR, bR, { key: 'insertRoom', value: '+X|0' }) === null &&
       specKey(sR) !== specKey(bR) && !!sR2 && specKey(sR2) !== specKey(sR) && oR?.['+X'] === 0.3 && oR?.['-Y'] === 0.2 &&
       instantCost(sR, bR) === instantCost(bR, bR) + 1, JSON.stringify({ room: sR?.room, room2: sR2?.room, opt: oR, cost: sR ? instantCost(sR, bR) : null }));
-    const cD2 = { analysis: anOf([usb12]), rules: petg, options: opts({ sealing: ip65 }), userLocks: {}, waivers: {}, mountHoles: [0, 1, 2, 3], basePorts: [],
+    const cD2 = { analysis: anOf([usb12]), rules: petg, options: opts({ sealing: ip65 }), userLocks: {}, waivers: {}, mountHoles: [0, 1, 2, 3], basePorts: [[K, { usage: 'access' }]],
       cnc: false, toolFixed: false, toolDiameter: null, ruleTool: null };
     const rD2 = await runInstant(cD2);
-    check('v210: Anında D2\'de "Kaydırma payı aç"ı seçer: PORT-INSERT kalmaz, uyarı sayısı düşer',
-      rD2.decisions.some((d) => d.moves.some((m) => m.key === 'insertRoom')) && !rD2.remaining.some((fd) => fd.rule === 'PORT-INSERT') &&
+    // V2.11: IP65 PETG'de vidalı kapağın conta aralığı hesaplanan p_max'ı (37 mm) aşar (IP-CLAMP-PITCH, düzeltme köşe vidaları);
+    // köşe kapağının köşe payı kaydırma yolunu da açar. Anında ya "Kaydırma payı aç"ı ya köşe kapağını seçer
+    check('v210: Anında D2\'de kaydırma yolunu açar ("Kaydırma payı aç" ya da köşe kapağı): PORT-INSERT kalmaz, uyarı sayısı düşer',
+      rD2.decisions.some((d) => d.moves.some((m) => m.key === 'insertRoom' || (m.key === 'lidMode' && m.value === 'corner'))) && !rD2.remaining.some((fd) => fd.rule === 'PORT-INSERT') &&
       rD2.after.warns < rD2.before.warns,
       `${rD2.before.errors}/${rD2.before.warns} → ${rD2.after.errors}/${rD2.after.warns}: ${rD2.decisions.map((d) => d.moves.map((m) => `${m.key}=${m.value}`).join('+')).join(' · ') || 'karar yok'} · kalan ${rD2.remaining.map((fd) => fd.rule).join()}`);
   }
@@ -2769,8 +2779,8 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
   const it1 = autoOf(S1, KS);
   const bom1 = S1.design.bom.find((l) => /SMA dişi panel kablosu/.test(l)) || '';
   const pp1 = fdOf(S1, 'IP-PORT-PANEL')[0];
-  check('v29: IP65 SMA kenar konnektörü (panel yolu): içeri alınır (auto seal), açıklık yok; +X duvarına otomatik IP67 SMA panel parçası; malzeme listesinde tek kablo takımı satırı, u.FL yok; IP-PORT-PANEL bilgi',
-    RULES['IP-PORT-PANEL']?.level === 'info' && RULES['IP-PORT-PANEL'].cat === 'ip' && enclOf(S1)?.auto === 'seal' && !S1.design.geometry.cutouts.length &&
+  check('v29: IP65 SMA kenar konnektörü (panel yolu, sahada tak-çıkar): içeri alınır (auto usage), açıklık yok; +X duvarına otomatik IP67 SMA panel parçası; malzeme listesinde tek kablo takımı satırı, u.FL yok; IP-PORT-PANEL bilgi',
+    RULES['IP-PORT-PANEL']?.level === 'info' && RULES['IP-PORT-PANEL'].cat === 'ip' && enclOf(S1)?.auto === 'usage' && enclOf(S1).usage === 'field' && !S1.design.geometry.cutouts.length &&
     it1?.type === 'sma-bh-ip67' && it1.face === '+X' && it1.portKey === KS && it1.pigtail > 0 &&
     /^1 × SMA erkek – IP67 SMA dişi panel kablosu \(O-ring'li\), (50|100|150|200|300) mm — \+X duvarı/.test(bom1) && !S1.design.bom.some((l) => /u\.FL/.test(l)) &&
     pp1?.level === 'info' && /\+X duvarına/.test(pp1.text) && /kablosu/.test(pp1.text) && pp1.text.includes(`${it1.pigtail} mm`),
@@ -2779,7 +2789,7 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
   // 2) Kullanıcının "Duvardan çıkar" seçimi panel yolunda yok sayılır
   const S2 = run(anS, { sealing: ip65, encloseOverrides: new Map([[3, false]]) });
   check('v29: panel yolunda "Duvardan çıkar" (encloseOverrides false) IP\'de yok sayılır: yine içeri alınır, açıklık yok, panel parçası eklenir',
-    enclOf(S2)?.auto === 'seal' && !S2.design.geometry.cutouts.length && autoOf(S2, KS)?.type === 'sma-bh-ip67',
+    enclOf(S2)?.auto === 'usage' && !S2.design.geometry.cutouts.length && autoOf(S2, KS)?.type === 'sma-bh-ip67',
     `${JSON.stringify(enclOf(S2))} · açıklık ${S2.design.geometry.cutouts.length} · ${itemText(autoOf(S2, KS))}`);
 
   // 3) Rakor yolu: −Y kenarından 2 mm taşan kablo konnektörü
@@ -2793,7 +2803,7 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
   const G3 = run(anOf([wire('JST_XH_B2B')]), { sealing: ip65, portOverrides: new Map([[KJ, { glandSize: 'M20' }]]) });
   check('v29: rakor yolu: JST −Y duvarında M12 rakor (malzeme listesi satırı), XT60 M16, port ayarıyla M20; açıklık yok; IP-PORT-PANEL bilgi (rakor)',
     g1?.type === 'gland' && g1.size === 'M12' && g1.face === '-Y' && /^1 × M12×1,5 kablo rakoru \(kablo Ø3,5–7 mm, IP68\)/.test(gl1) && !G1.design.geometry.cutouts.length &&
-    enclOf(G1)?.auto === 'seal' && pg1?.level === 'info' && /−Y duvarına M12 kablo rakoru/.test(pg1.text) && autoOf(G2, KJ)?.size === 'M16' && autoOf(G3, KJ)?.size === 'M20',
+    enclOf(G1)?.auto === 'usage' && enclOf(G1).usage === 'cable' && pg1?.level === 'info' && /−Y duvarına M12 kablo rakoru/.test(pg1.text) && autoOf(G2, KJ)?.size === 'M16' && autoOf(G3, KJ)?.size === 'M20',
     `${itemText(g1)} · ${gl1} · ${pg1?.level} ${pg1?.text} · XT60 ${itemText(autoOf(G2, KJ))} · M20 ${itemText(autoOf(G3, KJ))}`);
 
   // 4) Kütüphanede IP67 parçası olmayan panel yolu (BNC): veri girilene kadar hata; özel delik verisiyle parça
@@ -2834,16 +2844,353 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
   const smaL = { name: 'SMA_Edge_Mount_2', box: { min: [-6, 22, 0], max: [4, 28, 6.4] }, edges: [{ side: '-X', kind: 'overhang', value: 6 }] };
   const S8 = run(anOf([sma6, smaL]), { sealing: ip67 });
   check('v29: IP67 karşılıklı duvarlardan taşan iki SMA: ikisi de içeri alınır, açıklık yok, ±X duvarlarına panel parçası; PORT-INSERT ve IP-PORT-NOTCH yok',
-    (S8.design.enclosed || []).filter((e) => e.auto === 'seal').length === 2 && !S8.design.geometry.cutouts.length && autoOf(S8, KS)?.face === '+X' &&
+    (S8.design.enclosed || []).filter((e) => e.auto === 'usage').length === 2 && !S8.design.geometry.cutouts.length && autoOf(S8, KS)?.face === '+X' &&
     autoOf(S8, '4|-X')?.face === '-X' && !fdOf(S8, 'PORT-INSERT', null).length && !fdOf(S8, 'IP-PORT-NOTCH', null).length,
     `${JSON.stringify(S8.design.enclosed)} · açıklık ${S8.design.geometry.cutouts.length} · ${itemsOf(S8).map(itemText).join(' | ')} · INSERT ${fdOf(S8, 'PORT-INSERT', null).length}`);
 
   // 9) Duvarı geçen ama taşan kenarı analizde olmayan panel yollu parça içeri alınamaz: sessizce duvardan geçmez
   const S9 = run(anOf([{ ...sma6, edges: [] }]), { sealing: ip65 });
   const c9 = fdOf(S9, 'PORT-CROSS-CLOSED')[0];
-  check('v29: panel yolunda duvarı geçen parça içeri alınamadıysa PORT-CROSS-CLOSED hata, düzeltme vidalı kapak; açıklık açılmaz',
-    c9?.level === 'error' && c9.fix?.key === 'portSeal' && c9.fix.value === `${KS}|cover` && !S9.design.geometry.cutouts.length,
+  check('v29: panel yolunda duvarı geçen parça içeri alınamadıysa PORT-CROSS-CLOSED hata, düzeltme dışarıdan servis (vidalı kapak); açıklık açılmaz',
+    c9?.level === 'error' && c9.fix?.key === 'portUsage' && c9.fix.value === `${KS}|access` && !S9.design.geometry.cutouts.length,
     `${c9?.level} ${c9?.text} ${JSON.stringify(c9?.fix)} · açıklık ${S9.design.geometry.cutouts.length}`);
+}
+
+// ---------- V2.11 IP port kullanımı (spec 2026-12-05-ip-port-usage): kullanım modeli, varsayılan, fiş bölgesi, vida aralığı ----------
+{
+  const T = (fn) => { try { return fn(); } catch (e) { return `hata: ${e?.message || e}`; } };
+  const J = (v) => JSON.stringify(v);
+  const { connectorFamily, powerPartId, defaultUsage, usageOf, isUserUsage, usageChoices, USAGES, USAGE_LABEL, USAGE_PATH } = ipMod;
+  // Task 1: konnektör ailesi, güç portu, kullanım ve eski alanın çevrilmesi
+  const FAM = [['USB_C_Receptacle', 'usb-c'], ['USB_C_Power', 'usb-c'], ['Micro_USB_B', 'micro-b'], ['Mini_USB_B_STLINK', 'mini-b'],
+    ['USB_B_Receptacle', 'usb-b'], ['USB_A_Dual_Stack_1', 'usb-a'], ['RJ45_Ethernet', 'rj45'], ['Micro_HDMI_0', 'micro-hdmi'],
+    ['HDMI_A_Receptacle', 'hdmi'], ['Audio_Jack_3.5mm', 'audio'], ['DC_Barrel_Jack_2.1x5.5', 'dc'], ['TerminalBlock_2P_5.08', 'terminal'],
+    ['SMA_Edge_Mount', 'rf'], ['microSD_Card_Socket', 'sd'], ['D_SMA', 'null'], ['LED_0603', 'null'], ['PinHeader_2x20_GPIO', 'null'],
+    ['ESP32_WiFi_PCB_Antenna', 'null']];
+  const famGot = T(() => FAM.map(([n]) => String(connectorFamily(n))));
+  check('v211: connectorFamily örnek adları (diyot kılıfı, LED, pin başlığı ve PCB anteni konnektör değil)',
+    Array.isArray(famGot) && FAM.every(([, fam], i) => famGot[i] === fam), J(famGot));
+  const P = (...a) => a.map(([id, name]) => ({ id, name }));
+  const pw = T(() => [powerPartId(P([3, 'USB_C_Receptacle'], [4, 'TerminalBlock_2P'])), powerPartId(P([3, 'USB_B_Receptacle'], [5, 'DC_Barrel_Jack'])),
+    powerPartId(P([3, 'USB_C_Power'], [4, 'TerminalBlock_2P'], [6, 'DC_Jack_2'], [5, 'DC_Barrel_Jack'])),
+    powerPartId(P([7, 'Micro_USB_B'], [3, 'USB_C_Power'], [4, 'USB_A_Dual'])), powerPartId(P([2, 'USB_A_x']))]);
+  check('v211: güç portu: klemens varsa yok; DC jak USB\'den önce (en küçük kimlik); USB-C > mikro-B; USB-A asla',
+    J(pw) === J([null, 5, 5, 3, null]), J(pw));
+  const ctx0 = { powerId: 9, usageAll: null };
+  const U = (name, ov, ctx = ctx0, partId = 3) => T(() => {
+    const r = usageOf({ key: `${partId}|-X`, name, partId }, ov === undefined ? null : new Map([[`${partId}|-X`, ov]]), ctx);
+    return `${r.usage}:${r.auto}`;
+  });
+  const cases = [
+    [U('SMA_Edge_Mount'), 'field:true'], [U('TerminalBlock_2P_5.08'), 'cable:true'], [U('USB_C_Power', undefined, ctx0, 9), 'cable:true'],
+    [U('USB_A_Dual_Stack_1'), 'none:true'], [U('LED_0603'), 'none:true'], [U('USB_C_Receptacle', { usage: 'service' }), 'service:false'],
+    [U('USB_C_Receptacle', { seal: 'cover' }), 'access:false'], [U('USB_C_Receptacle', { seal: 'gland' }), 'cable:false'],
+    [U('USB_C_Receptacle', { seal: 'panel' }), 'field:false'], [U('USB_C_Receptacle', { seal: 'open' }), 'open:false'],
+    [U('USB_C_Receptacle', { enabled: false }), 'none:false'], [U('USB_C_Receptacle', { usage: 'none', seal: 'cover' }), 'none:false'],
+    // Eski projede kapatılmış port (V2.9: kapalı portta yol yok sayılırdı) yolu ne olursa olsun kullanılmıyor; yeni usage önce gelir
+    [U('USB_C_Receptacle', { seal: 'open', enabled: false }), 'none:false'], [U('USB_C_Receptacle', { usage: 'access', enabled: false }), 'access:false'],
+    [U('USB_C_Receptacle', { add: true }), 'access:false'], [U('USB_C_Receptacle', undefined, { powerId: 9, usageAll: 'service' }), 'service:false'],
+    [U('USB_C_Receptacle', { usage: 'cable' }, { powerId: 9, usageAll: 'service' }), 'cable:false'], [U('USB_A_Dual_Stack_1', { usage: 'xyz' }), 'none:true'],
+  ];
+  check('v211: usageOf: kullanıcı seçimi > eski seal/enabled > add > usageAll > varsayılan (RF field, klemens ve güç portu cable, diğerleri none)',
+    cases.every(([g, e]) => g === e), J(cases.filter(([g, e]) => g !== e)));
+  const du = T(() => [defaultUsage('USB_C_Power', 9, 9), defaultUsage('USB_C_Power', 9, null), defaultUsage('XT60_Male', 4, null)]);
+  check('v211: defaultUsage: güç portu cable, güç portu olmayan USB none, XT kablo ucu cable', J(du) === J(['cable', 'none', 'cable']), J(du));
+  const iu = T(() => [isUserUsage({ enabled: true }, null), isUserUsage({ plug: 'table' }, 'access'), isUserUsage({ seal: 'open' }, null),
+    isUserUsage(undefined, null), isUserUsage({ add: true }, null), isUserUsage({ usage: 'none' }, null), isUserUsage({ usage: 'xyz' }, null)]);
+  check('v211: isUserUsage: usageAll, geçerli usage, eski seal, enabled:false ve add kullanıcı seçimi; enabled:true ve geçersiz usage değil',
+    J(iu) === J([false, true, true, false, true, true, false]), J(iu));
+  const chH = T(() => usageChoices({ name: 'HDMI_A_Receptacle', partId: 3, powerId: null }));
+  const chS = T(() => usageChoices({ name: 'SMA_Edge_Mount', partId: 4, powerId: null }));
+  check('v211: usageChoices: altı seçenek, tek varsayılan; field notu HDMI\'de var, SMA\'da yok',
+    Array.isArray(chH) && chH.length === 6 && J(chH.map((c) => c.id)) === J(USAGES) && chH.filter((c) => c.isDefault).length === 1 &&
+    chH.find((c) => c.isDefault)?.id === 'none' && !!chH.find((c) => c.id === 'field')?.note && chH[0].label === USAGE_LABEL.none &&
+    Array.isArray(chS) && chS.find((c) => c.isDefault)?.id === 'field' && !chS.find((c) => c.id === 'field')?.note, J([chH, chS]));
+  check('v211: kullanım → yol eşlemesi ve etiketleri', J(USAGE_PATH) === J({ none: null, service: 'lid', cable: 'gland', field: 'panel', access: 'cover', open: 'open' }) &&
+    USAGE_LABEL?.service === 'Servis (kapak açılarak)' && USAGE_LABEL?.access === 'Dışarıdan servis', J([USAGE_PATH, USAGE_LABEL]));
+}
+
+// ---------- V2.11 kullanım → tasarım: güç portu rakordan, kullanılmayan port içeride, eski alanlar aynı geometri ----------
+{
+  const boxMesh = (bx) => {
+    const [x0, y0, z0] = bx.min; const [x1, y1, z1] = bx.max;
+    return { position: new Float32Array([x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1]),
+      index: new Uint32Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]) };
+  };
+  const petg = await rulesFor('fdm/petg');
+  const ip65 = sealing.levels.find((l) => l.id === 'IP65');
+  const anOf = (defs) => {
+    const all = [...partsDef.slice(0, 3), ...defs];
+    return { ...analysis, parts: all.map((p, i) => ({ id: i, name: p.name, meshIdx: [i], box: p.box, isBoard: !!p.isBoard, edges: p.edges || [] })),
+      meshBoxes: all.map((p) => p.box), meshes: all.map((p) => boxMesh(p.box)) };
+  };
+  const usbX = (x0) => ({ min: [x0, 20, 1.6], max: [x0 + 7.35, 28.94, 4.86] });
+  const K = '3|-X';
+  const usbFlush = { name: 'USB_C_Receptacle', box: usbX(0), edges: [{ side: '-X', kind: 'near', value: 0 }] };
+  const usbOver = { name: 'USB_C_Receptacle', box: usbX(-1), edges: [{ side: '-X', kind: 'overhang', value: 1 }] };
+  // Klemens +X kenarında (kimlik 4): kartın güç girişi kablo ucundan, USB-C güç portu sayılmaz
+  const term = { name: 'TerminalBlock_2P_5.08', box: { min: [72, 20, 1.6], max: [80, 30, 11.6] }, edges: [{ side: '+X', kind: 'near', value: 0 }] };
+  const run = (an, extra = {}, user = {}) => runDesignLoop(an, petg, { userParams: user }, opts(extra));
+  const portOf = (L, key = K) => (L.design.ports || []).find((p) => p.key === key);
+  const fdOf = (L, rule, pid = 3) => L.findings.filter((x) => x.rule === rule && (pid === null || x.focus?.partId === pid));
+  const ovOf = (k, v) => new Map([[k, v]]);
+  const J = (v) => JSON.stringify(v);
+  const cutsX = (L) => (L.design.geometry.cutouts || []).filter((c) => c.axis === 0 && c.n0 < 0);
+
+  // 1) Kartta tek konnektör USB-C: güç portu → kalıcı kablo, duvara açıklık yok, aynı duvara rakor
+  const L1 = run(anOf([usbFlush]), { sealing: ip65 });
+  const u1 = portOf(L1);
+  const gl1 = (L1.design.panel?.items || []).find((x) => x.kind === 'gland' && x.portKey === K);
+  check('v211: tek USB-C güç portu → cable (varsayılan): açıklık yok, -X duvarına kablo rakoru',
+    u1?.usage === 'cable' && u1.usageAuto === true && u1.seal === 'gland' && (L1.design.geometry.cutouts || []).length === 0 && !!gl1,
+    J({ usage: u1?.usage, auto: u1?.usageAuto, seal: u1?.seal, cuts: (L1.design.geometry.cutouts || []).length, gland: gl1?.size ?? null }));
+
+  // 2) Klemens varken USB-C kullanılmıyor: duvar tam, IP-PORT-USAGE özetinde varsayılan olarak yazılı
+  const L2 = run(anOf([usbFlush, term]), { sealing: ip65 });
+  const u2 = portOf(L2);
+  const us2 = L2.findings.find((x) => x.rule === 'IP-PORT-USAGE');
+  check('v211: klemens varken USB-C none: -X\'te kesim yok, port kapalı; IP-PORT-USAGE "USB_C_Receptacle (-X): Kullanılmıyor · varsayılan"',
+    u2?.usage === 'none' && u2.enabled === false && !cutsX(L2).length && us2?.level === 'info' && RULES['IP-PORT-USAGE']?.level === 'info' &&
+    (us2.text || '').includes('USB_C_Receptacle (-X): Kullanılmıyor · varsayılan') && (us2.text || '').includes('TerminalBlock_2P_5.08 (+X): Kalıcı kablo · varsayılan'),
+    J({ usage: u2?.usage, enabled: u2?.enabled, cuts: cutsX(L2).length, text: us2?.text }));
+
+  // 3) Dışarıdan servis = V2.9 O-ring'li kapaklı pencere
+  const L3 = run(anOf([usbOver]), { sealing: ip65, portOverrides: ovOf(K, { usage: 'access' }) });
+  const u3 = portOf(L3);
+  check('v211: usage access = V2.9 kapak: yol cover, tek açıklık, tek port kapağı',
+    u3?.usage === 'access' && u3.usageAuto === false && u3.seal === 'cover' && (L3.design.geometry.cutouts || []).length === 1 &&
+    (L3.design.sealing?.covers || []).length === 1,
+    J({ usage: u3?.usage, seal: u3?.seal, cuts: (L3.design.geometry.cutouts || []).length, covers: (L3.design.sealing?.covers || []).length }));
+
+  // 4) Eski proje alanları (Review Focus 3): seal:'cover' ≡ usage:'access', enabled:false ≡ usage:'none'
+  const geoOf = (L) => J([L.design.geometry.cutouts, L.design.enclosed, L.design.cavity, (L.design.sealing?.covers || []).length]);
+  const La = run(anOf([usbOver]), { sealing: ip65, portOverrides: ovOf(K, { seal: 'cover' }) });
+  const Lb = run(anOf([usbOver]), { sealing: ip65, portOverrides: ovOf(K, { usage: 'access' }) });
+  const Lc = run(anOf([usbOver]), { sealing: ip65, portOverrides: ovOf(K, { enabled: false }) });
+  const Ld = run(anOf([usbOver]), { sealing: ip65, portOverrides: ovOf(K, { usage: 'none' }) });
+  check('v211: eski seal:\'cover\' ile usage:\'access\' aynı geometri; enabled:false ile usage:\'none\' aynı geometri',
+    J(La.design.geometry.cutouts) === J(Lb.design.geometry.cutouts) && geoOf(La) === geoOf(Lb) && geoOf(Lc) === geoOf(Ld) &&
+    (La.design.geometry.cutouts || []).length === 1 && portOf(Lc)?.usage !== 'access',
+    `${geoOf(La) === geoOf(Lb)} ${geoOf(Lc) === geoOf(Ld)} · a ${geoOf(La).slice(0, 120)} · c ${geoOf(Lc).slice(0, 120)}`);
+
+  // 5) Taşan USB-C kullanılmıyor: kavite onu içine alır (kart dik iner), duvar tam
+  const L5 = run(anOf([usbOver, term]), { sealing: ip65 });
+  const en5 = (L5.design.enclosed || []).find((e) => e.partId === 3);
+  check('v211: taşan USB-C none → içeri alınır (auto usage), PORT-CROSS-CLOSED yok, -X\'te kesim yok',
+    en5?.auto === 'usage' && en5.usage === 'none' && !fdOf(L5, 'PORT-CROSS-CLOSED', null).length && !cutsX(L5).length,
+    J({ enclosed: L5.design.enclosed, cross: fdOf(L5, 'PORT-CROSS-CLOSED', null).map((x) => x.text), cuts: cutsX(L5).length }));
+
+  // 5b) Köşedeki güç portu iki duvara taşar: kartta en çok bir güç portu (spec §4.2), kablo tek kenardan (ilk taşan kenar)
+  const usbXY = { name: 'USB_C_Receptacle', box: { min: [-1, -1, 1.6], max: [6.35, 7.94, 4.86] },
+    edges: [{ side: '-X', kind: 'overhang', value: 1 }, { side: '-Y', kind: 'overhang', value: 1 }] };
+  const L5b = run(anOf([usbXY]), { sealing: ip65 });
+  const sp5b = (L5b.design.sealing?.ports || []).map((q) => `${q.key}:${q.usage}`).join();
+  const gl5b = (L5b.design.panel?.items || []).filter((x) => x.kind === 'gland');
+  check('v211: iki duvara taşan güç portunda tek kenar kalıcı kablo (-X), diğer kenar kullanılmıyor; tek rakor',
+    portOf(L5b, '3|-X')?.usage === 'cable' && portOf(L5b, '3|-Y')?.usage !== 'cable' && gl5b.length === 1 && gl5b[0].portKey === '3|-X',
+    `${sp5b} · rakor ${gl5b.map((x) => x.portKey).join()}`);
+
+  // 6) IP'siz tasarımda kullanım yok sayılır (Review Focus 5)
+  const L6 = run(anOf([usbFlush]), { sealing: null, portOverrides: ovOf(K, { usage: 'none' }) });
+  const L6b = run(anOf([usbFlush]), { sealing: null });
+  check('v211: IP\'siz tasarımda usage yok sayılır: kesimler override\'sız tasarımla aynı, port usage null, IP-PORT-USAGE yok',
+    J(L6.design.geometry.cutouts) === J(L6b.design.geometry.cutouts) && (L6.design.geometry.cutouts || []).length === 1 &&
+    portOf(L6)?.usage === null && !L6.findings.some((x) => x.rule === 'IP-PORT-USAGE'),
+    J({ cuts: (L6.design.geometry.cutouts || []).length, usage: portOf(L6)?.usage }));
+  // Görev 10: port kaydı kenarın varsayılan kullanımını taşır (arayüzün "· varsayılan" işareti; güç portunun kenarı dahil)
+  check('v211: port kaydında usageDefault: güç portunun kablo kenarı kalıcı kablo, öteki kenarı kullanılmıyor; kullanıcı seçse de varsayılan aynı; IP\'siz null',
+    portOf(L5b, '3|-X')?.usageDefault === 'cable' && portOf(L5b, '3|-Y')?.usageDefault === 'none' && u3?.usageDefault === 'cable' &&
+    portOf(L6)?.usageDefault === null,
+    J({ x: portOf(L5b, '3|-X')?.usageDefault, y: portOf(L5b, '3|-Y')?.usageDefault, u3: u3?.usageDefault, noIp: portOf(L6)?.usageDefault }));
+
+  // Task 3: fiş zarfı aile tablosu (plugs.json v2), genel yedek, erişim = len − 10
+  const { plugEnvelope } = ipMod;
+  const T = (fn) => { try { return fn(); } catch (e) { return `hata: ${e?.message || e}`; } };
+  const pe = T(() => [plugEnvelope('USB_C_Receptacle', {}, plugsTable, 8.94, 3.26), plugEnvelope('HDMI_A', {}, plugsTable, 15, 6),
+    plugEnvelope('Weird_Conn', {}, plugsTable, 8, 3), plugEnvelope('X', { plugW: 13, plugH: 7, plugLen: 20 }, plugsTable, 8, 3)]);
+  check('v211: plugEnvelope: USB-C aile satırı (12,35 × 6,5, len 25, erişim 15, kaynaklı); HDMI 21 × 11 varsayım; bilinmeyen genel yedek (kesit + 2 × 2, len 30, erişim 20); kullanıcı ölçüsü önce (erişim len − 10)',
+    Array.isArray(pe) && pe[0]?.id === 'usb-c' && pe[0].w === 12.35 && pe[0].h === 6.5 && pe[0].len === 25 && pe[0].reach === 15 && pe[0].v === false &&
+    pe[1]?.w === 21 && pe[1].h === 11 && pe[1].v === true && pe[2]?.generic === true && pe[2].w === 12 && pe[2].h === 7 && pe[2].len === 30 &&
+    pe[2].reach === 20 && pe[3]?.id === 'user' && pe[3].reach === 10, J(pe));
+  // Görev 10 (spec §4.3 "girilen değer tabloyu ezer"): fiş boyu ve kablo çapı fiş eni/yüksekliği girilmeden de aile satırını
+  // ve genel yedeği ezer; kesit tablodan kalır
+  const pl = T(() => [plugEnvelope('USB_C_Receptacle', { plugLen: 40, cableD: 6 }, plugsTable, 8.94, 3.26), plugEnvelope('Weird_Conn', { plugLen: 50 }, plugsTable, 8, 3)]);
+  check('v211: plugEnvelope: yalnız fiş boyu / kablo çapı girilince aile satırı ve genel yedek ezilir (kesit tablodan; erişim len − 10)',
+    Array.isArray(pl) && pl[0]?.id === 'usb-c' && pl[0].w === 12.35 && pl[0].len === 40 && pl[0].cable_d === 6 && pl[0].reach === 30 &&
+    pl[1]?.generic === true && pl[1].w === 12 && pl[1].len === 50 && pl[1].reach === 40, J(pl));
+  const usbIn = (x0) => ({ name: 'USB_C_Receptacle', box: usbX(x0) });
+  const hdmiOver = { ...usbOver, name: 'HDMI_A_Receptacle' };
+  // Et 4'e kilitli: döngü tek adımda et 2 → 4 yapınca 11 mm yüksek fiş açıklığı köprü hatası doğurur ve adımı reddeder
+  // (açgözlü yerel minimum); kilitsiz durumu Anında arama reddedilen düzeltmeyi kilitli değer olarak deneyerek çözer (aşağıda)
+  const P1 = run(anOf([hdmiOver]), { sealing: ip65, portOverrides: ovOf(K, { usage: 'access' }) }, { wall: 4 });
+  const pp1 = fdOf(P1, 'PORT-PLUG')[0];
+  check('v211: gömük, dışarıdan servisli HDMI: PORT-PLUG uyarı (zarf varsayım), düzeltmeler Fiş ölçüsü gir ve Servise çevir; açıklık ≥ 21 mm',
+    RULES['PORT-PLUG']?.level === 'warn' && pp1?.level === 'warn' && J((pp1.fixes || [pp1.fix]).map((x) => x?.key)) === J(['portEdit', 'portUsage']) &&
+    (pp1.fixes || [])[1]?.value === `${K}|service` && portOf(P1)?.openWidth >= 21 - 1e-9,
+    J({ level: pp1?.level, fixes: pp1?.fixes, w: portOf(P1)?.openWidth }));
+  const cH = { analysis: anOf([hdmiOver]), rules: petg, options: opts({ sealing: ip65 }), userLocks: {}, waivers: {}, mountHoles: [0, 1, 2, 3],
+    basePorts: [[K, { usage: 'access' }]], cnc: false, toolFixed: false, toolDiameter: null, ruleTool: null };
+  const rH = await runInstant(cH);
+  check('v211: gömük, dışarıdan servisli HDMI (et kilitsiz): Anında arama hatasız sonuca ulaşır, kullanıcının kullanımını değiştirmez',
+    rH.after.errors === 0 && !rH.decisions.some((d) => d.moves.some((m) => m.key === 'portUsage' || (m.key === 'portEnable' && String(m.value).startsWith(K)))),
+    `${rH.before.errors}/${rH.before.warns} → ${rH.after.errors}/${rH.after.warns}: ${rH.decisions.map((d) => d.moves.map((m) => `${m.key}=${m.value}`).join('+')).join(' · ') || 'karar yok'} · ${(rH.remaining || []).map((x) => `${x.rule}:${x.level}`).join()}`);
+  const P2 = run(anOf([usbOver]), { sealing: ip65, portOverrides: ovOf(K, { usage: 'access' }) });
+  check('v211: gömük, dışarıdan servisli USB-C: PORT-PLUG yok (zarf kaynaklı)', !fdOf(P2, 'PORT-PLUG').length && portOf(P2)?.plugOpen === true,
+    J(fdOf(P2, 'PORT-PLUG').map((x) => x.level)));
+  const P3 = run(anOf([usbIn(11)]), { sealing: ip65, portOverrides: ovOf(K, { add: true, usage: 'access' }) });
+  const P3b = run(anOf([usbIn(1)]), { sealing: ip65, portOverrides: ovOf(K, { add: true, usage: 'access' }) });
+  const re3 = fdOf(P3, 'PORT-PLUG-REACH')[0];
+  check('v211: PORT-PLUG-REACH sınırı len − 10 (USB-C 15): ön yüz ~16 mm gömükse hata (düzeltme Servise çevir), ~6 mm gömükse yok',
+    portOf(P3)?.recess > 15 && re3?.level === 'error' && re3.limit === 15 && (re3.fixes || [re3.fix]).some((x) => x?.key === 'portUsage' && x.value === `${K}|service`) &&
+    portOf(P3b)?.recess > 5 && portOf(P3b).recess < 15 && !fdOf(P3b, 'PORT-PLUG-REACH').length,
+    J({ r3: portOf(P3)?.recess, re3: re3 && { level: re3.level, limit: re3.limit, fixes: re3.fixes || [re3.fix] }, r3b: portOf(P3b)?.recess }));
+  const P4 = run(anOf([usbOver]), { sealing: ip65, portOverrides: ovOf(K, { usage: 'access' }), plugs: null });
+  check('v211: fiş tablosu yokken USB-C: genel yedek zarf, PORT-PLUG uyarı', fdOf(P4, 'PORT-PLUG')[0]?.level === 'warn' && portOf(P4)?.plugEnv?.generic === true,
+    J({ plug: fdOf(P4, 'PORT-PLUG').map((x) => x.level), env: portOf(P4)?.plugEnv }));
+
+  // Task 4: rakor ölçüsü kablo çapından, fiş bölgesi (servis, kalıcı kablo, RF olmayan sahada tak-çıkar)
+  const { glandSizeFor, glandNote } = ipMod;
+  const glandT = (toolbox.panel || []).find((t) => t.id === 'gland');
+  const gs = T(() => [glandSizeFor(4.5, glandT), glandSizeFor(8, glandT), glandSizeFor(12, glandT), glandSizeFor(20, glandT)]);
+  check('v211: glandSizeFor: sıkma aralığı kablo çapını içeren en küçük rakor (4,5 → M12, 8 → M16, 12 → M20, 20 → yok)',
+    J(gs) === J(['M12', 'M16', 'M20', null]), J(gs));
+  const cavOf = (L) => L.design.cavity || {};
+  const zoneOf = (L, key = K) => (L.design.plugZones || []).find((z) => z.key === key);
+  const Z1 = run(anOf([usbFlush]), { sealing: ip65, portOverrides: ovOf(K, { usage: 'service' }) });
+  const z1 = zoneOf(Z1);
+  check('v211: servis kullanımlı USB-C: duvarda kesim yok, yol lid; kavite −X\'te fiş boyu (25) kadar konnektörün önüne uzar; fiş bölgesi kaydı ve IP-PLUG-ZONE bilgisi',
+    (Z1.design.geometry.cutouts || []).length === 0 && portOf(Z1)?.seal === 'lid' && cavOf(Z1).min?.[0] <= usbFlush.box.min[0] - 25 + 1e-6 &&
+    z1?.side === '-X' && z1.usage === 'service' && z1.depth === 25 && cavOf(Z1).plugZone?.['-X'] > 0 &&
+    Z1.findings.some((x) => x.rule === 'IP-PLUG-ZONE' && x.level === 'info'),
+    J({ cuts: (Z1.design.geometry.cutouts || []).length, seal: portOf(Z1)?.seal, cav: cavOf(Z1).min, zone: z1, pz: cavOf(Z1).plugZone }));
+  const Z2 = run(anOf([usbFlush]), { sealing: ip65 });
+  const note2 = T(() => glandNote(Z2.design.ports || []));
+  check('v211: varsayılan kalıcı kablo USB-C: kavite fiş boyu + M12 rakor iç boyu (25 + 7) kadar uzar; fiş rakordan geçmez (glandThrough false), malzeme listesinde not',
+    portOf(Z2)?.usage === 'cable' && cavOf(Z2).min?.[0] <= usbFlush.box.min[0] - 32 + 1e-6 && zoneOf(Z2)?.depth === 32 && portOf(Z2).glandThrough === false &&
+    typeof note2 === 'string' && /rakordan geçirilir/.test(note2) && (Z2.design.bom || []).some((l) => /rakordan geçirilir/.test(l)),
+    J({ usage: portOf(Z2)?.usage, cav: cavOf(Z2).min, zone: zoneOf(Z2), through: portOf(Z2)?.glandThrough, note: note2 }));
+  // Uzun −Y duvarında (≈ 82 mm) iki USB-C, duvar boyunca orta noktaları 24,47 ve 34,47 (10 mm aralık)
+  const usbY = (x0) => ({ name: 'USB_C_Receptacle', box: { min: [x0, 0, 1.6], max: [x0 + 8.94, 7.35, 4.86] }, edges: [{ side: '-Y', kind: 'near', value: 0 }] });
+  const Z3 = run(anOf([usbY(20), usbY(30)]), { sealing: ip65, portOverrides: ovOf('4|-Y', { usage: 'cable' }) });
+  const gl3 = (Z3.design.panel?.items || []).filter((x) => x.kind === 'gland').sort((a, b) => a.u - b.u);
+  const eM12 = 15 * 2 / Math.sqrt(3);
+  check('v211: aynı kenarda orta noktaları 10 mm aralıklı iki kalıcı kablo USB-C: kenar kalabalık (< e + 3), fiş bölgesi 25 + 7 + 10; rakorlar ortalama çevresinde e + 3 aralıklı',
+    portOf(Z3, '3|-Y')?.usage === 'cable' && portOf(Z3, '4|-Y')?.usage === 'cable' && zoneOf(Z3, '3|-Y')?.depth === 42 && zoneOf(Z3, '4|-Y')?.depth === 42 &&
+    // planPanel konumu 0,5 mm ızgaraya oturtur: aralık e + 3'ten en çok ızgara adımı kadar kısa olabilir
+    cavOf(Z3).min?.[1] <= 0 - 42 + 1e-6 && gl3.length === 2 && !gl3.some((g) => g.autoFail) && gl3[1].u - gl3[0].u >= eM12 + 3 - 0.5 &&
+    Math.abs((gl3[0].u + gl3[1].u) / 2 + (cavOf(Z3).min[0] + cavOf(Z3).max[0]) / 2 - 29.47) <= 0.15,
+    J({ cav: [cavOf(Z3).min, cavOf(Z3).max], zones: (Z3.design.plugZones || []).map((z) => [z.key, z.depth, z.crowded]),
+      glands: gl3.map((g) => [g.portKey, g.face, g.u, g.v, g.autoFail]) }));
+  // Kart kenarından 0,8 mm geride duran güç USB-C'si (analizde kenarda, duvara 1 mm'den uzak): fiş bölgesi varsa port kaydı ve rakoru da olur
+  const Z5 = run(anOf([{ name: 'USB_C_Receptacle', box: usbX(0.8), edges: [{ side: '-X', kind: 'near', value: 0.8 }] }]), { sealing: ip65 });
+  check('v211: kenardan 0,8 mm geride kalıcı kablo USB-C: fiş bölgesi, port kaydı ve rakor birlikte (kavite büyüyüp port yitmez)',
+    !!zoneOf(Z5) && portOf(Z5)?.usage === 'cable' && portOf(Z5).seal === 'gland' &&
+    (Z5.design.panel?.items || []).some((x) => x.kind === 'gland' && x.portKey === K),
+    J({ zone: zoneOf(Z5)?.depth, port: portOf(Z5) && [portOf(Z5).usage, portOf(Z5).seal], glands: (Z5.design.panel?.items || []).filter((x) => x.kind === 'gland').map((x) => x.portKey) }));
+  const smaX = { name: 'SMA_Edge_Mount', box: { min: [74, 22, 0], max: [84, 28, 6.4] }, edges: [{ side: '+X', kind: 'overhang', value: 4 }] };
+  const Z4 = run(anOf([smaX]), { sealing: ip65 });
+  check('v211: RF SMA sahada tak-çıkar: fiş bölgesi yok, kavite SMA\'yı yalnız PCB boşluğuyla kapsar (V2.10 davranışı)',
+    portOf(Z4, '3|+X')?.usage === 'field' && !(Z4.design.plugZones || []).length && !Object.keys(cavOf(Z4).plugZone || {}).length &&
+    cavOf(Z4).max?.[0] <= smaX.box.max[0] + Z4.design.params.pcbClearance + 1.5,
+    J({ zones: Z4.design.plugZones, cav: cavOf(Z4).max, clr: Z4.design.params.pcbClearance }));
+
+  // Task 5: kenar payı (options.sideRoom) kaviteyi o kenarda uzatır ve raporlanır; döngü önbelleği sideRoom ve usageAll'ı ayırt eder
+  const anS = anOf([usbFlush]);
+  const S0 = run(anS, { sealing: ip65 });
+  const S1 = run(anS, { sealing: ip65, sideRoom: { '-Y': 3, Q: 2, '+X': 0 } });
+  const S2 = run(anS, { sealing: ip65, usageAll: 'service' });
+  check('v211: options.sideRoom {-Y: 3}: kavite −Y\'de 3 mm uzar, cavity.sideRoom yalnız geçerli kenarı yazar; aynı analizde döngü önbelleği sideRoom ve usageAll\'ı ayırt eder',
+    Math.abs(cavOf(S0).min?.[1] - cavOf(S1).min?.[1] - 3) <= 1e-6 && Math.abs(cavOf(S0).max?.[1] - cavOf(S1).max?.[1]) <= 1e-6 &&
+    J(cavOf(S1).sideRoom) === J({ '-Y': 3 }) && J(cavOf(S0).sideRoom) === '{}' && portOf(S0)?.usage === 'cable' && portOf(S2)?.usage === 'service',
+    J({ s0: [cavOf(S0).min, cavOf(S0).max], s1: [cavOf(S1).min, cavOf(S1).max, cavOf(S1).sideRoom], usage: [portOf(S0)?.usage, portOf(S2)?.usage] }));
+
+  // Anında (dfm/instant.js): portUsage yalnız varsayılan kullanımı değiştirir (spec §4.5, Review Focus 4); sideRoom kenar payı
+  const cU = { options: opts({ sealing: ip65 }), basePorts: [], mountHoles: [0, 1, 2, 3] };
+  const bU = instantBase(cU);
+  const svc = { key: 'portUsage', value: `${K}|service` };
+  const sU = T(() => applyMove(cU, bU, svc));
+  const uUser = T(() => applyMove({ ...cU, basePorts: [[K, { usage: 'access' }]] }, bU, svc));
+  const uAll = T(() => applyMove({ ...cU, options: opts({ sealing: ip65, usageAll: 'access' }) }, bU, svc));
+  const uBad = T(() => applyMove(cU, bU, { key: 'portUsage', value: `${K}|bogus` }));
+  const sS = T(() => applyMove(cU, bU, { key: 'sideRoom', value: '-Y|2.34' }));
+  const oS = sS?.sroom ? T(() => instantOptions({ ...cU, options: opts({ sealing: ip65, sideRoom: { '+X': 1 } }) }, sS)) : null;
+  check('v211: Anında portUsage varsayılan kullanımı yazar (bedel +3, specKey ayırt eder, port ayarına geçer); kullanıcının seçtiği kullanımda, usageAll senaryosunda ve geçersiz kullanımda null. sideRoom kenar → mm (0,1), geçersiz kenar ya da 0 null, bedel +1, seçeneklerde birleşir',
+    INSTANT_KEYS.includes('portUsage') && INSTANT_KEYS.includes('sideRoom') && !INSTANT_KEYS.includes('portGland') && INSTANT_COST.usage === 3 &&
+    sU?.ports?.[K]?.usage === 'service' && specKey(sU) !== specKey(bU) && instantCost(sU, bU) === instantCost(bU, bU) + 3 &&
+    instantPorts(cU, sU).get(K)?.usage === 'service' && uUser === null && uAll === null && uBad === null &&
+    !!bU.sroom && !Object.keys(bU.sroom).length && sS?.sroom?.['-Y'] === 2.3 && specKey(sS) !== specKey(bU) && instantCost(sS, bU) === instantCost(bU, bU) + 1 &&
+    applyMove(cU, bU, { key: 'sideRoom', value: 'Q|2' }) === null && applyMove(cU, bU, { key: 'sideRoom', value: '-Y|0' }) === null &&
+    oS?.sideRoom?.['-Y'] === 2.3 && oS.sideRoom['+X'] === 1,
+    J({ sU: sU?.ports, uUser, uAll, uBad, sS: sS?.sroom, oS: oS?.sideRoom, cost: sU?.ports ? instantCost(sU, bU) : null }));
+  // İki uçtan taşan kapağın düzeltmesi iki kenarı birlikte açar: with { kenar: mm } (0,1 mm; geçersiz kenar ve 0 atlanır)
+  const sW2 = T(() => applyMove(cU, bU, { key: 'sideRoom', value: '-Y|9.84', with: { '+Y': 10.81, Q: 3, '+X': 0 } }));
+  check('v211: Anında sideRoom with: iki kenar birlikte açılır (0,1 mm), geçersiz kenar ve 0 atlanır; bedel kenar başına',
+    J(sW2?.sroom) === J({ '-Y': 9.8, '+Y': 10.8 }) && instantCost(sW2, bU) === 2 * INSTANT_COST.other,
+    J({ sW2: sW2?.sroom, cost: sW2?.sroom ? instantCost(sW2, bU) : null }));
+
+  // Kısa −X duvarında üç kalıcı kablo USB-C: sığmayan rakorun PNL-AUTO-FAIL düzeltmelerinde kenar payı; önerilen pay uygulanınca
+  // sığmayan rakor azalır. Kullanıcı M20 seçtiyse kablo çapına uyan en küçük ölçü (M12) de önerilir (yalnız arayüz düğmesi)
+  const usbAt = (y) => ({ name: 'USB_C_Receptacle', box: { min: [0, y, 1.6], max: [7.35, y + 8.94, 4.86] }, edges: [{ side: '-X', kind: 'near', value: 0 }] });
+  const an3 = anOf([usbAt(5), usbAt(20), usbAt(35)]);
+  const cab3 = new Map(['3|-X', '4|-X', '5|-X'].map((k) => [k, { usage: 'cable' }]));
+  const G3 = run(an3, { sealing: ip65, portOverrides: cab3 });
+  // Açık hatalar (döngünün "Otomatik düzeltildi" kayıtları aynı kuralla gelir)
+  const afOf = (L) => (L ? L.findings.filter((x) => x.rule === 'PNL-AUTO-FAIL' && x.level === 'error') : []);
+  const af3 = afOf(G3);
+  const sr3 = af3.flatMap((x) => (x.fixes || [x.fix]).filter((q) => q?.key === 'sideRoom'));
+  const [srSide, srMm] = String(sr3[0]?.value || '').split('|');
+  const G3s = sr3.length ? run(an3, { sealing: ip65, portOverrides: cab3, sideRoom: { [srSide]: Number(srMm) } }) : null;
+  const af3s = afOf(G3s);
+  const G3g = run(an3, { sealing: ip65, portOverrides: new Map([...cab3].map(([k, v]) => [k, { ...v, glandSize: 'M20' }])) });
+  const pg3 = afOf(G3g).flatMap((x) => (x.fixes || []).filter((q) => q?.key === 'portGland'));
+  check('v211: kısa duvarda üç kalıcı kablo: PNL-AUTO-FAIL düzeltmelerinde kenar payı ("±Y|mm"); uygulanınca rakorlar sığar; kullanıcının M20\'sinde "M12 rakor" önerisi, varsayılan ölçüde yok',
+    af3.length > 0 && sr3.length > 0 && sr3.every((q) => /^[+-]Y\|\d+(\.\d)?$/.test(q.value)) && !!G3s && af3s.length < af3.length &&
+    !af3.some((x) => (x.fixes || []).some((q) => q?.key === 'portGland')) && pg3.length > 0 &&
+    pg3.every((q) => /^\d+\|-X\|M12$/.test(q.value) && q.label === 'M12 rakor'),
+    J({ af: af3.map((x) => ({ text: x.text, fixes: x.fixes || [x.fix] })), after: af3s.map((x) => x.text), pg: pg3 }));
+
+  // Korpus (Task 11): yüksekliği ancak yeten IP67 CNC duvarında M12 rakor (et 4,9 > panelMax 4: dış lamba Ø20,3). Arama düşey
+  // konumu 0,5 mm ızgarada denerdi: tek geçerli konum (taban + boşluk + zarf/2) ızgaraya düşmezse "hiçbir yere sığmadı" denir,
+  // üst boşluk önerisi (heightNeed, sürekli) ise yeter sanılıp hiç verilmezdi. Arama her sütunun en alçak konumunu da dener.
+  const { planPanel: ppl } = await import('../js/panel.js');
+  const gctx = (cavTop) => ppl({ specs: [{ uid: 'g', type: 'gland', size: 'M12', face: '-Y', u: null, v: null }], types: toolbox.panel,
+    analysis: { parts: [] }, rules: { process: 'cnc' }, p: { topClearance: 5 }, cav: { min: [0, 0], max: [100, 60] }, center: [50, 30],
+    wall: 4.9, floorTop: 3, cavTop, zTop: cavTop + 4.9, z0: 0, lidT: 4.9, rIn: 1, rOut: 5.9, outer: { L: 109.8, W: 69.8 }, fit: 0.2, lipT: 0,
+    boardTop: 10, groove: { width: 2.5, depth: 1.5 }, seal: { id: 'IP67', label: 'IP67', land: 1.2 } });
+  const GH1 = T(() => gctx(25.2));
+  const gh1 = GH1?.items?.[0];
+  const GH2 = T(() => gctx(24));
+  const af2 = (GH2?.checks || []).find((c) => c.rule === 'PNL-AUTO-FAIL');
+  const tc2 = [af2?.fix, ...(af2?.fixes || [])].find((x) => x?.key === 'topClearance')?.value;
+  const GH3 = Number.isFinite(tc2) ? T(() => gctx(24 + tc2 - 5)) : null;
+  check('v211: IP67 CNC duvarında rakor: yalnız en alçak konum conta kanalına yetiyorsa (0,5 mm ızgaraya düşmese de) yerleşir; sığmadığında önerilen üst boşluk uygulanınca sığar',
+    !!gh1 && !gh1.autoFail && gh1.v >= 12.16 - 1e-6 && gh1.v <= 12.35 + 1e-6 && !!af2 && Number.isFinite(tc2) && !!GH3?.items?.[0] && !GH3.items[0].autoFail,
+    J({ v1: gh1 && [gh1.v, gh1.autoFail], af2: af2 && [af2.text, af2.fix, af2.fixes], tc2, g3: GH3?.items?.[0] && [GH3.items[0].v, GH3.items[0].autoFail] }));
+
+  // Korpus (Task 11): IP kapak rijitliği (IP-CLAMP-PITCH) eti önerilen aralığın üstüne çıkarınca GEN-WALL-RANGE çaresiz uyarı
+  // kalıyordu (FDM PETG IP65'te 9 hücre). Et IP gereğiyse (conta kanalı ya da vida aralığı, süreç adımına yuvarlanmış
+  // + 0,5 mm) bilgi; fazlası uyarı ve gereken ete inceltme önerisi (döngü değeri düşürmez: auto false)
+  // 55 × 28 kart, -X kenarında mikro USB: kısa duvarlarda kenar boss'u sığmaz, conta aralığını et kalınlığı karşılar
+  const wb = boardOf(55, 28);
+  const wParts = [...wb.parts, { id: 1, name: 'USB_Micro_B', meshIdx: [1], box: { min: [0, 10, 1.6], max: [5, 18, 4.6] }, isBoard: false,
+    edges: [{ side: '-X', kind: 'near', value: 0 }] }];
+  const wAn = { ...wb, parts: wParts, meshBoxes: wParts.map((p) => p.box), meshes: wParts.map((p) => boxMesh(p.box)) };
+  const WR1 = run(wAn, { sealing: ip65, lidMode: 'corner' });
+  const wch1 = (WR1.changes || []).filter((c) => c.key === 'wall' && c.rule === 'IP-CLAMP-PITCH');
+  const wr1 = WR1.findings.filter((x) => x.rule === 'GEN-WALL-RANGE');
+  const wUser = Math.round((WR1.params.wall + 2) * 10) / 10;
+  const WR2 = run(wAn, { sealing: ip65, lidMode: 'corner' }, { wall: wUser });
+  const wr2 = WR2.findings.filter((x) => x.rule === 'GEN-WALL-RANGE');
+  const wfx = wr2[0]?.fix;
+  // Öneri geçerli: uygulanınca kapak kenarı yine yeterince rijit (gereksinim o anki vida yerleşiminden hesaplanır, üst sınırdır)
+  const WR3 = wfx ? run(wAn, { sealing: ip65, lidMode: 'corner' }, { wall: wfx.value }) : null;
+  const cp3 = WR3 ? WR3.findings.filter((x) => x.rule === 'IP-CLAMP-PITCH').map((x) => x.level) : [];
+  check('v211: IP kapak rijitliği için kalınlaşan et (önerilen üst sınırın üstünde) GEN-WALL-RANGE bilgi, nedeniyle; kullanıcının 2 mm daha kalın eti uyarı ve gereken ete inceltme önerisi',
+    wch1.length > 0 && WR1.params.wall > petg.recommended_wall_max && wr1.length === 1 && wr1[0].level === 'info' && /rijit/.test(wr1[0].text) &&
+    WR2.params.wall === wUser && wr2.length === 1 && wr2[0].level === 'warn' && wfx?.key === 'wall' && wfx.auto === false &&
+    wfx.value > petg.recommended_wall_max && wfx.value <= wUser - 0.4 + 1e-9 && cp3.length === 1 && cp3[0] === 'ok',
+    J({ wall: WR1.params.wall, ch: wch1.map((c) => [c.from, c.to]), wr1: wr1.map((x) => [x.level, x.text]), user: WR2.params.wall, wr2: wr2.map((x) => [x.level, x.text, x.fix]), cp3,
+      wr3: WR3 && WR3.findings.filter((x) => x.rule === 'GEN-WALL-RANGE').map((x) => [x.level, x.text.slice(0, 160), x.fix && x.fix.value]) }));
 }
 
 // ---------- V2.9 port kapakları: kapak planı (planCovers), malzeme listesi, Kontrol (IP-COVER-FIT, IP-COVER-ORING) ----------
@@ -2881,6 +3228,35 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     Ff?.fails?.[0]?.reason === 'floor' && Fe?.fails?.[0]?.reason === 'edge' && Fe.fails[0].needTop === null && !Fe.covers.length &&
     Pv?.covers?.[0]?.mode === 'vertical' && near(Pv.covers[0].screws[0].a, 14.5) && near(Pv.covers[0].screws[0].z, -2.8) && near(Pv.covers[0].screws[1].z, 7.8) && !Pv.fails.length,
     `${J(Ft?.fails)} | ${J(Ff?.fails)} | ${J(Fe?.fails)} | ${Pv?.covers?.[0]?.mode} ${J(Pv?.covers?.[0]?.screws)}`);
+  // 2b) V2.11 (spec §4.5): başarısız kapak kaydı gereken ölçüyü taşır. Tabana taşan: needFloor; dikey kenara taşan: needEdge
+  // { kenar, mm } (−X yüzünde duvar boyu Y: a0 ucunda taşan → −Y, a1 ucunda → +Y); mm, yalnız o ihlali olan düzenlerin en azı.
+  // Kapaksız açıklığa binen: overlap (çakışan açıklıkların anahtarları)
+  const { coverLayout: cLay } = ipMod;
+  const lay = (o, mode) => T(() => cLay({ opens: [o], w: 1.75, land: 1, cs: 1.5, holeD: 3.2, screwD: 2, webMin: 1.2, mode }));
+  const oL = { a0: -28, a1: -24, z0: 0, z1: 7 };
+  const FeL = pz(oL.a0, oL.a1, oL.z0, oL.z1);
+  const needL = Math.min(...['side', 'vertical'].map((m) => -24.5 - lay(oL, m)?.rect?.a0));
+  const needR = Math.min(...['side', 'vertical'].map((m) => lay({ a0: 24, a1: 28, z0: 0, z1: 7 }, m)?.rect?.a1 - 24.5));
+  const Fo = T(() => planCovers(cctx([port('a', 0, 13, 0, 7)], { avoid: { '-X': [{ key: 'b', a0: 16, a1: 20, z0: 0, z1: 7 }] } })));
+  check('v211: kapak sınırı kaydı: tabana taşan → needFloor 3,25 (yan düzen alt kenarı −12,75, sınır −9,5); a0 ucunda dikey kenara taşan → needEdge −Y, a1 ucunda +Y (en az taşan düzenin taşması); açıklığa binen → overlap ["b"]',
+    Ff?.fails?.[0]?.reason === 'floor' && near(Ff.fails[0].needFloor, 3.25) && Ff.fails[0].needEdge === null &&
+    FeL?.fails?.[0]?.reason === 'edge' && FeL.fails[0].needEdge?.side === '-Y' && near(FeL.fails[0].needEdge.mm, needL) && FeL.fails[0].needFloor === null &&
+    Fe?.fails?.[0]?.needEdge?.side === '+Y' && near(Fe.fails[0].needEdge.mm, needR) && Ft?.fails?.[0]?.needFloor === null && Ft.fails[0].needEdge === null &&
+    Fo?.fails?.[0]?.reason === 'overlap' && J(Fo.fails[0].overlap) === '["b"]' && J(Ff.fails[0].overlap) === '[]',
+    `${J(Ff?.fails)} | ${J(FeL?.fails)} (${needL}) | ${J(Fe?.fails)} (${needR}) | ${J(Fo?.fails)}`);
+  // 2c) Duvar yüzünden geniş kapak iki uçtan taşar: needEdge iki kenarı birlikte taşır (other); ölçüler, yalnız kenar ihlali olan
+  // düzenlerden toplam büyümesi en az olanın iki uç taşması. Tek uçta taşanda other yok
+  const oB = { a0: -26, a1: 26, z0: 0, z1: 7 };
+  const FeB = pz(oB.a0, oB.a1, oB.z0, oB.z1);
+  const tB = ['side', 'vertical'].map((m) => lay(oB, m)?.rect).filter(Boolean).map((r) => ({ lo: -24.5 - r.a0, hi: r.a1 - 24.5 }))
+    .sort((p, q) => (p.lo + p.hi) - (q.lo + q.hi))[0];
+  const nB = FeB?.fails?.[0]?.needEdge;
+  const sidesB = nB ? [[nB.side, nB.mm], [nB.other?.side, nB.other?.mm]] : [];
+  const mmB = (s) => sidesB.find((x) => x[0] === s)?.[1];
+  check('v211: iki uçtan taşan kapak: needEdge iki kenarı birlikte taşır (−Y ve +Y, en az toplam büyüyen düzenin uç taşmaları); tek uçta taşanda other yok',
+    FeB?.fails?.[0]?.reason === 'edge' && near(mmB('-Y'), tB.lo) && near(mmB('+Y'), tB.hi) && tB.lo > 0 && tB.hi > 0 &&
+    FeL.fails[0].needEdge.other == null && Fe.fails[0].needEdge.other == null,
+    J({ nB, tB, L: FeL?.fails?.[0]?.needEdge, R: Fe?.fails?.[0]?.needEdge }));
 
   // 3) Review Focus 4: yakın iki açıklık tek kapak; uzak iki açıklık iki kapak; coverRects
   const Pm = T(() => planCovers(cctx([port('a', 0, 13, 0, 7), port('b', 14.5, 27.5, 0, 7)], { frames: wide, pitchMax: 30 })));
@@ -2931,9 +3307,10 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     return { ...analysis, parts: all.map((p, i) => ({ id: i, name: p.name, meshIdx: [i], box: p.box, isBoard: !!p.isBoard, edges: p.edges || [] })),
       meshBoxes: all.map((p) => p.box), meshes: all.map((p) => boxMesh(p.box)) };
   };
-  const run = (an, rl, extra = {}) => runDesignLoop(an, rl, { userParams: {} }, opts(extra));
+  // V2.11: kapaklı yol kullanıcı seçimi (dışarıdan servis); bu bloğun bütün koşularında USB-C portu access
+  const run = (an, rl, extra = {}) => runDesignLoop(an, rl, { userParams: {} }, opts({ portOverrides: new Map([['3|-X', { usage: 'access' }]]), ...extra }));
   const fdOf = (L, rule) => L.findings.filter((x) => x.rule === rule);
-  // −X kenarından 1 mm taşan USB-C (kimlik 3): IP65'te kapaklı yol
+  // −X kenarından 1 mm taşan USB-C (kimlik 3): IP65'te kapaklı yol (kullanım dışarıdan servis)
   const anU = anOf([{ name: 'USB_C_Receptacle', box: { min: [-1, 20, 1.6], max: [6.35, 28.94, 4.86] }, edges: [{ side: '-X', kind: 'overhang', value: 1 }] }]);
   const coverLines = (L) => L.design.bom.filter((l) => /kapa|O-ring|kordon|pulu|insert|kılavuz/.test(l)).join(' | ');
 
@@ -2993,6 +3370,86 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
   const hit10 = D10 ? D10.findings.filter((x) => x.cat === 'panel' && /Port kapağı/.test(x.text)) : [];
   check('v29: panel ve sabitleme kapaklı portta açıklık yerine kapağın dikdörtgenini görür: kapağa binen özel delik "Port kapağı" çakışması verir',
     hit10.length > 0 && hit10.some((x) => x.level === 'error' || x.level === 'warn'), hit10.map((x) => `${x.level} ${x.text}`).join(' | ') || 'bulgu yok');
+
+  // 10b) V2.11 (spec §4.5) düzeltme merdiveni: tabana taşan kapakta önce kart yükseltilir (standoffHeight, gereken kadar), sonra
+  // Servise çevir. IP67'de kanal ve yan pay büyük: kapak açıklığın alt kenarının ≈ 4,8 mm altına iner, 4 mm tabanı aşar. Gömme
+  // (sink) USB-C'nin gövdesi kartın 2,5 mm altına iner; standoff 3'e kilitliyken açıklığın alt kenarı tabanla kırpılır (taban
+  // üstü + 0,5): önerilen yükseklik kırpmayı da kaldırmalı (yoksa kapak tabanla birlikte iner)
+  const ip67 = sealing.levels.find((l) => l.id === 'IP67');
+  const anM = anOf([{ name: 'USB_C_Receptacle_MidMount', box: { min: [-1, 20, -2.5], max: [6.35, 28.94, 0.76] }, edges: [{ side: '-X', kind: 'overhang', value: 1 }] }]);
+  const accM = () => opts({ sealing: ip67, portOverrides: new Map([['3|-X', { usage: 'access' }]]) });
+  const DM = runDesignLoop(anM, petg, { userParams: { standoffHeight: 3 } }, accM());
+  const fitM = fdOf(DM, 'IP-COVER-FIT').find((x) => x.level === 'error');
+  const shM = fitM?.fixes?.[0]?.value;
+  const DMf = Number.isFinite(shM) ? runDesignLoop(anM, petg, { userParams: { standoffHeight: shM } }, accM()) : null;
+  const pM = (DM.design.ports || []).find((q) => q.key === '3|-X');
+  check('v211: tabana taşan port kapağı (IP67, kırpılmış açıklık): IP-COVER-FIT düzeltmeleri standoffHeight (kırpmayı da kaldırır; önerilen değerle kapak sığar) ve Servise çevir',
+    pM?.clippedBottom === true && pM.zLoNat < pM.zLo && fitM?.fix?.key === 'standoffHeight' && fitM.fixes?.[0]?.key === 'standoffHeight' && shM > 3 &&
+    fitM.fixes.length === 2 && fitM.fixes[1]?.key === 'portUsage' && fitM.fixes[1].value === '3|-X|service' && fitM.fixes[1].label === 'Servise çevir' &&
+    !!DMf && !fdOf(DMf, 'IP-COVER-FIT').some((x) => x.level === 'error') && (DMf.design.sealing?.covers || []).length === 1,
+    `önerilen ${shM}: ${DMf ? fdOf(DMf, 'IP-COVER-FIT').map((x) => `${x.level} ${x.text.slice(0, 80)}`).join(' | ') : '-'} · ${J(pM && { zLo: pM.zLo, zLoNat: pM.zLoNat, clip: pM.clippedBottom })} · ${J(fitM?.fixes)} ${fitM?.text}`);
+
+  // 10c) Görev 6 (spec §4.5, uçtan uca): Anında arama kullanıcının seçtiği kullanımı (access) değiştirmez, kapağı ölçülerle
+  // sığdırır: döngü kartı tabana yetecek kadar yükseltir (standoffHeight, otomatik), IP67'nin büyük köşe radyüsünde 33 mm'lik
+  // kapak duvar boyuna sığmadığından Anında iki kenara kenar payı açar. Aynı kart varsayılan kullanımda (tek USB-C güç portu →
+  // kalıcı kablo) da hatasız
+  const ctxM = (basePorts) => ({ analysis: anM, rules: petg, options: opts({ sealing: ip67 }), userLocks: {}, waivers: {}, mountHoles: [0, 1, 2, 3],
+    basePorts, cnc: false, toolFixed: false, toolDiameter: null, ruleTool: null });
+  const rMa = await runInstant(ctxM([['3|-X', { usage: 'access' }]]));
+  const rMd = await runInstant(ctxM([]));
+  const movesM = (r) => r.decisions.flatMap((d) => d.moves.map((m) => `${m.key}=${m.value}`));
+  check('v211: Anında, kullanıcının access seçtiği alçak USB-C\'de kullanımı değiştirmez, ölçülerle çözer (kenar payı, standoff); varsayılan kullanımda da hatasız',
+    rMa.after.errors === 0 && !rMa.decisions.some((d) => d.moves.some((m) => m.key === 'portUsage')) && movesM(rMa).length > 0 &&
+    movesM(rMa).every((m) => m.startsWith('setParam=') || m.startsWith('sideRoom=') || m === 'lidMode=corner') && rMd.after.errors === 0,
+    `access ${rMa.before.errors}/${rMa.before.warns} → ${rMa.after.errors}/${rMa.after.warns}: ${movesM(rMa).join(' + ') || 'karar yok'} · kalan ${(rMa.remaining || []).map((x) => `${x.rule}:${x.level}`).join()} | varsayılan ${rMd.before.errors} → ${rMd.after.errors}: ${movesM(rMd).join(' + ') || 'karar yok'}`);
+
+  // 10d) Duvar yüzünden geniş kapak (30 mm'lik kartın −X duvarında 26 mm RJ45, IP67 access) iki uçtan taşar: IP-COVER-FIT
+  // düzeltmesi iki kenarı birlikte açar (sideRoom, with öbür kenar; metin iki kenarı anar); önerilen paylarla kapak dikey kenara taşmaz
+  const bW = boardOf(60, 30);
+  const rjW = { id: 1, name: 'RJ45_Ethernet', meshIdx: [1], box: { min: [-1, 2, 1.6], max: [20, 28, 15.1] }, isBoard: false, edges: [{ side: '-X', kind: 'overhang', value: 1 }] };
+  const anW = { ...bW, parts: [...bW.parts, rjW], meshBoxes: [...bW.meshBoxes, rjW.box], meshes: [...bW.meshBoxes, rjW.box].map(boxMesh) };
+  const accW = (extra = {}) => opts({ sealing: ip67, portOverrides: new Map([['1|-X', { usage: 'access' }]]), ...extra });
+  const DW = runDesignLoop(anW, petg, { userParams: {} }, accW());
+  const fitW = fdOf(DW, 'IP-COVER-FIT').find((x) => x.level === 'error');
+  const sW = fitW?.fixes?.[0];
+  const swAll = sW?.key === 'sideRoom' ? [String(sW.value).split('|'), ...Object.entries(sW.with || {})].map(([s, mm]) => [s, Number(mm)]) : [];
+  const DWf = swAll.length ? runDesignLoop(anW, petg, { userParams: {} }, accW({ sideRoom: Object.fromEntries(swAll) })) : null;
+  const edgeW = DWf ? fdOf(DWf, 'IP-COVER-FIT').filter((x) => x.level === 'error' && /dikey kenarına/.test(x.text)) : [];
+  check('v211: iki uçtan taşan port kapağı (30 mm duvarda 26 mm RJ45, IP67): IP-COVER-FIT düzeltmesi iki kenarı birlikte açar (sideRoom ve with; metin iki kenarı anar); uygulanınca kapak dikey kenara taşmaz',
+    swAll.length === 2 && J(swAll.map((x) => x[0]).sort()) === J(['+Y', '-Y']) && swAll.every((x) => x[1] > 0) &&
+    /Y kenarında [\d,]+ mm ve [+-]Y kenarında [\d,]+ mm uzatılırsa/.test(fitW?.text || '') && !!DWf && edgeW.length === 0,
+    `${fitW?.text} · ${J(fitW?.fixes)} · sonra: ${DWf ? fdOf(DWf, 'IP-COVER-FIT').map((x) => `${x.level} ${x.text.slice(0, 160)}`).join(' | ') : '-'}`);
+
+  // 10e) Birleşik port kapağında açıklıklar arasına ara vida sığmıyor (RJ45 + iki USB-A, aralar 1,5 mm; IP65 PETG): kapak plakası
+  // (ayrı parça) vida aralığını karşılayan kalınlığa çıkar, kutu eti ve kapağı değişmez; kapak vida aralığı uyarısı kalkmaz değil, hiç çıkmaz.
+  // 10f) Çok uzun birleşik kapak (−Y duvarında aralıkları 1,5 mm sekiz USB-A): 2 × kalınlık da yetmez, uyarı Servise çevir taşır
+  const mkAn = (L, W, defs, side) => {
+    const b0 = boardOf(L, W);
+    const ps = defs.map((d, i) => ({ id: i + 1, name: d.name, meshIdx: [i + 1], box: d.box, isBoard: false, edges: [{ side, kind: 'overhang', value: 2 }] }));
+    return { an: { ...b0, parts: [...b0.parts, ...ps], meshBoxes: [...b0.meshBoxes, ...ps.map((q) => q.box)], meshes: [...b0.meshBoxes, ...ps.map((q) => q.box)].map(boxMesh) },
+      acc: new Map(ps.map((q) => [`${q.id}|${side}`, { usage: 'access' }])) };
+  };
+  const R3 = mkAn(85, 56, [
+    { name: 'RJ45_Ethernet', box: { min: [65, 2, 1.6], max: [87, 18, 15.1] } },
+    { name: 'USB_A_Dual_Stack_1', box: { min: [68, 19.5, 1.6], max: [87, 34.5, 17.6] } },
+    { name: 'USB_A_Dual_Stack_2', box: { min: [68, 36, 1.6], max: [87, 51, 17.6] } }], '+X');
+  const DR = runDesignLoop(R3.an, petg, { userParams: {} }, opts({ sealing: ip65, portOverrides: R3.acc, sideRoom: { '-Y': 30, '+Y': 30 } }));
+  const cvR = DR.design.sealing?.covers || [];
+  const cpR = fdOf(DR, 'IP-CLAMP-PITCH').filter((x) => x.part === 'cover' && x.level !== 'ok');
+  const okR = fdOf(DR, 'IP-COVER-FIT').find((x) => x.level === 'ok');
+  const R8 = mkAn(150, 40, Array.from({ length: 8 }, (_, i) => ({ name: `USB_A_${i + 1}`, box: { min: [8 + i * 16.5, -2, 1.6], max: [8 + i * 16.5 + 15, 18, 9.6] } })), '-Y');
+  const DL8 = runDesignLoop(R8.an, petg, { userParams: {} }, opts({ sealing: ip65, portOverrides: R8.acc, sideRoom: { '-X': 25, '+X': 25 } }));
+  const cv8 = DL8.design.sealing?.covers || [];
+  const cp8 = fdOf(DL8, 'IP-CLAMP-PITCH').filter((x) => x.part === 'cover' && x.level === 'warn');
+  check('v211: birleşik port kapağında ara vida sığmıyorsa kapak plakası vida aralığını karşılayan kalınlığa çıkar (kutu kapağı değişmez, metin söyler); 2 × kalınlık yetmezse uyarı Servise çevir taşır',
+    cvR.length === 1 && cvR[0].ports.length === 3 && cvR[0].pitchOk === true && cvR[0].T > DR.design.geometry.lidT + 1e-9 && cpR.length === 0 &&
+    /kalınlaştırıldı/.test(okR?.text || '') &&
+    cv8.length === 1 && cv8[0].ports.length === 8 && cv8[0].pitchOk === false && cp8.length === 1 &&
+    cp8[0].fix?.key === 'portUsage' && /\|-Y\|service$/.test(cp8[0].fix.value) && cp8[0].fix.label === 'Servise çevir',
+    J({ R: cvR.map((c) => ({ T: c.T, pitch: c.pitch, ok: c.pitchOk, ports: c.ports.length })), lidT: DR.design.geometry.lidT, cpR: cpR.map((x) => x.text), ok: okR?.text,
+      fitR: fdOf(DR, 'IP-COVER-FIT').filter((x) => x.level !== 'ok').map((x) => x.text), cav: DR.design.cavity,
+      c8: cv8.map((c) => ({ T: c.T, pitch: c.pitch, ok: c.pitchOk, ports: c.ports.length })), cp8: cp8.map((x) => [x.text, x.fix]),
+      fit8: fdOf(DL8, 'IP-COVER-FIT').filter((x) => x.level !== 'ok').map((x) => x.text.slice(0, 120)) }));
 
   // ---- Görev 5: montaj öğeleri, patlatma ve 3B ----
   const asm = await import('../js/assembly.js').catch(() => ({}));
@@ -3234,8 +3691,8 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
   const rvP = (fs) => ({ findings: fs, ...summarize(fs), phase: 'post' });
   const usbKey = D5.design.sealing?.ports?.find((p) => /USB/.test(p.name))?.key;
   const dP = { ...D5.design, sealing: { ...D5.design.sealing, ports: [
-    { key: usbKey, partId: 3, name: 'USB_C_Receptacle', side: '-X', path: 'cover', auto: true },
-    { key: '7|+Y', partId: 7, name: 'SMA_Edge_Mount', side: '+Y', path: 'panel', auto: true },
+    { key: usbKey, partId: 3, name: 'USB_C_Receptacle', side: '-X', path: 'cover', usage: 'access', auto: false },
+    { key: '7|+Y', partId: 7, name: 'SMA_Edge_Mount', side: '+Y', path: 'panel', usage: 'field', auto: true },
   ] } };
   const fsP = [
     { id: 1, rule: 'PORT-PLUG', level: 'error', title: 'fiş', text: 'x', focus: { partId: 7 } },
@@ -3247,11 +3704,380 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
   const rS = pRows.find((r) => r.id === 'port:7|+Y');
   const nsU = D5.design.sealing?.covers?.find((c) => c.ports.includes(usbKey))?.screws?.length;
   const clN = T(() => buildChecklist({ review: rvP([]), phase: 'built', design: { ...D5.design, sealing: null }, mount: null, materialLabel: 'PETG' }));
-  check('v29: kontrol listesinde port başına satır (kimlik ve eylem port:<anahtar>): başlık "<ad>: <yol etiketi>"; düzey o parçanın açık IP-PORT/PORT-PLUG/IP-COVER bulgularının en kötüsü (PORT-PLUG hatası → error, ilgisiz uyarı → ok); kapakta "O-ring\'li vidalı kapak, N × M3"; sızdırmazlık yoksa port satırı yok',
-    !!usbKey && pRows.length === 2 && rU?.title === 'USB_C_Receptacle: Vidalı kapak' && rS?.title === 'SMA_Edge_Mount: Panel parçası (IP67)' &&
+  check('v29: kontrol listesinde port başına satır (kimlik ve eylem port:<anahtar>): başlık "<ad>: <kullanım etiketi>"; düzey o parçanın açık IP-PORT/PORT-PLUG/IP-COVER bulgularının en kötüsü (PORT-PLUG hatası → error, ilgisiz uyarı → ok); kapakta "O-ring\'li vidalı kapak, N × M3"; sızdırmazlık yoksa port satırı yok',
+    !!usbKey && pRows.length === 2 && rU?.title === 'USB_C_Receptacle: Dışarıdan servis' && rS?.title === 'SMA_Edge_Mount: Sahada tak-çıkar' &&
     rS.level === 'error' && rU.level === 'ok' && rU.action === `port:${usbKey}` && rS.action === 'port:7|+Y' &&
     rU.text === `O-ring'li vidalı kapak, ${nsU} × M3.` && typeof rS.text === 'string' && rS.text.length > 0 &&
     Array.isArray(clN?.items) && !clN.items.some((i) => /^port:/.test(i.id || '')), `${usbKey} · ${nsU} · ${J(pRows)}`);
+}
+
+// ---------- V2.11 kapak sıkıştırması (ipcalc.js, spec §4.6): Gent, Lindley, p_max; conta boyunca kenar boss'ları ----------
+{
+  const ipcMod = await import('../js/ipcalc.js').catch(() => ({}));
+  const T = (fn) => { try { return fn(); } catch (e) { return `hata: ${e?.message || e}`; } };
+  const J = (v) => JSON.stringify(v);
+  const near = (a, b, tol) => typeof a === 'number' && Math.abs(a - b) <= tol;
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const { gentModulus, lindleyLoad, clampPitchMax, lidModulus, planEdgeSpots } = ipcMod;
+  // 1) Fizik (docs/IP65-LITERATUR.md §3.2): Gent 70 Shore A → 5,52 MPa; Lindley d 1,5 mm, ε 0,20 → 0,952 N/mm
+  const g70 = T(() => gentModulus(70));
+  const q65 = T(() => lindleyLoad(5.5205, 1.5, 0.20));
+  check('v211: Gent (70 Shore A → 5,52 MPa) ve Lindley (d 1,5 mm, ε 0,20 → 0,952 N/mm)', near(g70, 5.52, 0.01) && near(q65, 0.952, 0.002), J([g70, q65]));
+  const pm = (E, d, eps) => T(() => clampPitchMax({ E, b: 4, t: 4, d, eps, epsMin: 0.10, shore: 70 }));
+  const pms = [pm(1500, 1.5, 0.20), pm(1500, 2, 0.25), pm(68900, 1.5, 0.20), pm(2300, 1.5, 0.20)];
+  check('v211: p_max (4 mm kapak, 4 mm şerit): PETG IP65 37, PETG IP67 37, Al 6061 97, PC/ABS 41 mm', J(pms) === J([37, 37, 97, 41]), J(pms));
+  const lm0 = T(() => lidModulus({}));
+  const lmP = T(() => lidModulus({ tensile_modulus_mpa: 1900 }));
+  check('v211: lidModulus: modülsüz malzemede en esnek bilinen 1500 MPa varsayılır, modüllüde kendi değeri',
+    J(lm0) === J({ E: 1500, assumed: true }) && lmP?.E === 1900 && lmP.assumed === false, J([lm0, lmP]));
+  // 2) Kenar noktaları: eşit aralık; engelde açgözlü kaydırma; yer yoksa aralık ihlal kalır
+  const sp = (a1, blocked = []) => T(() => planEdgeSpots({ a0: 0, a1, pMax: 37, minSep: 9, blocked }));
+  const s60 = sp(60); const s30 = sp(30); const s120 = sp(120);
+  check('v211: planEdgeSpots eşit aralık: 60 → [30], 30 → [], 120 → [30, 60, 90]',
+    J(s60?.spots) === '[30]' && J(s30?.spots) === '[]' && J(s120?.spots) === '[30,60,90]' && s60.ok === true && s30.ok === true && s120.ok === true, J([s60, s30, s120]));
+  const sB = sp(60, [[25, 40]]); const sX = sp(60, [[5, 55]]);
+  check('v211: planEdgeSpots engelde kayar ([25, 40] → [25], en büyük aralık 35) ya da yer yoksa ihlal kalır ([5, 55] → [], 60)',
+    J(sB?.spots) === '[25]' && sB.maxGap === 35 && sB.ok === true && J(sX?.spots) === '[]' && sX.ok === false && sX.maxGap === 60, J([sB, sX]));
+  // 2b) Isı (Görev 9, spec §4.8; AutomationDirect metriğe çevrilmiş): ΔT = 0,21·Q/A + 0,6 °C; A = 0,21·Q/(ΔT − 0,6)
+  const tR = T(() => ipcMod.thermalRise(5, 0.05));
+  const aR = T(() => ipcMod.areaForRise(10, 20));
+  const aInf = T(() => ipcMod.areaForRise(10, 0.6));
+  check('v211: thermalRise(5 W, 0,05 m²) ≈ 21,6 °C; areaForRise(10 W, 20 °C) ≈ 0,108 m²; ΔT ≤ 0,6 °C için alan sonsuz',
+    near(tR, 21.6, 1e-9) && near(aR, 0.108, 0.001) && aInf === Infinity, J([tR, aR, aInf]));
+  // 3) Veri: sabit sınır kalktı, alt sıkışma bandı, O-ring sertliği, alüminyum modülü
+  const al6 = await rulesFor('cnc/al6061');
+  const lv = sealing.levels.filter((l) => l.id !== 'none');
+  check('v211: sealing.json\'da sabit max_clamp_pitch yok, her seviyede squeeze_min 0,10; O-ring malzemeleri 70 Shore A; Al 6061 E 68 900 MPa (kaynaklı)',
+    lv.length === 3 && lv.every((l) => !('max_clamp_pitch' in l) && l.squeeze_min === 0.1) && (orings?.materials || []).length > 0 &&
+    orings.materials.every((m) => m.shore === 70) && al6.tensile_modulus_mpa === 68900 && typeof al6.tensile_modulus_src === 'string',
+    J([lv.map((l) => [l.id, l.max_clamp_pitch ?? null, l.squeeze_min ?? null]), (orings?.materials || []).map((m) => m.shore ?? null), al6.tensile_modulus_mpa ?? null]));
+
+  // 4) Tasarımda kenar boss'ları
+  const boxMesh = (bx) => {
+    const [x0, y0, z0] = bx.min; const [x1, y1, z1] = bx.max;
+    return { position: new Float32Array([x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1]),
+      index: new Uint32Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]) };
+  };
+  const anOf = (defs) => {
+    const all = [...partsDef.slice(0, 3), ...defs];
+    return { ...analysis, parts: all.map((p, i) => ({ id: i, name: p.name, meshIdx: [i], box: p.box, isBoard: !!p.isBoard, edges: p.edges || [] })),
+      meshBoxes: all.map((p) => p.box), meshes: all.map((p) => boxMesh(p.box)) };
+  };
+  const petg = await rulesFor('fdm/petg');
+  const ip65 = sealing.levels.find((l) => l.id === 'IP65');
+  const run = (an, rules, extra = {}, user = {}) => T(() => runDesignLoop(an, rules, { userParams: user }, opts({ sealing: ip65, lidMode: 'corner', ...extra })));
+  const edgesOf = (L, side = null) => (L?.design?.geometry?.cornerBosses || []).filter((c) => c.edge && (!side || c.side === side));
+  const pitchOf = (L) => (L?.findings || []).find((x) => x.rule === 'IP-CLAMP-PITCH');
+  // Anten modülü olmayan test kartı (PCB, kondansatör, alttaki pin başlığı): anten yakın alanı ayrı denenir
+  const A0 = anOf([]);
+  const Lp = run(A0, petg);
+  const gP = Lp?.design?.geometry || {};
+  const eP = edgesOf(Lp);
+  const lidSc = (Lp?.design?.screws || []).filter((s) => s.lid);
+  const cpP = pitchOf(Lp);
+  const cavP = Lp?.design?.cavity;
+  // Kenar boss'unun bloğu duvar boyunca od eninde, iç duvar düzleminden boss merkezine uzanır
+  const blockOk = (c) => {
+    const al = c.side?.[1] === 'X' ? 1 : 0; const k = 1 - al; const inner = c.side?.[0] === '-' ? cavP.min[k] : cavP.max[k];
+    const cn = k === 0 ? c.x : c.y; const ca = al === 0 ? c.x : c.y;
+    return !!c.block && near(c.block.max[al] - c.block.min[al], c.od, 1e-6) && near((c.block.min[al] + c.block.max[al]) / 2, ca, 1e-6) &&
+      near(Math.min(c.block.min[k], c.block.max[k]), Math.min(inner, cn), 1e-6) && near(Math.max(c.block.min[k], c.block.max[k]), Math.max(inner, cn), 1e-6);
+  };
+  check('v211: test kartı IP65 PETG köşe kapağı: kenar boss\'ları var (blok duvardan merkeze, od eninde); her boss\'a bir kapak deliği ve vidası; IP-CLAMP-PITCH ok, sınır p_max 37 mm',
+    eP.length > 0 && eP.every(blockOk) && gP.lidHoles?.length === gP.cornerBosses?.length && lidSc.length === gP.cornerBosses.length &&
+    lidSc.filter((s) => s.edge && s.role === 'corner').length === eP.length && cpP?.level === 'ok' && cpP.limit === 37 && cpP.measured <= 37,
+    J({ edge: eP.map((c) => [c.side, r2(c.x), r2(c.y)]), bosses: gP.cornerBosses?.length, holes: gP.lidHoles?.length, screws: lidSc.length,
+      pitch: [cpP?.level, cpP?.measured, cpP?.limit], wall: Lp?.params?.wall, err: typeof Lp === 'string' ? Lp : null }));
+  // Kavite köşe payı eksenine dik kenarlarda köşe payı kadar uzar (boss karta çarpmasın); kapak dili boss'ların önünde bölünür
+  const padP = Lp?.design?.cornerPlan;
+  const lipHit = (gP.lipBars || []).some((lb) => eP.some((c) => {
+    if (lb.side !== c.side) return false;
+    const al = c.side[1] === 'X' ? 1 : 0; const ca = al === 0 ? c.x : c.y;
+    return lb.min[al] < ca + c.od / 2 && lb.max[al] > ca - c.od / 2;
+  }));
+  const growAx = padP?.axis === 0 ? ['-Y', '+Y'] : ['-X', '+X'];
+  check('v211: kenar boss\'u için kavite köşe payı eksenine dik iki kenarda köşe payı kadar uzar ve Kontrol\'de yazılır; kapak dili boss\'ların önünde bölünür',
+    padP?.extra > 0 && growAx.every((s) => near(cavP?.edgeRoom?.[s], padP.extra, 1e-6)) && Object.keys(cavP?.edgeRoom || {}).length === 2 &&
+    /kenar/i.test(cpP?.text || '') && !lipHit,
+    J({ axis: padP?.axis, extra: padP?.extra, edgeRoom: cavP?.edgeRoom, lipHit, text: cpP?.text }));
+  // Aynı kart CNC Al 6061: kapak çok daha rijit, daha az kenar boss'u
+  const La = run(A0, al6);
+  check('v211: aynı kart CNC Al 6061 (E 68 900 MPa): kenar boss\'u PETG\'dekinden az', Array.isArray(La?.design?.geometry?.cornerBosses) && edgesOf(La).length < eP.length,
+    J({ al: edgesOf(La).length, petg: eP.length, limit: pitchOf(La)?.limit, err: typeof La === 'string' ? La : null }));
+  // Dışarıdan servis USB-C: kenar boss'u açıklığın ± R_b aralığına konmaz, kenar boyunca kayar
+  const usbAt = (x0) => ({ name: 'USB_C_Receptacle', box: { min: [x0, -1, 1.6], max: [x0 + 8.94, 6.35, 4.86] }, edges: [{ side: '-Y', kind: 'overhang', value: 1 }] });
+  const Lu = run(anOf([usbAt(18)]), petg, { portOverrides: new Map([['3|-Y', { usage: 'access' }]]) });
+  const cutU = (Lu?.design?.geometry?.cutouts || []).find((c) => c.axis === 1 && c.n0 < 0);
+  const RbU = (Lu?.design?.cornerPlan?.od || 0) / 2;
+  const eU = edgesOf(Lu, '-Y');
+  check('v211: dışarıdan servis USB-C açıklığının ± R_b aralığında kenar boss\'u yok (boss kenar boyunca kayar)',
+    !!cutU && RbU > 0 && eU.length > 0 && eU.every((c) => c.x <= cutU.a0 - RbU + 1e-6 || c.x >= cutU.a1 + RbU - 1e-6),
+    J({ cut: cutU ? [r2(cutU.a0), r2(cutU.a1)] : null, Rb: RbU, xs: eU.map((c) => r2(c.x)), err: typeof Lu === 'string' ? Lu : null }));
+  // Kenar noktaları 0,01 mm'ye yuvarlanır: açgözlü yerleşim aralığı tam p_max'a koyunca yuvarlama aralığı p_max'ın üstüne
+  // itmemeli (örnek kartta 37,004 > 37 uyarısı). Açıklık kenar boyunca kaydırılır; her duvarda yer varken IP-CLAMP-PITCH ok
+  const sweep = [8, 11, 14, 17, 20, 23, 26, 29, 32, 35, 38, 41, 44].map((x0) => {
+    const L = run(anOf([usbAt(x0)]), petg, { portOverrides: new Map([['3|-Y', { usage: 'access' }]]) });
+    const ws = L?.design?.cornerPlan?.edgeWalls || [];
+    const cp = pitchOf(L);
+    return { x0, ok: ws.length > 0 && ws.every((w) => w.ok), level: cp?.level ?? null, m: cp?.measured ?? null, by: ws.some((w) => w.by.length > 0) };
+  });
+  check('v211: kenar noktalarının 0,01 mm yuvarlaması aralığı p_max\'ın üstüne itmez: her duvarda yer varken IP-CLAMP-PITCH ok (açıklık kenar boyunca kaydırılır)',
+    sweep.every((q) => !q.ok || q.level === 'ok') && sweep.filter((q) => q.ok).length >= 5 && sweep.some((q) => q.by),
+    J(sweep.map((q) => [q.x0, q.ok, q.level, q.m])));
+  // Review Focus 2: duvar şeridini boydan boya kapatan yüksek bileşen (açık yolda duvardan geçen uzun parça), et kilitli.
+  // CNC Al 6061, et 3'e kilitli (p_max ≈ 72 mm): uzun kenarda kenar boss'u gerekir, yer yok; önerilen et (≈ 4 mm, p_max ≈ 97)
+  // aralığı tek adımda kapatır (et kalınlaşınca uzayan conta yolu dahil)
+  const bar = { name: 'Bar_Connector_1x30', box: { min: [2, -4, 1.6], max: [78, 3, 12] }, edges: [{ side: '-Y', kind: 'overhang', value: 4 }] };
+  const barOv = { portOverrides: new Map([['3|-Y', { usage: 'open' }]]) };
+  const Lb = run(anOf([bar]), al6, barOv, { wall: 3 });
+  const cpB = pitchOf(Lb);
+  const Lb2 = cpB?.fix?.key === 'wall' ? run(anOf([bar]), al6, barOv, { wall: cpB.fix.value }) : null;
+  const cpB2 = pitchOf(Lb2);
+  check('v211: kenar şeridi bir bileşenle tamamen kapalı: o kenarda boss yok, bileşenin içinde boss yok; IP-CLAMP-PITCH uyarı, düzeltme et kalınlığı, önerilen etle aralık sınırda (Review Focus 2)',
+    Array.isArray(Lb?.design?.geometry?.cornerBosses) && edgesOf(Lb, '-Y').length === 0 &&
+    Lb.design.geometry.cornerBosses.every((c) => !(c.x > bar.box.min[0] && c.x < bar.box.max[0] && c.y > bar.box.min[1] - 4 && c.y < bar.box.max[1])) &&
+    cpB?.level === 'warn' && cpB.fix?.key === 'wall' && cpB.fix.value > 3 && cpB.fix.value <= 9 && cpB.measured > cpB.limit &&
+    cpB2?.level === 'ok' && edgesOf(Lb2, '-Y').length === 0,
+    J({ pitch: [cpB?.level, cpB?.measured, cpB?.limit], fix: cpB?.fix, after: [cpB2?.level, cpB2?.measured, cpB2?.limit], edge: edgesOf(Lb).map((c) => [c.side, r2(c.x), r2(c.y)]), err: typeof Lb === 'string' ? Lb : null }));
+  // Aynı bileşen PETG'de (p_max 37 mm): uzun kenar ~108 mm, +6 mm'lik et sınırı içinde yetecek et yok: düzeltme yok, metin
+  // daha rijit kapak malzemesini söyler
+  const LbP = run(anOf([bar]), petg, barOv, { wall: 4 });
+  const cpBP = pitchOf(LbP);
+  check('v211: kenar şeridi kapalı ve +6 mm et yetmiyor (PETG): IP-CLAMP-PITCH uyarı, düzeltme yok, metin rijit kapak malzemesini söyler',
+    cpBP?.level === 'warn' && !cpBP.fix && /rijit/.test(cpBP.text || '') && cpBP.measured > cpBP.limit && edgesOf(LbP, '-Y').length === 0,
+    J({ pitch: [cpBP?.level, cpBP?.measured, cpBP?.limit], fix: cpBP?.fix ?? null, text: (cpBP?.text || '').slice(0, 160) }));
+  // Plastik gövdede anten modülünün 15 mm yakınına kenar boss'u (pirinç insert) konmaz (varsayılan test kartı)
+  const Lt = run(analysis, petg);
+  const antBox = analysis.parts.find((q) => q.name === 'Module_PCB_Antenna').box;
+  const dAnt = (c) => Math.hypot(Math.max(antBox.min[0] - c.x, 0, c.x - antBox.max[0]), Math.max(antBox.min[1] - c.y, 0, c.y - antBox.max[1]));
+  const eT = edgesOf(Lt);
+  check('v211: plastik gövdede anten modülünün 15 mm yakınında kenar boss\'u yok', eT.length > 0 && eT.every((c) => dAnt(c) >= 15 - 1e-6),
+    J({ edge: eT.map((c) => [c.side, r2(c.x), r2(c.y), r2(dAnt(c))]), err: typeof Lt === 'string' ? Lt : null }));
+  // Review Focus 5: IP'siz köşe kapağında kenar boss'u yok, dört köşe boss'u
+  const Ln = T(() => runDesignLoop(A0, petg, { userParams: {} }, opts({ lidMode: 'corner' })));
+  check('v211: IP\'siz köşe kapağında kenar boss\'u yok, dört köşe boss\'u (Review Focus 5)',
+    Ln?.design?.geometry?.cornerBosses?.length === 4 && edgesOf(Ln).length === 0 && !Ln.design.cavity?.edgeRoom?.['-Y'],
+    J({ n: Ln?.design?.geometry?.cornerBosses?.length, edgeRoom: Ln?.design?.cavity?.edgeRoom, err: typeof Ln === 'string' ? Ln : null }));
+
+  // ---------- V2.11 Görev 8 (spec §4.7): antene yakın duvara bağlı metal (köşe boss'u vidası / insert'i) ----------
+  // Kart köşesinde çip anten; PCB delikleri kullanılmaz (kart kenar desteğiyle tutulur): en yakın metal köşe boss'unda.
+  // RF-KEEPOUT-METAL düzeltmeleri arasında "Kutuyu antenden uzaklaştır" (sideRoom, antene bakan kenar) vardır; uygulanınca ok
+  const chip = { name: 'Chip_Antenna_2450', box: { min: [1, 1, 1.6], max: [7, 4, 2.6] } };
+  const noHoles = { selectedHoles: new Set() };
+  const Lr = run(anOf([chip]), petg, noHoles);
+  const rfOf = (L) => (L?.findings || []).find((x) => x.rule === 'RF-KEEPOUT-METAL');
+  const rf1 = rfOf(Lr);
+  const sFix = (rf1?.fixes || (rf1?.fix ? [rf1.fix] : [])).find((x) => x.key === 'sideRoom');
+  const [sSide, sMm] = String(sFix?.value || '').split('|');
+  const Lr2 = sFix ? run(anOf([chip]), petg, { ...noHoles, sideRoom: { [sSide]: Number(sMm) } }) : null;
+  const rf2 = rfOf(Lr2);
+  check('v211: antene 15 mm\'den yakın duvara bağlı metal (köşe boss\'u): RF-KEEPOUT-METAL düzeltmelerinde "Kutuyu antenden uzaklaştır" (sideRoom); uygulanınca ok',
+    rf1?.level === 'warn' && rf1.measured < 15 && !!sFix && sFix.label === 'Kutuyu antenden uzaklaştır' && /^[-+][XY]$/.test(sSide) && Number(sMm) > 0 &&
+    rf2?.level === 'ok',
+    J({ rf1: [rf1?.level, rf1?.measured, (rf1?.text || '').slice(0, 120)], fixes: rf1?.fixes || rf1?.fix || null, rf2: [rf2?.level, rf2?.measured, (rf2?.text || '').slice(0, 100)], err: typeof Lr === 'string' ? Lr : null }));
+
+  // ---------- V2.11 Görev 9 (spec §4.8): IP-THERMAL, ısı yükü girdisi ----------
+  // IP65 PETG (sürekli kullanım 60 °C), 10 W, ortam en çok 40 °C: test kartının kutusunda (A ≈ 0,03 m²) iç sıcaklık 60'ı aşar
+  const thOf = (L) => (L?.findings || []).filter((x) => x.rule === 'IP-THERMAL');
+  const Lh = run(A0, petg, { heatW: 10, tempMax: 40 });
+  const th = thOf(Lh);
+  const Lh0 = run(A0, petg);
+  const th0 = thOf(Lh0);
+  const LhT = run(A0, petg, { heatW: 10 });
+  const thT = thOf(LhT);
+  const LhN = T(() => runDesignLoop(A0, petg, { userParams: {} }, opts({ heatW: 10, tempMax: 40 })));
+  check('v211: IP-THERMAL: IP65 PETG, 10 W, 40 °C ortam → uyarı, sınır 60 °C (malzemenin sürekli kullanımı), metin gereken alanı ve seçenekleri yazar',
+    th.length === 1 && th[0].level === 'warn' && th[0].limit === 60 && th[0].op === '<=' && th[0].unit === '°C' && th[0].measured > 60 &&
+    /m²/.test(th[0].text) && /metal/i.test(th[0].text) && /büyük/i.test(th[0].text),
+    J(th.map((x) => [x.level, x.measured, x.limit, x.text.slice(0, 200)])));
+  check('v211: IP-THERMAL: ısı yükü girilmemişse bilgi (formül ve kutu alanı); yalnız ısı yükü varsa bilgi (ΔT); IP\'siz tasarımda kural yok',
+    th0.length === 1 && th0[0].level === 'info' && /m²/.test(th0[0].text) && thT.length === 1 && thT[0].level === 'info' && /ΔT/.test(thT[0].text) &&
+    Array.isArray(LhN?.findings) && thOf(LhN).length === 0,
+    J({ none: th0.map((x) => [x.level, x.text.slice(0, 120)]), heatOnly: thT.map((x) => [x.level, x.text.slice(0, 120)]), noIp: thOf(LhN).length }));
+}
+
+// ---------- V2.11 korpus: metal gövde + dahili anten → RF geçirgen kapak (RF-METAL-BODY) ----------
+// Korpusta CNC Al'da dahili antenli kartlar (16 hücre) çaresiz hata veriyordu: tek düzeltme SMA panel konnektörüydü (PCB
+// anteninde konnektör yok). Kullanıcı kapak malzemesi seçmediyse aynı süreçten RF geçirgen kapak önerilir, Anında arama seçer
+{
+  const J = (v) => JSON.stringify(v);
+  const al = await rulesFor('cnc/al6061');
+  const pcR = await rulesFor('cnc/pc');
+  const RFL = { id: 'cnc/pc', label: pcR.label };
+  const L1 = runDesignLoop(analysis, al, { userParams: {} }, opts({ rfLid: RFL }));
+  const rf1 = L1.findings.find((x) => x.rule === 'RF-METAL-BODY');
+  const L2 = runDesignLoop(analysis, al, { userParams: {} }, opts({ rfLid: RFL, lidRules: pcR }));
+  const rf2 = L2.findings.find((x) => x.rule === 'RF-METAL-BODY');
+  check('v211: RF-METAL-BODY: kapak malzemesi seçilmediyse birinci düzeltme RF geçirgen kapak (lidSel, auto false), SMA panel konnektörü seçenek; PC kapakla bilgi',
+    rf1?.level === 'error' && rf1.fix?.key === 'lidSel' && rf1.fix.value === 'cnc/pc' && rf1.fix.auto === false &&
+    (rf1.fixes || []).some((x) => x.key === 'panelAdd') && rf2?.level === 'info',
+    J({ rf1: rf1 && [rf1.level, rf1.text, rf1.fix, rf1.fixes], rf2: rf2 && [rf2.level, rf2.text] }));
+  check('v211: RF geçirgen kapak tercih sırası katkısız plastik: PC, ASA, PETG, ABS', J(RF_LID_ORDER) === J(['pc', 'asa', 'petg', 'abs']), J(RF_LID_ORDER));
+
+  const ctxRf = (extra = {}) => ({
+    analysis, rules: al, options: opts({ rfLid: RFL }), userLocks: {}, waivers: {}, mountHoles: [0, 1, 2, 3], basePorts: [],
+    cnc: true, toolFixed: false, toolDiameter: null, ruleTool: Number(al.process_params?.tool_diameter) || 3, lidChoices: { 'cnc/pc': pcR }, ...extra,
+  });
+  const cR = ctxRf();
+  const bR = instantBase(cR);
+  const mvLid = applyMove(cR, bR, { key: 'lidSel', value: 'cnc/pc' });
+  check('v211: applyMove lidSel: ön yüklenmiş RF geçirgen kapak seçilir; kullanıcı kapak malzemesi seçtiyse (lidFixed) ya da aday yüklenmemişse null; bedel 3',
+    INSTANT_KEYS.includes('lidSel') && mvLid?.lid === 'cnc/pc' && bR.lid === null && specKey(mvLid) !== specKey(bR) &&
+    applyMove(ctxRf({ lidFixed: true }), bR, { key: 'lidSel', value: 'cnc/pc' }) === null && applyMove(cR, bR, { key: 'lidSel', value: 'cnc/pom' }) === null &&
+    INSTANT_COST.lidMaterial === 3 && instantCost(mvLid, bR, cR) - instantCost(bR, bR, cR) === 3 && instantOptions(cR, mvLid).lidRules === pcR && !instantOptions(cR, bR).lidRules,
+    J({ lid: mvLid?.lid, cost: mvLid && instantCost(mvLid, bR, cR) }));
+  const rR = await runInstant(cR);
+  const rRF = await runInstant(ctxRf({ lidFixed: true }));
+  const descR = (r) => `${r.before.errors}/${r.before.warns} → ${r.after.errors}/${r.after.warns}: ` + (r.decisions.map((d) => d.moves.map((m) => `${m.key}=${m.value}`).join('+')).join(' · ') || '-') +
+    ` | kalan ${r.remaining.map((fd) => `${fd.rule}:${fd.level}`).join(', ') || '-'}`;
+  check('v211: Anında arama: alüminyum gövde + dahili anten → RF geçirgen PC kapak seçer, RF-METAL-BODY hatası kalmaz; kullanıcı kapak malzemesi seçtiyse kapak değişmez',
+    rR.spec.lid === 'cnc/pc' && !rR.remaining.some((x) => x.rule === 'RF-METAL-BODY') && rR.decisions.some((d) => d.moves.some((m) => m.key === 'lidSel' && m.value === 'cnc/pc')) &&
+    rRF.spec.lid === null && rRF.remaining.some((x) => x.rule === 'RF-METAL-BODY' && x.level === 'error'),
+    J({ r: descR(rR), fixed: descR(rRF) }));
+
+  // Hata kalırsa ek bütçe (korpus: erişim senaryosunda 200 hesap uzun düzeltme zincirine yetmiyordu): bütçe bitince en iyi
+  // kararlarda hâlâ hata varsa arama INSTANT_EXTEND hesap daha sürer ve hata kalmayınca durur
+  const petgR = await rulesFor('fdm/petg');
+  const ctxOf2 = () => ({ ...ctxRf(), rules: petgR, options: opts(), cnc: false, ruleTool: null, lidChoices: {} });
+  const rB0 = await runInstant(cR, { budget: 1, extend: 0 });
+  const rB1 = await runInstant(cR, { budget: 1 });
+  const rB2 = await runInstant(ctxOf2(), { budget: 1 });
+  check('v211: hata kalırsa ek bütçe: bütçe 1 ve ek yokken RF hatası kalır; varsayılan ekle arama hata giderilince durur (en çok bütçe + 800 hesap); hatasız kökte ek kullanılmaz',
+    INSTANT_EXTEND === 800 && rB0.after.errors > 0 && rB0.evaluations === 1 && rB0.extended === false &&
+    rB1.after.errors === 0 && rB1.extended === true && rB1.evaluations > 1 && rB1.evaluations < 1 + INSTANT_EXTEND && rB1.spec.lid === 'cnc/pc' &&
+    rB2.before.errors === 0 && rB2.evaluations === 1 && rB2.extended === false,
+    J({ b0: [rB0.evaluations, rB0.extended, descR(rB0)], b1: [rB1.evaluations, rB1.extended, descR(rB1)], b2: [rB2.evaluations, rB2.extended, rB2.before] }));
+  // Hata ek bütçede giderilince arama hemen durmaz: uyarılar için bir taban bütçesi daha aranır. Sentetik zincir: et hatası →
+  // (et 4) radyüs hatası → (radyüs 5) üst boşluk uyarısı → (üst boşluk 40) temiz; taban bütçe 3 hesapta hata kalır.
+  const synP = (an, ru, p) => {
+    const c = [];
+    if (p.wall < 4) c.push({ level: 'error', text: 'P1 ince et', rule: 'IP-RIM', fix: { key: 'wall', value: 4, auto: false } });
+    else if (p.cornerRadius < 5) c.push({ level: 'error', text: 'P2 kanal radyüsü', rule: 'IP-GROOVE-RADIUS', fix: { key: 'cornerRadius', value: 5, auto: false } });
+    else if (p.topClearance < 40) c.push({ level: 'warn', text: 'P3 üst boşluk', rule: 'IP-PORT-BRIDGE', fix: { key: 'topClearance', value: 40, auto: false } });
+    return { ok: true, rulesId: ru.id, checks: c, params: { ...p }, geometry: { center: [0, 0] } };
+  };
+  const rP = await runInstant({ ...ctxOf2(), compute: synP }, { budget: 3 });
+  check('v211: hata ek bütçede giderilince uyarılar için bir taban bütçesi daha aranır (giderildiği anda durulmaz)',
+    rP.before.errors === 1 && rP.extended === true && rP.after.errors === 0 && rP.after.warns === 0 && rP.evaluations <= 3 + INSTANT_EXTEND,
+    J({ ev: rP.evaluations, before: rP.before, after: rP.after, ext: rP.extended, dec: rP.decisions.map((d) => d.moves.map((m) => `${m.key}=${m.value}`)) }));
+}
+
+// ---------- V2.11 korpus: düzeltmesiz kalan uyarılara genel düzeltme (yüksek kutu) ----------
+// Derin cep: standart freze serisi Ø12'ye kadar; Ø6'nın 4×D'yi aştığı cepte daha büyük freze önerilir (gövde ve kapak). Uzun
+// kapak boruları: standart vida boyu dişe ulaşmıyorsa ya da boru ince uzunsa kapak köşe vidalarıyla bağlanır (kart kendi vidasıyla)
+{
+  const J = (v) => JSON.stringify(v);
+  const al = await rulesFor('cnc/al6061');
+  const pg = await rulesFor('fdm/petg');
+  const runT = (rl, top, extra = {}) => runDesignLoop(analysis, rl, { userParams: { topClearance: top } }, opts(extra));
+  // Ø4 freze seçili, üst boşluk 15: gövde cebi ≈ 32,4 mm (8,1×D; Ø8'de 4,05×D) → Ø10; kapak boruları ≈ 24,9 mm (6,2×D) → Ø8
+  const T4 = runT(al, 15, { toolDiameter: 4 });
+  const pdOf = (L, lid) => L.findings.filter((x) => x.rule === 'CNC-POCKET-DEPTH' && x.level === 'warn' && (x.part === 'lid') === lid);
+  const pB = pdOf(T4, false)[0];
+  const pL = pdOf(T4, true)[0];
+  const dB = T4.design.z.cavTop - T4.design.z.floorTop;
+  check('v211: standart freze serisi Ø12\'ye kadar; Ø6\'nın 4×D\'yi aştığı derin cepte daha büyük freze önerilir: ≈ 32,4 mm gövde cebi Ø10, ≈ 24,9 mm kapak borusu Ø8',
+    J(STD_CUTTERS) === J([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12]) && dB / 8 > 4 && dB / 10 <= 4 && pB?.fix?.key === 'toolDiameter' && pB.fix.value === 10 &&
+    pL?.fix?.key === 'toolDiameter' && pL.fix.value === 8,
+    J({ dB, pB: pB && [pB.text, pB.fix], pL: pL && [pL.text, pL.fix] }));
+  // Üst boşluk 25: kapak + kart ≈ 38,6 mm, M3'ün en uzun standart boyu (30) dişe ulaşmaz; CNC'de ≈ 34,9 mm boru ince uzun (> 3).
+  // FDM'de üst boşluk 45: boru boy/çapı > 6
+  const A25 = runT(al, 25);
+  const P25 = runT(pg, 25);
+  const P45 = runT(pg, 45);
+  const C25 = runT(al, 25, { lidMode: 'corner' });
+  const fasOf = (L) => L.findings.filter((x) => x.rule === 'FAS-LENGTH' && x.level === 'warn');
+  const ltsOf = (L) => L.findings.filter((x) => x.rule === 'LID-TUBE-SLENDER' && x.level === 'warn');
+  const corner = (x) => x?.fix?.key === 'lidMode' && x.fix.value === 'corner' && x.fix.label === 'Köşe vidaları';
+  check('v211: uzun kapak borusu: standart vida boyu dişe ulaşmayan FAS-LENGTH ve ince uzun boru (LID-TUBE-SLENDER, CNC ve FDM) köşe vidalı kapak önerir; köşe vidalarıyla ikisi de kalkar',
+    fasOf(T4).length > 0 && fasOf(T4).every(corner) && fasOf(A25).length > 0 && fasOf(A25).every(corner) && fasOf(P25).length > 0 && fasOf(P25).every(corner) &&
+    ltsOf(A25).length === 1 && corner(ltsOf(A25)[0]) && ltsOf(P45).length === 1 && corner(ltsOf(P45)[0]) && fasOf(C25).length === 0 && ltsOf(C25).length === 0,
+    J({ t4: fasOf(T4).map((x) => [x.text, x.fix]), a: fasOf(A25).map((x) => [x.text, x.fix]), p: fasOf(P25).map((x) => [x.text, x.fix]),
+      l: [...ltsOf(A25), ...ltsOf(P45)].map((x) => [x.text, x.fix]), c: [...fasOf(C25), ...ltsOf(C25)].map((x) => x.text) }));
+
+  // Ön yüzün geride kalma nedeni kenar payıysa (köşe payı değil): PORT-PLUG-REACH metni "köşe payı" demez, köşe payı ekseni
+  // önerilmez; kenar payı, kaydırma payı, fiş bölgesi ve kenar boss'u payı köşe payından ayrı sayılır (vidalı kapak, köşe payı yok)
+  const ip65 = sealing.levels.find((l) => l.id === 'IP65');
+  const boxMesh = (bx) => {
+    const [x0, y0, z0] = bx.min; const [x1, y1, z1] = bx.max;
+    return { position: new Float32Array([x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1]),
+      index: new Uint32Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]) };
+  };
+  const usbR = { name: 'USB_C_Receptacle', box: { min: [-1, 20, 1.6], max: [6.35, 28.94, 4.86] }, edges: [{ side: '-X', kind: 'overhang', value: 1 }] };
+  const allR = [...partsDef.slice(0, 3), usbR];
+  const anR = { ...analysis, parts: allR.map((p, i) => ({ id: i, name: p.name, meshIdx: [i], box: p.box, isBoard: !!p.isBoard, edges: p.edges || [] })),
+    meshBoxes: allR.map((p) => p.box), meshes: allR.map((p) => boxMesh(p.box)) };
+  const LR = runDesignLoop(anR, pg, { userParams: {} }, opts({ sealing: ip65, portOverrides: new Map([['3|-X', { usage: 'access' }]]), sideRoom: { '-X': 25 } }));
+  const rch = LR.findings.find((x) => x.rule === 'PORT-PLUG-REACH');
+  const rchFix = [rch?.fix, ...(rch?.fixes || [])].filter(Boolean);
+  check('v211: kenar payının uzattığı duvarda geride kalan port: PORT-PLUG-REACH nedeni kenar payı olarak yazar, "köşe payı" demez, köşe payı ekseni önermez (Servise çevir kalır)',
+    rch?.level === 'error' && LR.design.lidMode !== 'corner' && !/[Kk]öşe payı/.test(rch.text) && /kenar payı/.test(rch.text) &&
+    !rchFix.some((x) => x.key === 'cornerAxis') && rchFix.some((x) => x.key === 'portUsage' && x.label === 'Servise çevir'),
+    J({ text: rch?.text, fixes: rchFix, lidMode: LR.design.lidMode }));
+}
+
+// ---------- V2.11 görülmemiş kartlar (spec §4.9): üretici etiketli adlarda genel ad kuralları ----------
+// Korpusun ilk beş kartının adları KiCad kütüphane biçimindeydi (PinHeader_…, Micro_USB_B, WiFi_…). Üretici etiketli adlarda
+// üç genel eksik çıktı: türsüz "connector" ve iç ara bağlantılar duvar portu sayıldı, kablosuz yongalar RF sayılmadı,
+// "HDMI Type A" USB-A sanıldı. Kurallar karta özel değil, ad sınıfına göredir
+{
+  const J = (v) => JSON.stringify(v);
+  const T = (fn) => { try { return fn(); } catch (e) { return `hata: ${e?.message || e}`; } };
+  const portsMod = await import('../js/ports.js').catch(() => ({}));
+  const designMod = await import('../js/design.js').catch(() => ({}));
+  const { isPortName, isConnectorName } = portsMod;
+  const { connectorFamily } = ipMod;
+  // Kenar portu sayılmayanlar: türsüz konnektör sınıfı ve iç ara bağlantılar (pin başlığı, köprü, pin soketi, IDC, FFC/FPC,
+  // kart-kart, SO-DIMM); sayılanlar: dış arayüz türü adı olanlar
+  const NOT_PORT = ['P8_Expansion_Connector', 'Conn_01x04', 'J40_Button_Header', 'J48_Power_Jack_USB_Power_Select_Jumper', 'USB_Header_2x05',
+    'PinSocket_1x08', 'IDC_Box_2x05', 'FPC_Connector_24P', 'Board-to-Board_Connector', 'J2_SODIMM_Connector'];
+  const PORT = ['P6_microHDMI_connector', 'J43_Ethernet_Jack', 'USB_C_Receptacle', 'J25_Power_Jack', 'TerminalBlock_2P_5.08', 'Button_Reset', 'P10_microSD_slot',
+    'Phoenix_MSTBA_PCB_Header_3P', 'JST_XH_B2B-XH-A_1x02'];
+  const portGot = T(() => [...NOT_PORT, ...PORT].map((n) => isPortName(n)));
+  check('v211g: kenar portu adı: türsüz "connector" ve iç ara bağlantılar (header, jumper, pin soketi, IDC, FPC, kart-kart, SO-DIMM) port değil; arayüz türü adı olanlar ve kablo ucu "header"ları (Phoenix, JST) port; konnektör sınıfı ayrıca korunur',
+    Array.isArray(portGot) && portGot.every((v, i) => v === (i >= NOT_PORT.length)) && isConnectorName('P8_Expansion_Connector') && isConnectorName('UFL_Connector'),
+    J(portGot));
+  // Konnektör ailesi: arayüz adı alt türden önce; alt tür ve arayüz adı iki sırada; iç ara bağlantının ailesi yok
+  const FAM2 = [['J6_HDMI_Type_A_and_DP_stacked', 'hdmi'], ['HDMI_Type_D', 'micro-hdmi'], ['HDMI_A_Receptacle', 'hdmi'], ['Micro_B_USB', 'micro-b'],
+    ['USB_Micro_B', 'micro-b'], ['Mini_B_USB', 'mini-b'], ['USB_3.0_Type_A_stacked', 'usb-a'], ['USB_Type_C', 'usb-c'],
+    ['J48_Power_Jack_USB_Power_Select_Jumper', 'null'], ['J40_Button_Header', 'null'], ['DC_Power_Jack', 'dc'],
+    ['Phoenix_MSTBA_PCB_Header_3P', 'terminal'], ['JST_XH_B2B-XH-A_1x02', 'terminal']];
+  const fam2 = T(() => FAM2.map(([n]) => String(connectorFamily(n))));
+  check('v211g: connectorFamily: "HDMI Type A/D" HDMI ailesi (USB değil); "Micro-B USB" sırası da mikro-B; pin başlığı ve köprünün ailesi yok',
+    Array.isArray(fam2) && FAM2.every(([, f], i) => fam2[i] === f), J(fam2));
+  // Kablosuz yonga ve modül aileleri (üretici ürün aileleri) RF sayılır; radyosuz MCU, Ethernet PHY ve kondansatör sayılmaz
+  const RF_YES = ['SH1_U19_CYW43439', 'U3_ESP32-WROOM-32E-N4', 'ESP8266EX', 'BCM43438', 'nRF52840_Module', 'CC2652R1', 'SX1262_LoRa', 'XBee3', 'WLAN_Module'];
+  const RF_NO = ['U1_RP2040', 'STM32F401RE_LQFP64', 'LAN8720A', 'W5500', 'CC0805_100nF', 'Tantalum_C'];
+  const rfGot = T(() => [...RF_YES, ...RF_NO].map((n) => designMod.isRfName(n)));
+  check('v211g: isRfName: kablosuz yonga/modül aileleri (CYW43, ESP32/ESP8266, BCM43, nRF, CC26, SX126, XBee, WLAN) RF; RP2040, STM32F4, Ethernet PHY, kondansatör değil',
+    Array.isArray(rfGot) && rfGot.every((v, i) => v === (i < RF_YES.length)), J(rfGot));
+  // Metal gövde: adıyla tanınan RF parçası yoksa addan bağımsız bilgi; kablosuz yonga adıyla RF-METAL-BODY hata
+  const al = await rulesFor('cnc/al6061');
+  const renamed = (nm) => ({ ...analysis, parts: analysis.parts.map((pt) => (pt.name === 'Module_PCB_Antenna' ? { ...pt, name: nm } : pt)) });
+  const Lno = runDesignLoop(renamed('U5_RP2040'), al, { userParams: {} }, opts());
+  const Lyes = runDesignLoop(renamed('U5_CYW43439'), al, { userParams: {} }, opts());
+  const rfNo = Lno.findings.filter((x) => x.rule === 'RF-METAL-BODY');
+  const rfYes = Lyes.findings.find((x) => x.rule === 'RF-METAL-BODY');
+  const pla = runDesignLoop(renamed('U5_RP2040'), await rulesFor('fdm/pla'), { userParams: {} }, opts());
+  check('v211g: metal gövde, adıyla tanınan RF parçası yok → RF-METAL-BODY bilgi (kartta radyo varsa gövde keser); kablosuz yonga adıyla hata; plastikte bilgi yok',
+    rfNo.length === 1 && rfNo[0].level === 'info' && /radyo/.test(rfNo[0].text) && !rfNo[0].fix && rfYes?.level === 'error' &&
+    !pla.findings.some((x) => x.rule === 'RF-METAL-BODY'),
+    J({ no: rfNo.map((x) => [x.level, x.text]), yes: rfYes && [rfYes.level, rfYes.text] }));
+  // Kalan bulgunun nedeni: kullanıcının seçtiği port kullanımı (port başına, kapatılan port, senaryo usageAll) aramada değişmez;
+  // o düzeltme "denendi" sayılmaz (korpus: access senaryosunda derindeki microSD; dfm/instant.js userKeeps, design-ui remainingWhy)
+  const instMod = await import('../js/dfm/instant.js');
+  const ukeep = instMod.userKeeps;
+  const kU = { basePorts: [['7|+X', { usage: 'access' }]], options: {} };
+  const ukGot = typeof ukeep === 'function' ? [
+    ukeep(kU, { key: 'portUsage', value: '7|+X|service' }),
+    ukeep(kU, { key: 'portUsage', value: '8|+X|service' }),
+    ukeep({ basePorts: [], options: { usageAll: 'access' } }, { key: 'portUsage', value: '8|+X|service' }),
+    ukeep({ basePorts: [['8|+X', { enabled: false }]], options: {} }, { key: 'portUsage', value: '8|+X|cable' }),
+    ukeep(kU, { key: 'sideRoom', value: '+X|3' }),
+    ukeep(kU, null),
+  ] : null;
+  check('v211g: userKeeps: kullanıcının seçtiği port kullanımına (port başına, kapatılan port, senaryo) dokunan portUsage düzeltmesi korunur; başka port, başka karar ve boş düzeltme değil',
+    J(ukGot) === J([true, false, true, true, false, false]), J(ukGot));
 }
 
 // ---------- Sonuç ----------

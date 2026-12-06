@@ -1,5 +1,5 @@
 {
-  "aciklama": "Yüz contası için metrik O-ring ölçü ve malzeme tablosu (iç çap × kesit, mm). Kurum varsayılanıdır: tedarikçi stoğuna göre düzenleyin. Ölçüler kesit başına aralık ({from, to, step}) ya da tek tek iç çap olarak yazılır. Seçim (oring.js): kanal iç duvarını toleransın en büyük halkasında bile saran ve anma gerilmesi en çok max_stretch olan en büyük iç çap (Parker ORD 5700, dış basınçlı yüz contası). İç çap toleransı ISO 3601-1 B sınıfı (Ek A.4): t = a · ID^exp + b. Malzemeler tercih sırasıyla; outdoor: ozon, UV ve hava koşullarına dayanıklı; t_min/t_max: çalışma sıcaklığı (°C, Parker).",
+  "aciklama": "Yüz contası için metrik O-ring ölçü ve malzeme tablosu (iç çap × kesit, mm). Kurum varsayılanıdır: tedarikçi stoğuna göre düzenleyin. Ölçüler kesit başına aralık ({from, to, step}) ya da tek tek iç çap olarak yazılır. Seçim (oring.js): kanal iç duvarını toleransın en büyük halkasında bile saran ve anma gerilmesi en çok max_stretch olan en büyük iç çap (Parker ORD 5700, dış basınçlı yüz contası). İç çap toleransı ISO 3601-1 B sınıfı (Ek A.4): t = a · ID^exp + b. Malzemeler tercih sırasıyla; outdoor: ozon, UV ve hava koşullarına dayanıklı; t_min/t_max: çalışma sıcaklığı (°C, Parker); shore: sertlik (Shore A), kapak vida aralığı hesabında elastomer modülü bundan (Gent, ipcalc.js).",
   "max_stretch": 0.05,
   "id_tolerance": { "a": 0.009, "exp": 0.95, "b": 0.11 },
   "sizes": {
@@ -10,15 +10,15 @@
   },
   "materials": [
     {
-      "id": "nbr", "label": "NBR 70", "name": "Nitril kauçuk (NBR), 70 Shore A", "t_min": -34, "t_max": 100, "outdoor": false,
+      "id": "nbr", "label": "NBR 70", "name": "Nitril kauçuk (NBR), 70 Shore A", "shore": 70, "t_min": -34, "t_max": 100, "outdoor": false,
       "note": "Ozon, UV ve hava koşullarına dayanıksız; madeni yağ ve yakıta dayanıklı."
     },
     {
-      "id": "epdm", "label": "EPDM 70", "name": "Etilen propilen kauçuk (EPDM), 70 Shore A", "t_min": -57, "t_max": 150, "outdoor": true,
+      "id": "epdm", "label": "EPDM 70", "name": "Etilen propilen kauçuk (EPDM), 70 Shore A", "shore": 70, "t_min": -57, "t_max": 150, "outdoor": true,
       "note": "Ozon, UV, hava koşulları ve suya dayanıklı; madeni yağ ve yakıtla uyumsuz: montajda silikon gres kullanılır."
     },
     {
-      "id": "vmq", "label": "VMQ 70", "name": "Silikon kauçuk (VMQ), 70 Shore A", "t_min": -54, "t_max": 204, "outdoor": true,
+      "id": "vmq", "label": "VMQ 70", "name": "Silikon kauçuk (VMQ), 70 Shore A", "shore": 70, "t_min": -54, "t_max": 204, "outdoor": true,
       "note": "Geniş sıcaklık aralığı, ozon ve hava koşullarına dayanıklı; yırtılma ve aşınma dayanımı düşük: yalnız statik conta, takarken kesilmemeli."
     }
   ]
