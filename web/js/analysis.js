@@ -7,6 +7,7 @@
  */
 
 import { detectBoardHoles } from './holes.js';
+import { boardPlate, bumpName } from './plate.js';
 
 export const AXES = ['X', 'Y', 'Z'];
 
@@ -218,8 +219,11 @@ export function analyzeAssembly(root, meshes, options = {}) {
   const bs = boxSize(board.box);
   const n = argMin(bs);
   const [u, v] = [0, 1, 2].filter((k) => k !== n);
-  const top = board.box.max[n];
-  const bottom = board.box.min[n];
+  // Plaka (V2.13, plate.js): üst ve alt yüz kart gövdesinin en büyük iki karşılıklı düz yüzüdür. Gövdeye modellenmiş lehim ve
+  // pad gibi çıkıntılar (≥ 0,2 mm) kalınlığa girmez; yükseklik ve tasarımda engel olarak sayılır. Düz yüz yoksa sınır kutusu.
+  const plate = boardPlate(meshes, board.meshIdx, n, board.box);
+  const top = plate.top;
+  const bottom = plate.bottom;
   const mid = (top + bottom) / 2;
 
   const detectedBy = [];
@@ -235,6 +239,11 @@ export function analyzeAssembly(root, meshes, options = {}) {
 
   let maxAbove = { value: 0, part: null };
   let maxBelow = { value: 0, part: null };
+  for (const bp of plate.bumps) {
+    const m = { value: bp.height, part: board, name: bumpName(board.name) };
+    if (bp.side === 'top' && bp.height > maxAbove.value) maxAbove = m;
+    if (bp.side === 'bottom' && bp.height > maxBelow.value) maxBelow = m;
+  }
   const inPlane = { min: [board.box.min[u], board.box.min[v]], max: [board.box.max[u], board.box.max[v]] };
   const edgeMargin = opts.edgeMargin;
 
@@ -283,20 +292,35 @@ export function analyzeAssembly(root, meshes, options = {}) {
     axes: { u: AXES[u], v: AXES[v], n: AXES[n] },
     length: bs[u],
     width: bs[v],
-    thickness: bs[n],
+    thickness: top - bottom,
     top,
     bottom,
+    // Kalınlığın kaynağı: 'faces' plakanın düz yüzleri, 'box' gövdenin sınır kutusu; boxThickness gövdenin sınır kutusu kalınlığı
+    plateFrom: plate.source,
+    boxThickness: bs[n],
     detectedBy,
   };
-  const ref = (m) => ({ value: m.value, partId: m.part ? m.part.id : null, name: m.part ? m.part.name : null });
+  // Plakadan taşan çıkıntılar (lehim, pad): tasarımda kart altı/üstü engel (design.js)
+  result.boardBumps = plate.bumps;
+  const ref = (m) => ({ value: m.value, partId: m.part ? m.part.id : null, name: m.name || (m.part ? m.part.name : null) });
   result.maxAbove = ref(maxAbove);
   result.maxBelow = ref(maxBelow);
   result.envelope = {
     box: envBox,
     length: inPlane.max[0] - inPlane.min[0],
     width: inPlane.max[1] - inPlane.min[1],
-    height: bs[n] + maxAbove.value + maxBelow.value,
+    height: top - bottom + maxAbove.value + maxBelow.value,
   };
+  if (plate.bumps.length) {
+    const mm = (x) => String(Math.round(x * 100) / 100).replace('.', ',');
+    const hi = (side) => Math.max(0, ...plate.bumps.filter((q) => q.side === side).map((q) => q.height));
+    warnings.push({
+      level: 'info',
+      text: `Kart gövdesinde plakadan taşan ${plate.bumps.length} çıkıntı var (lehim ya da pad; üstte en çok ${mm(hi('top'))} mm, ` +
+        `altta en çok ${mm(hi('bottom'))} mm). Kalınlık plakanın yüzlerinden ölçüldü: ${mm(top - bottom)} mm (gövdenin sınır kutusu ` +
+        `${mm(bs[n])} mm). Çıkıntılar yükseklik ve tasarımda engel olarak sayıldı.`,
+    });
+  }
 
   // Montaj delikleri (yalnızca yatay kartlarda: delikler XY düzleminde çember)
   if (n === 2) {

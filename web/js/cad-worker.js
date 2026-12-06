@@ -222,6 +222,14 @@ function coverSolid(b) {
 }
 
 /**
+ * Kart yönü (V2.13, orient.js): STEP'e giden gövdeyi kartın asıl konumuna döndürür (başlangıç çevresinde, sağ el kuralı;
+ * printPose ile aynı rotate kuralı). Dönüş yoksa aynı gövde; varsa kopya (dünya konumundaki katı korunur).
+ */
+function stepPose(shape, R) {
+  return R && Array.isArray(R.axis) && Number.isFinite(R.deg) && R.deg ? shape.clone().rotate(R.deg, [0, 0, 0], R.axis) : shape;
+}
+
+/**
  * STL baskı yönü (FDM): dış yüz tablada (z = 0), kanal yukarıda. Dış normal (dir · eksen) −Z'ye döner (X duvarında Y, Y duvarında
  * X ekseni çevresinde ±90°), dış yüzün merkezi başlangıca taşınır. Kopya üzerinde çalışır (dünya konumundaki katı korunur).
  */
@@ -2056,14 +2064,16 @@ const coverStepParts = (covers, names) => covers.map((c, i) => ({ shape: c.shape
 
 async function makeAssemblyStep(id, items, names) {
   if (!lastShapes) throw new Error('Önce muhafaza oluşturulmalı.');
-  const { base, lid, clip, covers = [] } = lastShapes;
+  const { base, lid, clip, covers = [], exportRotation = null } = lastShapes;
   const parts = buildItems(items);
+  // Kart yönü (V2.13): montaj STEP'i de kartın asıl konumunda (gövde STEP'iyle aynı ters dönüş)
+  const pose = (s) => stepPose(s, exportRotation);
   const step = await exportSTEP([
-    { shape: base, name: names.base, color: '#8fa7bd' },
-    { shape: lid, name: names.lid, color: '#c3d0dc' },
-    ...(clip ? [{ shape: clip, name: names.clip || 'DIN_klipsi', color: '#6f8396' }] : []),
-    ...coverStepParts(covers, names),
-    ...parts.map((x) => ({ shape: x.shape, name: x.name, color: x.color })),
+    { shape: pose(base), name: names.base, color: '#8fa7bd' },
+    { shape: pose(lid), name: names.lid, color: '#c3d0dc' },
+    ...(clip ? [{ shape: pose(clip), name: names.clip || 'DIN_klipsi', color: '#6f8396' }] : []),
+    ...coverStepParts(covers, names).map((x) => ({ ...x, shape: pose(x.shape) })),
+    ...parts.map((x) => ({ shape: pose(x.shape), name: x.name, color: x.color })),
   ]).arrayBuffer();
   self.postMessage({ id, type: 'assemblyStep', step, count: parts.length }, [step]);
 }
@@ -2131,17 +2141,21 @@ self.onmessage = async (ev) => {
       }
     });
     const treatMs = performance.now() - t0;
-    lastShapes = { base, lid, clip, covers };
+    // Kart yönü (V2.13, orient.js): kart yatay konuma döndürüldüyse STEP çıktısı ters dönüşle kartın asıl konumuna döner
+    const exportRotation = geometry.exportRotation || null;
+    lastShapes = { base, lid, clip, covers, exportRotation };
     const meshes = { base: packMesh(base), lid: packMesh(lid) };
     const volumes = { base: measureVolume(base), lid: measureVolume(lid) };
     if (clip) { meshes.clip = packMesh(clip); volumes.clip = measureVolume(clip); }
     if (covers.length) { meshes.covers = covers.map((c) => packMesh(c.shape)); volumes.covers = covers.map((c) => measureVolume(c.shape)); }
 
+    const stepBase = stepPose(base, exportRotation);
+    const stepLid = stepPose(lid, exportRotation);
     const step = await exportSTEP([
-      { shape: base, name: names.base, color: '#8fa7bd' },
-      { shape: lid, name: names.lid, color: '#c3d0dc' },
-      ...(clip ? [{ shape: clip, name: names.clip || 'DIN_klipsi', color: '#6f8396' }] : []),
-      ...coverStepParts(covers, names),
+      { shape: stepBase, name: names.base, color: '#8fa7bd' },
+      { shape: stepLid, name: names.lid, color: '#c3d0dc' },
+      ...(clip ? [{ shape: stepPose(clip, exportRotation), name: names.clip || 'DIN_klipsi', color: '#6f8396' }] : []),
+      ...coverStepParts(covers, names).map((x) => ({ ...x, shape: stepPose(x.shape, exportRotation) })),
     ]).arrayBuffer();
     const stlBase = await base.blobSTL(STL_OPTS).arrayBuffer();
     const stlLid = await lid.blobSTL(STL_OPTS).arrayBuffer();
@@ -2154,6 +2168,9 @@ self.onmessage = async (ev) => {
     const transfer = [step, stlBase, stlLid, ...(stlClip ? [stlClip] : []), ...stlCovers];
     for (const m of [meshes.base, meshes.lid, meshes.clip, ...(meshes.covers || [])].filter(Boolean)) transfer.push(m.position.buffer, m.normal.buffer, m.index.buffer);
     const msg = { id, type: 'result', meshes, volumes, files: { step, stlBase, stlLid, stlClip, stlCovers: stlCovers.length ? stlCovers : null }, buildMs };
+    // STEP çıktısındaki gövde ve kapağın sınır kutuları (kart yönü dönüşü uygulanmış; selftest doğrulaması)
+    const bbStep = (s) => { try { return s.boundingBox.bounds.map((p) => p.map(r3)); } catch (err) { return null; } };
+    msg.stepBounds = { base: bbStep(stepBase), lid: bbStep(stepLid) };
     if (treatReport) {
       msg.treatReport = treatReport;
       msg.solidMs = treatMs;

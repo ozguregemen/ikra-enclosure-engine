@@ -4497,6 +4497,8 @@ export function createDesignUI({ viewer, ui }) {
       built: isCurrent(),
       volumes: r ? r.volumes : null,
       files: r ? Object.keys(r.files).filter((k) => r.files[k]) : [],
+      // STEP çıktısının gövde/kapak sınır kutuları (V2.13: kart döndürüldüyse kartın asıl konumunda)
+      stepBounds: r?.stepBounds || null,
       treatReport: r?.treatReport || null,
       loop: state.loop ? { status: state.loop.status, stop: state.loop.stop, iterations: state.loop.iterations, counts: state.loop.counts, changes: state.loop.changes,
         rejected: state.loop.rejected || [], findings: state.loop.findings } : null,

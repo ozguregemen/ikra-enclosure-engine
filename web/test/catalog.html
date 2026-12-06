@@ -4182,6 +4182,248 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     J(ukGot) === J([true, false, true, true, false, false]), J(ukGot));
 }
 
+// ---------- V2.13: kart yönü (orient.js) ----------
+// SolidWorks gibi Y'si yukarı araçların STEP'inde kart Y'ye dik gelir; yüklemeden sonra montaj, kart yatay ve yüksek bileşenler
+// yukarıda olacak biçimde döndürülür. Sentetik montaj (kart, köşelerde Ø3,2 delik, üstte kondansatör, altta başlık) Y'ye, ters
+// Y'ye ve X'e dik getirilir; yönlendirilmiş analiz özgün Z'li analizle aynı olmalı.
+{
+  const J = (v) => JSON.stringify(v);
+  const orientMod = await import('../js/orient.js').catch((e) => ({ loadError: String(e) }));
+  const { analyzeAssembly } = await import('../js/analysis.js');
+  const analyzeOriented = orientMod.analyzeOriented || (() => null);
+  function boxMesh(name, min, max, holes = []) {
+    const P = []; const N = []; const I = []; const faces = [];
+    const [x0, y0, z0] = min; const [x1, y1, z1] = max;
+    const face = (pts, n) => {
+      const t0 = I.length / 3; const b = P.length / 3;
+      for (const p of pts) { P.push(...p); N.push(...n); }
+      I.push(b, b + 1, b + 2, b, b + 2, b + 3);
+      faces.push({ first: t0, last: I.length / 3 - 1 });
+    };
+    face([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], [0, 0, 1]);
+    face([[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]], [0, 0, -1]);
+    face([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [0, -1, 0]);
+    face([[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]], [0, 1, 0]);
+    face([[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], [-1, 0, 0]);
+    face([[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]], [1, 0, 0]);
+    for (const [cx, cy, r] of holes) { // delik: normali eksene bakan silindir yüzü, 24 dilim
+      const t0 = I.length / 3; const b = P.length / 3; const K = 24;
+      for (let k = 0; k < K; k++) {
+        const c = Math.cos(2 * Math.PI * k / K); const s = Math.sin(2 * Math.PI * k / K);
+        P.push(cx + r * c, cy + r * s, z0, cx + r * c, cy + r * s, z1); N.push(-c, -s, 0, -c, -s, 0);
+      }
+      for (let k = 0; k < K; k++) { const a0 = b + 2 * k; const a1 = b + 2 * ((k + 1) % K); I.push(a0, a1, a0 + 1, a1, a1 + 1, a0 + 1); }
+      faces.push({ first: t0, last: I.length / 3 - 1 });
+    }
+    return { name, color: null, faces, position: new Float32Array(P), normal: new Float32Array(N), index: new Uint32Array(I) };
+  }
+  const HOLES = [[3.5, 3.5, 1.6], [76.5, 3.5, 1.6], [3.5, 46.5, 1.6], [76.5, 46.5, 1.6]];
+  const mkAsm = () => ({
+    root: { name: 'TEST_ASM', children: [{ name: 'TEST_PCB', meshes: [0] }, { name: 'CP_Elec_10x10', meshes: [1] }, { name: 'PinHeader_Below', meshes: [2] }] },
+    meshes: [boxMesh('TEST_PCB', [0, 0, 0], [80, 50, 1.6], HOLES), boxMesh('CP_Elec_10x10', [30, 15, 1.6], [40, 25, 11.6]),
+      boxMesh('PinHeader_Below', [20, 40, -2], [60, 42, 0])],
+  });
+  // Satır düzeninde 3×3 kesin dönüş (konum ve normal birlikte)
+  const turn = (meshes, M) => {
+    for (const m of meshes) for (const arr of [m.position, m.normal]) for (let i = 0; i < arr.length; i += 3) {
+      const x = arr[i]; const y = arr[i + 1]; const z = arr[i + 2];
+      arr[i] = M[0] * x + M[1] * y + M[2] * z; arr[i + 1] = M[3] * x + M[4] * y + M[5] * z; arr[i + 2] = M[6] * x + M[7] * y + M[8] * z;
+    }
+  };
+  const r4 = (v) => (typeof v === 'number' ? +v.toFixed(4) : v);
+  const sig = (a) => J(a && {
+    n: a.board?.axes?.n, box: a.board && [...a.board.box.min, ...a.board.box.max].map(r4), t: a.board && r4(a.board.thickness),
+    up: r4(a.maxAbove?.value ?? 0), down: r4(a.maxBelow?.value ?? 0), holes: (a.holes || []).map((h) => [h.x, h.y, h.d].map(r4)),
+    parts: a.parts.map((p) => [p.name, p.side, ...p.box.min, ...p.box.max].map(r4)),
+  });
+  const ref = mkAsm();
+  const refA = analyzeAssembly(ref.root, ref.meshes);
+  check('v213: sentetik Z\'li kartta dört delik bulunur (yön testlerinin dayanağı)', !orientMod.loadError && refA.board?.axes?.n === 'Z' && refA.holes.length === 4,
+    J({ err: orientMod.loadError, n: refA.board?.axes?.n, holes: refA.holes.length }));
+  const CASES = [
+    ['Y', 'Y', [1, 0, 0, 0, 0, 1, 0, -1, 0]], // (x, y, z) → (x, z, −y): bileşenler +Y'de (SolidWorks)
+    ['ters Y', 'Y', [1, 0, 0, 0, 0, -1, 0, 1, 0]], // (x, y, z) → (x, −z, y): bileşenler −Y'de
+    ['X', 'X', [0, 0, 1, 0, 1, 0, -1, 0, 0]], // (x, y, z) → (z, y, −x): bileşenler +X'te
+  ];
+  for (const [label, axis, M] of CASES) {
+    const asm = mkAsm();
+    turn(asm.meshes, M);
+    const pre = analyzeAssembly(asm.root, asm.meshes);
+    const got = analyzeOriented(asm.root, asm.meshes);
+    check(`v213: kart ${label} eksenine dik gelirse yatay, yüksek bileşenler yukarıda olacak biçimde döndürülür; kart, delikler ve yükseklikler Z'li özgün analizle aynı`,
+      pre.board?.axes?.n === axis && pre.holes.length === 0 && !!got && sig(got) === sig(refA) && got.orientation?.from === axis &&
+      got.warnings.some((w) => w.level === 'info' && /döndürüldü/.test(w.text)) && !got.warnings.some((w) => /dik duruyor/.test(w.text)),
+      J({ pre: [pre.board?.axes?.n, pre.holes.length], got: got && sig(got), ref: sig(refA), o: got?.orientation, w: got?.warnings }));
+  }
+  {
+    const asm = mkAsm();
+    const before = asm.meshes.map((m) => Array.from(m.position).join(',')).join('|');
+    const got = analyzeOriented(asm.root, asm.meshes);
+    check('v213: Z\'ye dik kart döndürülmez: ağlar ve analiz aynen kalır, yön notu yok',
+      !!got && got.orientation === null && sig(got) === sig(refA) && asm.meshes.map((m) => Array.from(m.position).join(',')).join('|') === before &&
+      !got.warnings.some((w) => /döndürüldü/.test(w.text)), J({ o: got?.orientation, got: got && sig(got) }));
+  }
+  {
+    // STEP çıktısı kartın asıl konumuna döner: exportRotation (eksen, açı; sağ el kuralı) uygulanınca ağlar geldiği konuma döner
+    const asm = mkAsm();
+    turn(asm.meshes, CASES[0][2]);
+    const orig = asm.meshes.map((m) => Array.from(m.position).map(r4).join(',')).join('|');
+    const got = analyzeOriented(asm.root, asm.meshes);
+    const R = got?.orientation?.exportRotation;
+    let back = null;
+    if (R && Array.isArray(R.axis) && Number.isFinite(R.deg)) {
+      const c = Math.round(Math.cos(R.deg * Math.PI / 180)); const s = Math.round(Math.sin(R.deg * Math.PI / 180));
+      const [ax, ay, az] = R.axis; // birim eksen etrafında Rodrigues (±90°: kesin tamsayılar)
+      const M = [c + ax * ax * (1 - c), ax * ay * (1 - c) - az * s, ax * az * (1 - c) + ay * s,
+        ay * ax * (1 - c) + az * s, c + ay * ay * (1 - c), ay * az * (1 - c) - ax * s,
+        az * ax * (1 - c) - ay * s, az * ay * (1 - c) + ax * s, c + az * az * (1 - c)];
+      turn(asm.meshes, M);
+      back = asm.meshes.map((m) => Array.from(m.position).map(r4).join(',')).join('|');
+    }
+    check('v213: dışa aktarım dönüşü (exportRotation) uygulanan dönüşün tersi: STEP kartın asıl montajındaki yerine oturur',
+      !!R && back === orig, J({ R }));
+  }
+  {
+    // Tasarım dışa aktarım dönüşünü katı model işçisine geometriyle taşır (cad-worker STEP'i bununla geri döndürür)
+    const asm = mkAsm();
+    turn(asm.meshes, CASES[0][2]);
+    const an = analyzeOriented(asm.root, asm.meshes);
+    const rules = await rulesFor('fdm/petg');
+    const d1 = an ? computeDesign(an, rules, baseParams(an, rules), opts({ selectedHoles: new Set([0, 1, 2, 3]) })) : null;
+    const d0 = computeDesign(refA, rules, baseParams(refA, rules), opts({ selectedHoles: new Set([0, 1, 2, 3]) }));
+    check('v213: döndürülen kartta tasarım kurulur ve geometry.exportRotation dışa aktarım dönüşünü taşır; Z\'li kartta null; kutu ölçüsü aynı',
+      !!d1 && !d1.error && !!d1.geometry && d1.ok === d0.ok && J(d1.geometry.exportRotation) === J(an.orientation.exportRotation) &&
+      d0.geometry.exportRotation === null && J(d1.outer) === J(d0.outer),
+      J({ ok: [d1?.ok, d0.ok], err: d1?.error, R: d1?.geometry?.exportRotation, R0: d0.geometry?.exportRotation ?? 'yok', o1: d1?.outer, o0: d0.outer }));
+  }
+}
+
+// ---------- V2.13: plaka kalınlığı (plate.js) ----------
+// Gerçek CAD modellerinde (ör. GrabCAD'deki SolidWorks UNO) kart gövdesine lehim bağlantıları modellenir: sınır kutusu plakadan
+// kalın çıkar, delik duvarı kalınlığın %60'ına yetmez ve delikler bulunmaz. Kalınlık plakanın en büyük iki karşılıklı düz
+// yüzünden ölçülür; plakadan 0,2 mm ve daha çok taşan kısımlar yükseklik ve engel olarak sayılır.
+{
+  const J = (v) => JSON.stringify(v);
+  const plateMod = await import('../js/plate.js').catch((e) => ({ loadError: String(e) }));
+  const { analyzeAssembly, computeBox } = await import('../js/analysis.js');
+  const near = (a, b, e = 1e-4) => Number.isFinite(a) && Math.abs(a - b) < e;
+  function boxMesh(name, min, max, holes = []) {
+    const P = []; const N = []; const I = []; const faces = [];
+    const [x0, y0, z0] = min; const [x1, y1, z1] = max;
+    const face = (pts, n) => {
+      const t0 = I.length / 3; const b = P.length / 3;
+      for (const p of pts) { P.push(...p); N.push(...n); }
+      I.push(b, b + 1, b + 2, b, b + 2, b + 3);
+      faces.push({ first: t0, last: I.length / 3 - 1 });
+    };
+    face([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], [0, 0, 1]);
+    face([[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]], [0, 0, -1]);
+    face([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [0, -1, 0]);
+    face([[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]], [0, 1, 0]);
+    face([[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], [-1, 0, 0]);
+    face([[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]], [1, 0, 0]);
+    for (const [cx, cy, r] of holes) {
+      const t0 = I.length / 3; const b = P.length / 3; const K = 24;
+      for (let k = 0; k < K; k++) {
+        const c = Math.cos(2 * Math.PI * k / K); const s = Math.sin(2 * Math.PI * k / K);
+        P.push(cx + r * c, cy + r * s, z0, cx + r * c, cy + r * s, z1); N.push(-c, -s, 0, -c, -s, 0);
+      }
+      for (let k = 0; k < K; k++) { const a0 = b + 2 * k; const a1 = b + 2 * ((k + 1) % K); I.push(a0, a1, a0 + 1, a1, a1 + 1, a0 + 1); }
+      faces.push({ first: t0, last: I.length / 3 - 1 });
+    }
+    return { name, color: null, faces, position: new Float32Array(P), normal: new Float32Array(N), index: new Uint32Array(I) };
+  }
+  // Birden çok kutuyu tek ağda (tek gövde) birleştirir: SolidWorks'te lehim bağlantıları kart gövdesinin parçasıdır
+  function merge(name, ...ms) {
+    const P = []; const N = []; const I = []; const faces = [];
+    for (const m of ms) {
+      const vb = P.length / 3; const tb = I.length / 3;
+      P.push(...m.position); N.push(...m.normal);
+      for (const ix of m.index) I.push(ix + vb);
+      for (const fc of m.faces) faces.push({ first: fc.first + tb, last: fc.last + tb });
+    }
+    return { name, color: null, faces, position: new Float32Array(P), normal: new Float32Array(N), index: new Uint32Array(I) };
+  }
+  const HOLES = [[3.5, 3.5, 1.6], [76.5, 3.5, 1.6], [3.5, 46.5, 1.6], [76.5, 46.5, 1.6]];
+  // Kart gövdesi: 1,6 mm plaka + altta iki lehim (0,8 mm), üstte bir lehim (0,5 mm) ve ince pad (0,05 mm: çıkıntı sayılmaz)
+  const BELOW = [[[20, 10, -0.8], [21.5, 11.5, 0]], [[25, 10, -0.8], [26.5, 11.5, 0]]];
+  const ABOVE = [[40, 30, 1.6], [41, 31, 2.1]];
+  const PAD = [[50, 30, 1.6], [52, 32, 1.65]];
+  const plateMesh = () => boxMesh('TEST_PCB', [0, 0, 0], [80, 50, 1.6], HOLES);
+  const bumpyBoard = (extra = []) => merge('TEST_PCB', plateMesh(), ...BELOW.map(([a, b]) => boxMesh('lehim', a, b)),
+    boxMesh('lehim', ...ABOVE), boxMesh('pad', ...PAD), ...extra.map(([a, b]) => boxMesh('lehim', a, b)));
+  const asmOf = (board) => ({
+    root: { name: 'TEST_ASM', children: [{ name: 'TEST_PCB', meshes: [0] }, { name: 'CP_Elec_10x10', meshes: [1] }] },
+    meshes: [board, boxMesh('CP_Elec_10x10', [30, 15, 1.6], [40, 25, 11.6])],
+  });
+
+  const bumpy = asmOf(bumpyBoard());
+  const a = analyzeAssembly(bumpy.root, bumpy.meshes);
+  const bumps = a.boardBumps || [];
+  check('v213: lehimli kart gövdesinde kalınlık plakanın düz yüzlerinden ölçülür (1,6 mm, sınır kutusu 2,9 mm); üst ve alt yüz plakanındır',
+    !plateMod.loadError && near(a.board?.thickness, 1.6) && near(a.board?.top, 1.6) && near(a.board?.bottom, 0) &&
+    a.board?.plateFrom === 'faces' && near(a.board?.boxThickness, 2.9),
+    J({ err: plateMod.loadError, t: a.board?.thickness, top: a.board?.top, bottom: a.board?.bottom, from: a.board?.plateFrom, bt: a.board?.boxThickness }));
+  check('v213: plaka kalınlığıyla dört montaj deliği bulunur (delik duvarı 1,6 mm, sınır kutusunun %60\'ı olan 1,74 mm\'ye yetmiyordu)',
+    a.holes.length === 4 && a.holes.every((h) => h.mount && near(h.d, 3.2, 1e-3)), J(a.holes));
+  check('v213: plakadan taşan lehimler yükseklik sayılır: altta en büyük 0,8 mm lehim çıkıntısıdır, üstte bileşen (10 mm); zarf 1,6 + 10 + 0,8',
+    near(a.maxBelow?.value, 0.8) && /çıkıntı/.test(a.maxBelow?.name || '') && a.maxBelow?.partId === a.board?.partId &&
+    near(a.maxAbove?.value, 10) && a.maxAbove?.name === 'CP_Elec_10x10' && near(a.envelope?.height, 12.4),
+    J({ below: a.maxBelow, above: a.maxAbove, env: a.envelope?.height }));
+  const sideOf = (s) => bumps.filter((q) => q.side === s).map((q) => [q.height, ...q.box.min, ...q.box.max].map((v) => +v.toFixed(3)));
+  check('v213: çıkıntılar adalara ayrılır: altta iki lehim (0,8 mm), üstte bir lehim (0,5 mm); 0,05 mm\'lik ince pad plakaya sayılır',
+    bumps.length === 3 && J(sideOf('bottom')) === J([[0.8, 20, 10, -0.8, 21.5, 11.5, 0], [0.8, 25, 10, -0.8, 26.5, 11.5, 0]]) &&
+    J(sideOf('top')) === J([[0.5, 40, 30, 1.6, 41, 31, 2.1]]), J({ top: sideOf('top'), bottom: sideOf('bottom') }));
+  check('v213: çıkıntılı kartta "Kart okundu" bilgi notu plaka kalınlığını ve çıkıntıları yazar',
+    a.warnings.some((w) => w.level === 'info' && /plaka/.test(w.text) && /çıkıntı/.test(w.text) && /1,6 mm/.test(w.text)), J(a.warnings));
+  {
+    // 0,2 mm'den az taşan yüz plakaya sayılır (spec): geniş ama alçak bir yüz (ör. modellenmiş bakır döküm, 0,05 mm) üstündeki
+    // lehimleri kart boyu tek bir dev adada birleştirmemeli; yoksa dökümün tüm alanı 0,5 mm'lik engel olur
+    const POUR = [[10, 5, 1.6], [70, 45, 1.65]];
+    const SOLDER2 = [[12, 8, 1.6], [13, 9, 2.1]];
+    const pour = asmOf(merge('TEST_PCB', bumpyBoard(), boxMesh('dokum', ...POUR), boxMesh('lehim', ...SOLDER2)));
+    const p = analyzeAssembly(pour.root, pour.meshes);
+    const tops = (p.boardBumps || []).filter((q) => q.side === 'top').map((q) => [q.height, ...q.box.min, ...q.box.max].map((v) => +v.toFixed(3)));
+    check('v213: 0,2 mm\'den alçak geniş yüz (bakır döküm) plakaya sayılır; üstündeki iki lehim ayrı adadır, dökümün alanını kaplamaz',
+      near(p.board?.thickness, 1.6) && J(tops) === J([[0.5, 12, 8, 1.6, 13, 9, 2.1], [0.5, 40, 30, 1.6, 41, 31, 2.1]]),
+      J({ t: p.board?.thickness, tops }));
+  }
+
+  {
+    // Temiz plakalı kart (gövde yalnız plaka): her şey sınır kutusuyla aynı kalır, not yok
+    const clean = asmOf(plateMesh());
+    const c = analyzeAssembly(clean.root, clean.meshes);
+    check('v213: temiz plakalı kartta kalınlık, üst ve alt yüz sınır kutusuyla birebir aynı; çıkıntı ve not yok',
+      !!c.board && c.board.top === c.board.box.max[2] && c.board.bottom === c.board.box.min[2] &&
+      c.board.thickness === c.board.box.max[2] - c.board.box.min[2] && (c.boardBumps || []).length === 0 && c.holes.length === 4 &&
+      c.maxBelow.value === 0 && !c.warnings.some((w) => /çıkıntı/.test(w.text)),
+      J({ t: c.board?.thickness, top: c.board?.top, bump: c.boardBumps, w: c.warnings }));
+  }
+  {
+    // Düz yüzü olmayan gövde (yalnız yan yüzler): sınır kutusuna düşülür
+    const m = plateMesh();
+    const open = { ...m, index: m.index.slice(12), faces: m.faces.slice(2).map((fc) => ({ first: fc.first - 4, last: fc.last - 4 })) };
+    const box = computeBox(open.position);
+    const r = plateMod.boardPlate ? plateMod.boardPlate([open], [0], 2, box) : null;
+    check('v213: kart gövdesinde plaka yüzü bulunamazsa kalınlık bugünkü gibi sınır kutusundan alınır',
+      !!r && r.source === 'box' && r.top === box.max[2] && r.bottom === box.min[2] && r.bumps.length === 0, J(r));
+  }
+  {
+    // Tasarım: çıkıntılar bileşen engeline eklenir; standoff altındaki lehim çakışma olarak çıkar
+    const rules = await rulesFor('fdm/petg');
+    const hit = asmOf(bumpyBoard([[[5.5, 2.5, -0.8], [6.5, 4.5, 0]]]));
+    const an = analyzeAssembly(hit.root, hit.meshes);
+    const d = computeDesign(an, rules, baseParams(an, rules), opts({ selectedHoles: new Set([0, 1, 2, 3]) }));
+    const col = (d.checks || []).filter((c) => c.rule === 'FAS-COLLIDE');
+    check('v213: standoff altındaki lehim çıkıntısı çakışma olarak çıkar (FAS-COLLIDE, çıkıntının adıyla)',
+      an.holes.length === 4 && col.some((c) => /çıkıntı/.test(c.text)), J({ holes: an.holes.length, col: col.map((c) => c.text), err: d.error }));
+    const free = computeDesign(a, rules, baseParams(a, rules), opts({ selectedHoles: new Set([0, 1, 2, 3]) }));
+    check('v213: lehimler standoff\'lardan uzaksa çakışma yok; taban alttaki 0,8 mm lehimin altında kalır',
+      !free.error && !(free.checks || []).some((c) => c.rule === 'FAS-COLLIDE') && free.z && free.z.floorTop < -0.8,
+      J({ err: free.error, col: (free.checks || []).filter((c) => c.rule === 'FAS-COLLIDE').map((c) => c.text), floorTop: free.z?.floorTop }));
+  }
+}
+
 // ---------- Sonuç ----------
 const failed = results.filter((r) => !r.pass);
 document.getElementById('sum').innerHTML = failed.length

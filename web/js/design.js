@@ -41,6 +41,7 @@ import { OPPOSITE_SIDE, slideFree } from './insertpath.js';
 import { clampPitchMax, lidModulus, planEdgeSpots, thermalRise, areaForRise } from './ipcalc.js';
 import { runDesignLoop } from './dfm/loop.js';
 import { planNotchTabs, trimLipBehindTabs, TAB_MIN } from './notchtab.js';
+import { bumpName } from './plate.js';
 import { injectionDraft, lidTubeDraft, concaveMinR, cncToolDiameter, validToolDiameter, stdCutterAtMost, nutDogboneR, nutMaxTool, NUT_RELIEF_MIN,
   cncCornerLimits, cncCutoutR, cncDepthMachinable, stdCutterForDepth, STD_CUTTERS, CNC_DEPTH_RATIO_MAX, CNC_SMALL_TOOL, CNC_SMALL_TOOL_DEPTH } from './treat.js';
 
@@ -902,6 +903,9 @@ export function computeDesign(analysis, rules, params, options = {}) {
       (part.isBoard ? boardObstacles : obstacles).push(o);
     }
   }
+  // Kart gövdesinin plakadan taşan çıkıntıları (V2.13, plate.js: lehim, pad): kart altı ve üstünde bileşen gibi engeldir
+  // (standoff, kenar desteği, kapak baskısı, vida başı, kapak borusu, köşe boss'u)
+  for (const bp of analysis.boardBumps || []) obstacles.push({ box: bp.box, name: bumpName(b.name) });
 
   // --- Kapak dili: dört kenar ayrı çubuk; altındaki yüksek bileşene göre kısaltılır ya da kaldırılır ---
   // Köşe boss'ları varsa dil uçları boss'tan ve boss–duvar içbükey radyüsünden (rc) sonra başlar. rc sürecin en küçük
@@ -3069,7 +3073,8 @@ export function computeDesign(analysis, rules, params, options = {}) {
     const slideSide = OPPOSITE_SIDE[win.side];
     const need = Math.max(...insertBlocked.map((pt) => pt.protrude)) + p.pcbClearance;
     const through = new Set(openPorts.filter((pt) => pt.crossing && pt.side === slideSide && pt.style === 'notch').map((pt) => pt.partId));
-    const moving = [{ name: 'PCB', min: [b.box.min[0], b.box.min[1], b.bottom], max: [b.box.max[0], b.box.max[1], b.top] },
+    // Kart gövdesinin sınır kutusu (V2.13): plakadan taşan lehim de kartla birlikte kayar (temiz plakada b.bottom–b.top ile aynı)
+    const moving = [{ name: 'PCB', min: [b.box.min[0], b.box.min[1], Math.min(b.bottom, b.box.min[2])], max: [b.box.max[0], b.box.max[1], Math.max(b.top, b.box.max[2])] },
       ...analysis.parts.filter((q) => !q.isBoard && q.box).map((q) => ({ name: q.name, min: q.box.min, max: q.box.max, through: through.has(q.id) }))];
     const cylBox = (x, y, d, za, zb) => ({ min: [x - d / 2, y - d / 2, za], max: [x + d / 2, y + d / 2, zb] });
     const blockers = [
@@ -3770,6 +3775,9 @@ export function computeDesign(analysis, rules, params, options = {}) {
       lipBars: lipBars.map((l) => ({ min: l.min, max: l.max })),
       // Çentik dolgu dili (V2.12): anma kutusu; enjeksiyonda katı model açıyı zNotch (çentik altı) ve yönle kurar
       notchTabs: notchTabs.map((t) => ({ min: t.min, max: t.max, axis: t.axis, along: t.along, dir: t.dir, zNotch: t.zNotch })),
+      // Kart yönü (V2.13, orient.js): kart yatay konuma döndürüldüyse STEP çıktısını kartın asıl konumuna döndüren dönüş, yoksa null
+      exportRotation: analysis.orientation?.exportRotation
+        ? { axis: [...analysis.orientation.exportRotation.axis], deg: analysis.orientation.exportRotation.deg } : null,
       standoffs: standoffs.map((s) => ({
         x: s.x, y: s.y, od: s.od, holeD: s.holeD, depth: s.depth, z0: s.z0, z1: s.z1, countersink: s.countersink,
         integral: s.integral !== false, nutPocket: s.nutPocket || null, bottomCountersink: s.bottomCountersink || null,

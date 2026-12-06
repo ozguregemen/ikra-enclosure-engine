@@ -7,12 +7,12 @@
  * dosya girişi, proje kaydet/aç, kart analizi özeti ve otomatik test kancası.
  */
 import { Viewer } from './viewer.js';
-import { analyzeAssembly } from './analysis.js';
+import { analyzeOriented } from './orient.js';
 import { createDesignUI } from './design-ui.js';
 import { readUiMode, writeUiMode, UI_MODES } from './ui-mode.js';
 import { STEPS, STEP_LABELS, stepOfStage, stepStatus, boardFacts } from './steps.js';
 
-const APP_VERSION = '0.33.0 (V2.12)';
+const APP_VERSION = '0.34.0 (V2.13)';
 
 const LARGE_FILE_MB = 50;
 
@@ -617,7 +617,8 @@ function finishLoad(msg) {
   const job = pending;
   pending = null;
   try {
-    const analysis = analyzeAssembly(msg.root, msg.meshes);
+    // Kart X ya da Y eksenine dikse (ör. SolidWorks, Y yukarı) ağlar kart yatay olacak biçimde döndürülür (V2.13, orient.js)
+    const analysis = analyzeOriented(msg.root, msg.meshes);
     selectedPart = null;
     viewer.setModel(msg.meshes, analysis);
     current = {
@@ -897,7 +898,11 @@ function renderSummary({ fileName, sizeBytes, seconds, analysis: a }) {
   const rows = [];
   if (a.board) {
     const b = a.board;
-    rows.push(['PCB ölçüsü (sınır kutusu)', `${fmt(b.length)} × ${fmt(b.width)} × ${fmt(b.thickness)} mm`, `${b.axes.u} × ${b.axes.v} × kalınlık (${b.axes.n}) · tespit: ${b.detectedBy.join(' + ')} · "${b.name}"`]);
+    // Kalınlık plakanın düz yüzlerinden (V2.13, plate.js); gövdeye lehim modellenmişse sınır kutusu kalınlığı ayrıca yazılır
+    const tFrom = b.plateFrom === 'faces'
+      ? (b.boxThickness - b.thickness > 0.01 ? `kalınlık plaka yüzlerinden (gövdenin sınır kutusu ${fmt(b.boxThickness)} mm)` : 'kalınlık plaka yüzlerinden')
+      : 'kalınlık sınır kutusundan';
+    rows.push(['PCB ölçüsü', `${fmt(b.length)} × ${fmt(b.width)} × ${fmt(b.thickness)} mm`, `${b.axes.u} × ${b.axes.v} × kalınlık (${b.axes.n}) · ${tFrom} · tespit: ${b.detectedBy.join(' + ')} · "${b.name}"`]);
     rows.push(['Üst yüzeyden en yüksek', mmv(a.maxAbove.value), a.maxAbove.name || 'üstte bileşen yok']);
     rows.push(['Alt yüzeyden taşan', mmv(a.maxBelow.value), a.maxBelow.name || 'altta taşan yok']);
     rows.push(['Bileşen zarfı', `${fmt(a.envelope.length)} × ${fmt(a.envelope.width)} × ${fmt(a.envelope.height)} mm`,
@@ -1015,6 +1020,10 @@ function downloadReport() {
     units: 'mm',
     assemblySize: r3(a.assemblySize),
     board: a.board && { ...a.board, box: { min: r3(a.board.box.min), max: r3(a.board.box.max) } },
+    // Kart yönü (V2.13): kart yatay konuma döndürüldüyse uygulanan dönüş (ölçüler bu konumda), yoksa null
+    orientation: a.orientation || null,
+    // Plaka kalınlığı (V2.13): kart gövdesinin plakadan taşan çıkıntıları (lehim, pad); tasarımda engel
+    boardBumps: (a.boardBumps || []).map((q) => ({ side: q.side, height: Math.round(q.height * 1000) / 1000, box: { min: r3(q.box.min), max: r3(q.box.max) } })),
     maxAbove: a.maxAbove,
     maxBelow: a.maxBelow,
     envelope: a.envelope && { ...a.envelope, box: { min: r3(a.envelope.box.min), max: r3(a.envelope.box.max) } },
