@@ -20,7 +20,8 @@
 <body>
 <h1>Logo: üreteç ve uygulama</h1>
 <p class="muted">Patlatılmış muhafaza logosu <code>js/brand-logo.js</code> üzerinde sınanır: model ölçüleri, çizim sırası,
-  ayrıntı düzeyleri, karoya sığma ve işaretleme; ardından <code>index.html</code>'in üreteçle eşleşmesi ve CSS.
+  ayrıntı düzeyleri, karoya sığma ve işaretleme; ardından <code>index.html</code>'in üreteçle eşleşmesi, CSS bağlantısının
+  sürümü ve CSS.
   Başsız çalıştırma: <code>tools/testpage.ps1 -Page test/brand.html</code>. Üreteç değişince <code>tools/brand.ps1</code>
   <code>index.html</code>'i yeniden yazar.</p>
 <div id="gallery"></div>
@@ -155,6 +156,15 @@ if (L) {
     const m = html.match(/<link rel="icon" href="([^"]*)">/), got = m ? m[1] : '', want = L.faviconHref(), i = firstDiff(got, want);
     check('index.html: sekme simgesi faviconHref() ile birebir aynı', got === want,
       got === want ? `${want.length} karakter` : `index.html ${got.length}, üreteç ${want.length} karakter; fark ${i}. karakterde`);
+  }
+  {
+    // Pages dosyaları 10 dakika önbellekte tutar; normal yenilemede yeni sayfa önbellekteki eski CSS'le açılabilir
+    // (V2.17'de logo böyle bozuk göründü). Sürümlü adres her yayında yeni CSS'in indirilmesini sağlar.
+    const js = await (await fetch('../js/main.js', { cache: 'no-store' })).text();
+    const app = (js.match(/APP_VERSION = '(\d+\.\d+\.\d+) \(/) || [])[1] || null;
+    const links = [...html.matchAll(/<link rel="stylesheet" href="([^"]*)">/g)].map((m) => m[1]);
+    check('index.html: CSS bağlantısı uygulama sürümünü taşır (css/style.css?v=APP_VERSION)',
+      app !== null && links.length === 1 && links[0] === `css/style.css?v=${app}`, `bağlantılar ${JSON.stringify(links)}, APP_VERSION ${app}`);
   }
 
   const fig = document.createElement('figure');

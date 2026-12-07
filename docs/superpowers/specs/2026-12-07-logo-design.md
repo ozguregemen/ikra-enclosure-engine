@@ -129,3 +129,28 @@ V2.17 (0.38.0). README'de durum satırı, sürüm tablosu ve dosya listesi günc
   - `tools/brand.ps1`, `index.html`'i yazdıktan sonra test sayfasını yeniden çalıştırır ve çıkış kodunu ondan alır:
     başarı, "güncel ve testler geçti" demektir. Betik yaklaşık 20 sn uzar.
   - Boyutlar: üst çubuk SVG'si 17 361, sekme simgesi adresi 4 905 karakter; `index.html` 73 KB'tan 95 KB'a çıktı.
+
+## V2.17.1: CSS adresinde sürüm (2026-12-07)
+
+- **Neden:** V2.17 canlıya geçtikten yaklaşık 3 dakika sonra kullanıcı: "sitenin kendi içindeki logoda sorun mu var?
+  farklı sanki". Koyu temada parlak camgöbeği karoda koyu bir leke, açık temada beyaz bir leke görünüyordu.
+  - Sitedeki dosyalar yereldekilerle aynıydı; taze sekmede logo doğruydu.
+  - Normal yenilemede tarayıcı yalnız sayfanın kendisini yeniden ister. Pages dosyaları 10 dakika önbellekte tuttuğu
+    için (`max-age=600`) yeni sayfa eski CSS'le açıldı.
+  - Eski `.brand-mark rect` kuralı karoyu eski vurgu rengine boyuyor, `.brand-mark path` kuralı çizimin her parçasını
+    içi boş, kalın, tek renkli bir çizgiye çeviriyordu. Eski kurallar yeni sayfaya eklenince iki ekran görüntüsünün
+    aynısı çıktı; kaldırılınca logo düzeldi.
+- **Tasarım** (kullanıcı onayı: "Evet, ekle"):
+  - `index.html` CSS'i `css/style.css?v=<sürüm>` adresinden ister. Sürüm, `js/main.js`'teki `APP_VERSION`'ın sayı
+    kısmıdır; her yayında değiştiği için yeni sayfa yeni CSS'i indirir.
+  - Sunucular (`tools/serve.ps1`, Pages) sorgu dizgisini dosya yolunda yok sayar.
+  - JS adresleri sürümsüz kalır. Yalnız `main.js`'i sürümlemek onu önbellekteki eski modüllerle buluşturabilir; bütün
+    modülleri sürümlemek bir derleme adımı ya da import map ister (kapsam dışı).
+- **Test:** `test/brand.html`'e "index.html: CSS bağlantısı uygulama sürümünü taşır" sınaması (17 sınama). Sayfada
+  tek stil bağlantısı vardır ve `css/style.css?v=APP_VERSION`'dır.
+- **Doğrulama:**
+  - Önce sınama kaldı (bağlantı sürümsüz), `?v=0.38.0` ile geçti. Sürüm 0.38.1'e çıkıp bağlantı güncellenmeyince yine
+    kaldı (`?v=0.38.0`, APP_VERSION 0.38.1); bağlantı güncellenince geçti.
+  - `test/brand.html` 17 / 17, `test/viewcube.html` 43 / 43, `test/catalog.html` 701 / 701 (kural 150),
+    `test/samples.html` 63 / 63, `tools/selftest.ps1` `"why":"built"`.
+  - Önizlemede sayfanın tek stil sayfası `css/style.css?v=0.38.1` (200); logo 28 px, sürüm etiketi v0.38.1 (V2.17.1).
