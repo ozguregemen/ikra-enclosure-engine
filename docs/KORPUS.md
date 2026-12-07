@@ -1,6 +1,6 @@
 # Korpus: örnek kartlarda IP kutusu
 
-Üretildi: 2026-12-06 · `tools/corpus.ps1` · 9 kart × 2 süreç × 2 IP × 4 senaryo = 144 hücre (+ 9 katı model).
+Üretildi: 2026-12-08 · `tools/corpus.ps1` · 9 kart × 2 süreç × 2 IP × 4 senaryo = 144 hücre (+ 9 katı model).
 
 Her hücre örnek kartla `selftest.ps1 -Build 0 -Instant 1` koşar; sayılar Anında tasarımdan sonraki ön incelemedir. Senaryo `default`: port başına varsayılan kullanım; `service`, `access`, `cable`: arayüz türü adlı ya da aileli bütün portlara aynı kullanım (`usageAll`; pin başlığı, köprü gibi iç ara bağlantılar hariç). Karta özel ayar yoktur.
 

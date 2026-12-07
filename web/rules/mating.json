@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "note": "Takma yönü aile tablosu (V2.18, js/mating.js). Satırlar bu sırayla denenir; parçanın adına ilk uyan satır ailesidir. orient: side = fiş yandan (duvardan) gelir, vertical = karta dik gelir (üst yüzde kapaktan, alt yüzde tabandan), null = belirsiz (iki tür de yaygın; geometri ya da kullanıcı karar verir). alt: ikinci erişim yönü, yalnız bilgi. plug: plugs.json fiş satırı; null ise ipport.js connectorFamily bulur. v: true = satırda varsayım (V) var. Kaynak anahtarları docs/KAYNAKLAR.md ve tasarım belgesi §12.",
+  "families": [
+    {
+      "id": "internal",
+      "re": "board[_\\s-]?to[_\\s-]?board|mezzanine|dimm",
+      "orient": null, "role": "internal", "alt": null, "plug": null, "v": false,
+      "source": "Tasarım §8.1 (karar): kart-kart, mezzanine ve SO-DIMM iç bağlantıdır; erişim açıklığı varsayılan olarak açılmaz"
+    },
+    {
+      "id": "header",
+      "re": "^(?!.*(?:idc|box[_\\s-]?header)).*(?:header|jumper)",
+      "orient": "vertical", "role": "connector", "alt": null, "plug": "dupont", "v": false,
+      "source": "[KLC-F3.6] PinHeader adlandırması; [POLOLU-HOUSING] 2,54 mm jumper gövdesi pinlere karta dik takılır; [UNO-CASES], [PRN-PI] kapakta başlık açıklığı"
+    },
+    {
+      "id": "socket",
+      "re": "^(?!.*(?:usb|hdmi|rj-?45|ethernet|barrel|jack|audio|micro[_\\s-]?sd|sd[_\\s-]?card|card|d-?sub|(?:^|[_\\s/-])(?:dip|plcc|soic|zif|qfp|lga|bga|pga)[-_\\s]?\\d*(?:$|[_\\s/-])|(?:^|[_\\s/-])(?:nano|micro)?sim(?:$|[_\\s/-]|\\d))).*socket",
+      "orient": "vertical", "role": "connector", "alt": null, "plug": "dupont", "v": false,
+      "source": "[KLC-F3.6] PinSocket adlandırması; [UNO-CASES] UNO soketlerine kapaktan erişim; arayüz adı taşıyan ve IC soketleri bu satıra girmez"
+    },
+    {
+      "id": "idc",
+      "re": "idc|box[_\\s-]?header|ribbon",
+      "orient": "vertical", "role": "connector", "alt": null, "plug": "idc", "v": false,
+      "source": "[KLC-F3.6] IDC-Header adlandırması; tasarım §8.2: kutulu başlığa şerit kablo soketi karta dik takılır"
+    },
+    {
+      "id": "ffc",
+      "re": "ffc|fpc",
+      "orient": null, "role": "connector", "alt": null, "plug": "ffc", "v": false,
+      "source": "[IPEX-MATE] FPC/FFC konnektörleri dik ve yatay takmalı üretilir; [PRN-PI] Pi kutularında kapakta CSI/DSI yarığı"
+    },
+    {
+      "id": "tact",
+      "re": "tact|sw[_\\s-]?push|push[_\\s-]?button|button",
+      "orient": "vertical", "role": "button", "alt": null, "plug": null, "v": false,
+      "source": "[YAPP] pushButtons: düğmeye kapaktan basılır; dokunsal düğmenin basma yönü karta diktir"
+    },
+    {
+      "id": "usb",
+      "re": "usb|(?:^|[_\\s/-])type[_\\s-]?c(?:$|[_\\s/-])|(?:^|[_\\s/-])(?:micro|mini)[_\\s-]?b(?:$|[_\\s/-])",
+      "orient": "side", "role": "connector", "alt": null, "plug": null, "v": false,
+      "source": "[RPI4-CASE], [UNO-CASES], [YAPP]: USB (A, B, C, mikro, mini) yan duvardan takılır; dik takmalı türler adında Vertical taşır [KLC-F3.6]"
+    },
+    {
+      "id": "hdmi",
+      "re": "hdmi|display[_\\s-]?port",
+      "orient": "side", "role": "connector", "alt": null, "plug": null, "v": false,
+      "source": "[RPI4-CASE]: HDMI ve mikro-HDMI yan duvarda; [KLC-F3.6]"
+    },
+    {
+      "id": "rj45",
+      "re": "^(?!.*power[_\\s-]?over[_\\s-]?ethernet).*(?:rj-?45|ethernet|8p8c|magjack|(?:^|[_\\s/-])lan\\d)",
+      "orient": "side", "role": "connector", "alt": null, "plug": null, "v": true,
+      "source": "[RPI4-CASE]: RJ45 yan duvarda; [KLC-F3.6]. Kısa ad LANn (V). \"Power over Ethernet\" bir besleme başlığıdır, jak değil (V)"
+    },
+    {
+      "id": "dc",
+      "re": "^(?!.*dc[_\\s-]?dc).*(?:barrel|dc[_\\s-]?jack|power[_\\s-]?jack|(?:^|[_\\s/-])dc(?:$|[_\\s/-]))",
+      "orient": "side", "role": "connector", "alt": null, "plug": null, "v": false,
+      "source": "[UNO-CASES]: UNO DC jakı yan duvarda; [KLC-F3.6] BarrelJack ayak izleri; DC-DC dönüştürücü bu satıra girmez"
+    },
+    {
+      "id": "audio",
+      "re": "audio|headphone|trrs|(?:^|[_\\s/-])trs(?:$|[_\\s/-])|phone[_\\s-]?jack|stereo[_\\s-]?jack|3[.,]5[_\\s-]?mm[_\\s-]?jack|jack[_\\s-]?3[.,]5",
+      "orient": "side", "role": "connector", "alt": null, "plug": null, "v": false,
+      "source": "[RPI4-CASE]: 3,5 mm ses jakı yan duvarda; [KLC-F3.6] Jack_3.5mm ayak izleri"
+    },
+    {
+      "id": "card",
+      "re": "micro[_\\s-]?sd|sd[_\\s-]?card|tf[_\\s-]?card|card[_\\s-]?(?:slot|socket|holder)|(?:^|[_\\s/-])(?:nano|micro)?sim(?:$|[_\\s/-]|\\d)",
+      "orient": "side", "role": "card", "alt": null, "plug": null, "v": false,
+      "source": "Tasarım §8.1: kart yuvası fiş gibi davranır; [RPI4-CASE] microSD kenardan takılır"
+    },
+    {
+      "id": "dsub",
+      "re": "d[_\\s-]?sub|(?:^|[_\\s/-])d[abcde][_\\s-]?\\d{1,2}(?:$|[_\\s/-]|[mf])",
+      "orient": "side", "role": "connector", "alt": null, "plug": null, "v": false,
+      "source": "[KLC-F3.6] DSUB ayak izleri; tasarım §8.2 aile tablosu: D-sub yan"
+    },
+    {
+      "id": "terminal",
+      "re": "terminal|phoenix|mkds|(?:^|[_\\s/-])tb\\d|(?:^|[_\\s/-])dg\\d{3}|(?:^|[_\\s/-])kf\\d{3}",
+      "orient": "side", "role": "connector", "alt": "+Z", "plug": null, "v": true,
+      "source": "[KLC-F3.6] TerminalBlock: kablo yandan girer, vidaya üstten erişilir (alt +Z); kısa adlar TBn, DGnnn, KFnnn (V)"
+    },
+    {
+      "id": "rf",
+      "re": "(?:^|[_\\s/-])(?:sma|smb|bnc|mmcx|u\\.?fl|i-?pex|mhf\\d?|coax|rf[_\\s-]?(?:conn|jack))(?:$|[_\\s/-]|\\d)",
+      "orient": null, "role": "connector", "alt": null, "plug": null, "v": false,
+      "source": "[IPEX-MATE]; tasarım §8.2: RF konnektörleri kenar ve dik montajlı üretilir, ad söylemezse belirsiz"
+    },
+    {
+      "id": "wtb",
+      "re": "jst|molex|picoblade|micro[_\\s-]?fit|mini[_\\s-]?fit|(?:^|[_\\s/-])[bs]m?\\d{1,2}b-",
+      "orient": null, "role": "connector", "alt": null, "plug": "wtb", "v": false,
+      "source": "[JST-XH]: aynı seride üstten (B..B-) ve yandan (S..B-) girişli tür var; ad yön söylemezse belirsiz"
+    }
+  ]
+}

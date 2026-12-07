@@ -37,7 +37,7 @@ import { findingsFromChecks, reviewBuild, summarize, fingerprint, mergeBuildFind
 import { runDesignLoop, baseParams, AUTO_KEYS } from '../js/dfm/loop.js';
 import { defaultParams, libraryTypes, usesTapOverrun, hexCornerFit, computeDesign, paramHint, portAdjust, RF_LID_ORDER } from '../js/design.js';
 import { planNotchTabs, trimLipBehindTabs } from '../js/notchtab.js';
-import { treatmentFor, nutMaxTool, nutDogboneR, cncToolDiameter, concaveMinR, lidTubeDraft, stdCutterAtMost, bossRoot, cncDepthMachinable, stdCutterForDepth, cncCornerLimits, STD_CUTTERS } from '../js/treat.js';
+import { treatmentFor, nutMaxTool, nutDogboneR, cncToolDiameter, concaveMinR, lidTubeDraft, stdCutterAtMost, bossRoot, cncDepthMachinable, stdCutterForDepth, cncCornerLimits, STD_CUTTERS, cncCutoutR } from '../js/treat.js';
 import * as fitsMod from '../js/fits.js';
 import { SNAP_STRAIN, SNAP_FALLBACK, snapAllow, armStrain, armLength, SNAP_FRICTION, SNAP_FRICTION_ROW, snapFriction, armForce, snapForce } from '../js/snap.js';
 import { runInstant, minHolesKept, applyMove, instantBase, instantCost, instantPorts, instantOptions, INSTANT_KEYS, INSTANT_COST, INSTANT_EXTEND, specKey } from '../js/dfm/instant.js';
@@ -109,10 +109,12 @@ check('Kaynak koddaki tüm kural kimlikleri katalogda', !unknown.length, unknown
 
 // ---------- 3) Sentetik kart üzerinde döngü ----------
 const getJson = async (u) => (await fetch(u)).json();
-const [screwsLib, insertsLib, fmat, fasteners, panelLib, sealing, orings, plugs] = await Promise.all([
+// mating: takma yönü aile tablosu (V2.18); opts() bunu geçirir, yani testler uygulamadaki gibi yön sistemi açık koşar
+// (mating: null = yön sistemi kapalı, bugünkü davranış)
+const [screwsLib, insertsLib, fmat, fasteners, panelLib, sealing, orings, plugs, mating] = await Promise.all([
   getJson('../rules/toolbox/iso-screws.json'), getJson('../rules/toolbox/inserts.json'), getJson('../rules/toolbox/fastener-materials.json'),
   getJson('../rules/fasteners.json'), getJson('../rules/toolbox/panel-parts.json'), getJson('../rules/sealing.json'),
-  getJson('../rules/orings.json').catch(() => null), getJson('../rules/plugs.json').catch(() => null),
+  getJson('../rules/orings.json').catch(() => null), getJson('../rules/plugs.json').catch(() => null), getJson('../rules/mating.json'),
 ]);
 const toolbox = {
   types: libraryTypes(screwsLib, 'screws'), inserts: libraryTypes(insertsLib, 'inserts'), washers: libraryTypes(screwsLib, 'washers'),
@@ -139,7 +141,7 @@ const opts = (extra = {}) => ({
   fasteners, toolbox, lidMode: 'screw', cornerAxis: 'auto', selectedHoles, portOverrides: new Map(), sealing: null, orings, tempMax: null,
   screwSpec: { type: 'iso7045', size: 'auto', length: 'auto', material: 'auto', washer: 'none', washerMaterial: 'match' },
   insertSpec: { type: 'auto', variant: 'auto', nut: 'iso4032', standoff: 'hex-ff', standoffMat: 'auto' },
-  panelParts: [], fits: { lid: 'normal', screw: 'normal' }, mount: { type: 'none' }, edgeHold: 'auto', encloseOverrides: new Map(), plugs, ...extra,
+  panelParts: [], fits: { lid: 'normal', screw: 'normal' }, mount: { type: 'none' }, edgeHold: 'auto', encloseOverrides: new Map(), plugs, mating, ...extra,
 });
 // V2.7: yeni kartta ilk tasarımın sabitlemesi (design-ui state.mount başlangıcı)
 const EARS = { type: 'ears', size: 'M4', count: 4, axis: 'auto', hole: 'round' };
@@ -2537,8 +2539,9 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
   const pl = T(() => pickLength([4, 5, 6, 8, 10], 5, 4, 2.8));
   check('v29: pickLength ipport.js\'te (davranış aynı)', pl?.L === 8 && near(pl.engagement, 3) && pl.ok === true && pl.next === 10, J(pl));
   const usbc = plugsTable?.types?.find((t) => t.id === 'usb-c');
-  check('v29/v211: plugs.json v2: kavrama payı 10 mm, genel yedek (kenar 2, boy 30), sabit erişim sınırı yok; USB-C fiş gövdesi 12,35 × 6,5 mm, boy 25, kaynak USB-IF',
-    plugsTable?.version === 2 && plugsTable.grip_min === 10 && plugsTable.generic?.pad === 2 && plugsTable.generic?.len === 30 && !('reach_max' in plugsTable) &&
+  // V2.18: sürüm 3 (karta dik fiş satırları eklendi; yan fiş satırları aynı)
+  check('v29/v211: plugs.json v3: kavrama payı 10 mm, genel yedek (kenar 2, boy 30), sabit erişim sınırı yok; USB-C fiş gövdesi 12,35 × 6,5 mm, boy 25, kaynak USB-IF',
+    plugsTable?.version === 3 && plugsTable.grip_min === 10 && plugsTable.generic?.pad === 2 && plugsTable.generic?.len === 30 && !('reach_max' in plugsTable) &&
     usbc?.w === 12.35 && usbc?.h === 6.5 && usbc?.len === 25 && /USB-IF/.test(usbc?.source || ''), J(usbc));
 }
 
@@ -2767,7 +2770,7 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     check('v210: N3 aynı yönde iki port: adlar virgülle, "pencerelerine"', typeof n3 === 'string' && n3.includes('itilerek A, B pencerelerine oturtulur;'), n3);
 
     // Tasarım (design.js): kaydırma yolunun sınanması, kavite uzatma, mesajlar ve düzeltmeler
-    check('v210: katalogda PORT-INSERT-SLIDE bilgi kuralı; toplam 150 kural (V2.11: IP-PLUG-ZONE, IP-THERMAL; V2.12: LID-NOTCH-TAB; V2.14: FAS-HOLE-SPREAD)', RULES['PORT-INSERT-SLIDE']?.level === 'info' && RULES['LID-NOTCH-TAB']?.level === 'info' && ids.length === 150, `${ids.length} kural`);
+    check('v210: katalogda PORT-INSERT-SLIDE bilgi kuralı; toplam 157 kural (V2.11: IP-PLUG-ZONE, IP-THERMAL; V2.12: LID-NOTCH-TAB; V2.14: FAS-HOLE-SPREAD; V2.18: PORT-MATE-DIR, PORT-MATE-GUESS, PORT-LID-OPEN, PORT-LID-REACH, PORT-LID-WEB, PORT-LID-PRESS, PORT-LID-ZONE)', RULES['PORT-INSERT-SLIDE']?.level === 'info' && RULES['LID-NOTCH-TAB']?.level === 'info' && ids.length === 157, `${ids.length} kural`);
     const usb12 = { name: 'USB_C_Receptacle', box: usbX(-1.2), edges: [{ side: '-X', kind: 'overhang', value: 1.2 }] };
     const ant = partsDef[3]; // Module_PCB_Antenna: +X'te 8 mm taşar, kendiliğinden içeri alınır
     const insText = (L, key = K) => `${geo(L, portOf(L, key))} · ins ${JSON.stringify(portOf(L, key)?.insert)} · ` +
@@ -3099,9 +3102,11 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     J(L6.design.geometry.cutouts) === J(L6b.design.geometry.cutouts) && (L6.design.geometry.cutouts || []).length === 1 &&
     portOf(L6)?.usage === null && !L6.findings.some((x) => x.rule === 'IP-PORT-USAGE'),
     J({ cuts: (L6.design.geometry.cutouts || []).length, usage: portOf(L6)?.usage }));
-  // Görev 10: port kaydı kenarın varsayılan kullanımını taşır (arayüzün "· varsayılan" işareti; güç portunun kenarı dahil)
-  check('v211: port kaydında usageDefault: güç portunun kablo kenarı kalıcı kablo, öteki kenarı kullanılmıyor; kullanıcı seçse de varsayılan aynı; IP\'siz null',
-    portOf(L5b, '3|-X')?.usageDefault === 'cable' && portOf(L5b, '3|-Y')?.usageDefault === 'none' && u3?.usageDefault === 'cable' &&
+  // Görev 10: port kaydı kenarın varsayılan kullanımını taşır (arayüzün "· varsayılan" işareti; güç portunun kenarı dahil).
+  // V2.18: USB-C'nin takma yönü −X (aile yan, duvar en çok taşan kenar); −Y takma yönü dışındaki yakın duvardır ve satırı düşer
+  // (Task 9 izinli sınıf 3: yandan takılan parça takma yönü dışındaki yakın duvarda açıklığını yitirir). Satır varsa varsayılanı none
+  check('v211: port kaydında usageDefault: güç portunun kablo kenarı kalıcı kablo, öteki kenarı kullanılmıyor (V2.18: satırı yok ya da none); kullanıcı seçse de varsayılan aynı; IP\'siz null',
+    portOf(L5b, '3|-X')?.usageDefault === 'cable' && (portOf(L5b, '3|-Y')?.usageDefault ?? 'none') === 'none' && u3?.usageDefault === 'cable' &&
     portOf(L6)?.usageDefault === null,
     J({ x: portOf(L5b, '3|-X')?.usageDefault, y: portOf(L5b, '3|-Y')?.usageDefault, u3: u3?.usageDefault, noIp: portOf(L6)?.usageDefault }));
 
@@ -4555,6 +4560,497 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
   const movesI = rI.decisions.flatMap((d) => d.moves);
   check('v214: Anında tasarım boss çakışmasında hazır aralayıcıya kendiliğinden geçmez',
     !movesI.some((m) => m.key === 'standoffType') && rI.spec.insert.type !== 'standoff', J({ moves: movesI, insert: rI.spec.insert, after: rI.after }));
+}
+
+// ---------- V2.18 takma yönü: yan duvar portları (spec 2026-12-07-port-mating-direction §8.1–8.4, §8.12, §8.14) ----------
+// Yapay kart 80 × 50 × 1,6 (FDM PETG, IP'siz); parçalar kutu ağıdır (geometri kanıtı yok: yön ad, aile ve biçimden). Yön
+// sistemi kapalı koşu (mating: null) bugünkü davranıştır. Sol alt montaj deliği seçilmez (USB-C köşede).
+{
+  const J = (v) => JSON.stringify(v);
+  const petg = await rulesFor('fdm/petg');
+  const SEL = new Set([1, 2, 3]);
+  const bmesh = (bx) => {
+    const [x0, y0, z0] = bx.min; const [x1, y1, z1] = bx.max;
+    return { position: new Float32Array([x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1]),
+      index: new Uint32Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]) };
+  };
+  const B = { min: [0, 0, 0], max: [80, 50, 1.6] };
+  // Kart kenarı ilişkisi analysis.js gibi: kenardan taşan (overhang, > 0,05 mm) ya da kenara 1 mm'den yakın (near)
+  const edgesOf = (bx) => {
+    const d = { '-X': B.min[0] - bx.min[0], '+X': bx.max[0] - B.max[0], '-Y': B.min[1] - bx.min[1], '+Y': bx.max[1] - B.max[1] };
+    const out = [];
+    for (const [side, v] of Object.entries(d)) {
+      if (v > 0.05) out.push({ side, kind: 'overhang', value: Math.round(v * 100) / 100 });
+      else if (v > -1) out.push({ side, kind: 'near', value: Math.round(-v * 100) / 100 });
+    }
+    return out;
+  };
+  const mk = (defs) => {
+    const all = [{ name: 'TEST_PCB', box: B, isBoard: true }, ...defs];
+    return {
+      ...analysis,
+      parts: all.map((p, i) => ({ id: i, name: p.name, meshIdx: [i], box: p.box, isBoard: !!p.isBoard, edges: p.isBoard ? [] : edgesOf(p.box) })),
+      meshBoxes: all.map((p) => p.box),
+      meshes: all.map((p) => bmesh(p.box)),
+      board: { ...analysis.board, box: B },
+      maxAbove: { value: Math.max(0, ...defs.map((p) => p.box.max[2] - 1.6)), partId: defs.length ? 1 : null, name: defs[0]?.name || '' },
+      maxBelow: { value: 0, partId: null, name: '' },
+    };
+  };
+  const run = (an, extra = {}) => runDesignLoop(an, petg, { userParams: {} }, opts({ selectedHoles: SEL, ...extra }));
+  const keysOf = (L) => (L.design.ports || []).map((pt) => pt.key);
+  const mateOf = (L, pid) => (L.design.mates || []).find((m) => String(m.partId) === String(pid));
+  const cav = run(mk([]), { mating: null }).design.cavity;
+  const yTop = cav.max[1] - 0.3; // +Y iç duvarına 0,3 mm
+  const xLeft = cav.min[0] + 0.3; // −X iç duvarına 0,3 mm
+  const header = { name: 'PinHeader_2x05', box: { min: [20, yTop - 5.08, 1.6], max: [32.7, yTop, 10.1] } };
+  const button = { name: 'Button_Tact_6x6', box: { min: [xLeft, 20, 1.6], max: [xLeft + 6, 26, 5.1] } };
+  const usb = { name: 'USB_C_Receptacle', box: { min: [-1, cav.min[1] + 0.3, 1.6], max: [7.3, cav.min[1] + 9.3, 4.8] } };
+
+  // 1) Başlık: aile "dik" → +Z; +Y duvar satırı düşer
+  const anH = mk([header]);
+  const h0 = run(anH, { mating: null });
+  const h1 = run(anH);
+  const mH = mateOf(h1, 1);
+  check('V2.18 takma yönü 1: +Y duvarına 0,3 mm\'deki PinHeader_2x05 üstten takılır: yön sistemi kapalıyken +Y duvar satırı var ve mates boş; açıkken satır yok, mates satırı +Z (kaynak aile)',
+    keysOf(h0).includes('1|+Y') && (h0.design.mates || []).length === 0 && h1.design.cavity.max[1] === cav.max[1] && !keysOf(h1).includes('1|+Y') &&
+    mH?.dir === '+Z' && mH.source === 'family' && mH.role === 'connector' && mH.family === 'header' && mH.name === 'PinHeader_2x05',
+    `kapalı [${keysOf(h0)}] açık [${keysOf(h1)}] · ${J(mH)}`);
+
+  // 2) Düğme: üstten basılır; bugün −X penceresi açık
+  const anB = mk([button]);
+  const b0 = run(anB, { mating: null });
+  const b1 = run(anB);
+  const bp0 = b0.design.ports.find((pt) => pt.key === '1|-X');
+  check('V2.18 takma yönü 2: −X duvarına yakın Button_Tact_6x6: yön sistemi kapalıyken −X penceresi açık (bugünkü hata), açıkken −X satırı yok; yön +Z, rol button',
+    bp0?.enabled === true && b0.design.geometry.cutouts.length === 1 && !keysOf(b1).includes('1|-X') && b1.design.geometry.cutouts.length === 0 &&
+    mateOf(b1, 1)?.dir === '+Z' && mateOf(b1, 1)?.role === 'button', `kapalı [${keysOf(b0)}] açık [${keysOf(b1)}] · ${J(mateOf(b1, 1))}`);
+
+  // 3) USB-C: −X'te taşar, −Y'ye yakın; yön −X (aile yan, duvar taşmadan)
+  const anU = mk([usb]);
+  const u0 = run(anU, { mating: null });
+  const u1 = run(anU);
+  const uX = u1.design.ports.find((pt) => pt.key === '1|-X');
+  check('V2.18 takma yönü 3: −X\'te taşan, −Y\'ye yakın USB_C_Receptacle: −X açıklığı açık ve uyumlu; −Y satırı yok (yön sistemi kapalıyken açık −Y penceresi vardı); yön −X',
+    uX?.enabled === true && uX.crossing && uX.mateMismatch === false && uX.mate?.dir === '-X' && !keysOf(u1).includes('1|-Y') &&
+    u0.design.ports.find((pt) => pt.key === '1|-Y')?.enabled === true && u0.design.geometry.cutouts.length === 2 && u1.design.geometry.cutouts.length === 1 &&
+    mateOf(u1, 1)?.dir === '-X', `kapalı [${keysOf(u0)}] açık [${keysOf(u1)}] · ${J(mateOf(u1, 1))}`);
+
+  // 4) Belirsiz: ailesiz, biçim oranı 1 (duvar boyunca 8, derinlik 5, yükseklik 5 mm), +X'e yakın; port listesi bugünküyle aynı
+  const anC = mk([{ name: 'Conn_Custom_8P', box: { min: [75, 30, 1.6], max: [80, 38, 6.6] } }]);
+  const c0 = run(anC, { mating: null });
+  const c1 = run(anC);
+  const strip = (L) => J((L.design.ports || []).map(({ mate, mateMismatch, ...r }) => r));
+  check('V2.18 takma yönü 4: yönü belirsiz Conn_Custom_8P: ports JSON\'u (mate alanları dışında) yön sistemi kapalı koşuyla birebir aynı; mates satırı belirsiz (dir null)',
+    c0.design.ports.length === 1 && strip(c0) === strip(c1) && mateOf(c1, 1)?.dir === null && c1.design.ports[0].mate?.dir === null &&
+    c1.design.ports[0].mateMismatch === false, `${J(mateOf(c1, 1))} · ${strip(c0) === strip(c1) ? 'aynı' : `${strip(c0).slice(0, 200)} ≠ ${strip(c1).slice(0, 200)}`}`);
+
+  // 5) Eski proje: üstten takılan başlığın +Y anahtarında enabled: true kayıtlı
+  const leg = run(anH, { portOverrides: new Map([['1|+Y', { enabled: true }]]) });
+  const lp = leg.design.ports.find((pt) => pt.key === '1|+Y');
+  const md = leg.findings.find((fd) => fd.rule === 'PORT-MATE-DIR');
+  const mdFix = md?.fixes || [md?.fix].filter(Boolean);
+  check('V2.18 takma yönü 5: eski proje (+Y anahtarında enabled: true): port açık kalır, mateMismatch; PORT-MATE-DIR uyarı; düzeltmeler portFace "1|+Y|+Z" ve faceAccess "1|+Z|plugged"',
+    lp?.enabled === true && lp.mateMismatch === true && md?.level === 'warn' && md.fix?.key === 'portFace' && md.fix.value === '1|+Y|+Z' &&
+    mdFix.some((x) => x.key === 'faceAccess' && x.value === '1|+Z|plugged') && /İçeride fişli/.test(md.text) && md.focus?.partId === 1,
+    `${md?.text} · ${J(mdFix)}`);
+
+  // 5b) Eski proje + "İçeride fişli": duvar açıklığı kablo çıkışı olarak kalır, fiş ve kablo payı kapak altında (spec §8.12);
+  // IP'de karşılığı duvarda kalıcı kablo + kapakta servis
+  const legP = run(anH, { portOverrides: new Map([['1|+Y', { enabled: true }], ['1|+Z', { access: 'plugged' }]]) });
+  const legS = run(anH, { sealing: sealing.levels.find((l) => l.id === 'IP65'), portOverrides: new Map([['1|+Y', { usage: 'cable' }], ['1|+Z', { usage: 'service' }]]) });
+  const mdOf = (L) => L.findings.filter((fd) => fd.rule === 'PORT-MATE-DIR');
+  check('V2.18 takma yönü 5b: eski proje + "İçeride fişli" (1|+Z plugged; IP65\'te +Y kalıcı kablo + 1|+Z servis): +Y portu kablo çıkışı olarak kalır, kapak altında fiş bölgesi (lidZones 1|+Z); PORT-MATE-DIR yok',
+    legP.design.ports.find((pt) => pt.key === '1|+Y')?.enabled === true && (legP.design.lidZones || []).some((z) => z.key === '1|+Z') && !mdOf(legP).length &&
+    legS.design.ports.find((pt) => pt.key === '1|+Y')?.usage === 'cable' && (legS.design.lidZones || []).some((z) => z.key === '1|+Z') && !mdOf(legS).length,
+    `${J(legP.design.lidZones)} · ${mdOf(legP).map((fd) => fd.text).join(' | ')} · IP ${J(legS.design.lidZones)} · ${mdOf(legS).map((fd) => fd.text).join(' | ')}`);
+
+  // 6) Kullanıcı yönü (mateOverrides: parça → yön)
+  const s6 = run(anH, { mateOverrides: new Map([[1, '+Y']]) });
+  const z6 = run(anH, { mateOverrides: new Map([[1, '-Z']]) });
+  check('V2.18 takma yönü 6: başlığa +Y seçilince +Y duvar satırı listelenir (kaynak user, uyumlu); üst yüzdeki parçaya −Z seçimi yok sayılır (yön +Z, kaynak aile)',
+    keysOf(s6).includes('1|+Y') && mateOf(s6, 1)?.dir === '+Y' && mateOf(s6, 1)?.source === 'user' && s6.design.ports.find((pt) => pt.key === '1|+Y')?.mateMismatch === false &&
+    mateOf(z6, 1)?.dir === '+Z' && mateOf(z6, 1)?.source === 'family' && !keysOf(z6).includes('1|+Y'), `${J(mateOf(s6, 1))} · ${J(mateOf(z6, 1))}`);
+
+  // 7) IP65 senaryosu: takma yönü dışındaki kenarın kullanımı none, senaryo o kenara uygulanmaz
+  const ip65 = sealing.levels.find((l) => l.id === 'IP65');
+  const i70 = run(anU, { sealing: ip65, usageAll: 'access', mating: null });
+  const i7 = run(anU, { sealing: ip65, usageAll: 'access' });
+  const iY = i7.design.ports.find((pt) => pt.key === '1|-Y');
+  const iX = i7.design.ports.find((pt) => pt.key === '1|-X');
+  check('V2.18 takma yönü 7: IP65, senaryo "dışarıdan servis": USB-C\'nin −Y kenarında kullanım none ya da port yok (yön sistemi kapalıyken access), −X access',
+    (!iY || iY.usage === 'none') && iX?.usage === 'access' && i70.design.ports.find((pt) => pt.key === '1|-Y')?.usage === 'access',
+    `kapalı ${J(i70.design.ports.map((pt) => [pt.key, pt.usage]))} · açık ${J(i7.design.ports.map((pt) => [pt.key, pt.usage]))}`);
+
+  // 8) Anında DFM yeni düzeltmeleri kendiliğinden uygulamaz (spec §9)
+  check('V2.18 takma yönü 8: INSTANT_KEYS portFace, faceAccess, faceStyle, mateDir içermez',
+    ['portFace', 'faceAccess', 'faceStyle', 'mateDir'].every((k) => !INSTANT_KEYS.includes(k)), J(INSTANT_KEYS));
+
+  // 9) Katalog: iki kural kaynaklı ve kaynak kodda kullanılıyor (kimliklerin tamamı 2. bölümde)
+  const dsrc = await (await fetch('../js/design.js')).text();
+  const rD = RULES['PORT-MATE-DIR'];
+  const rG = RULES['PORT-MATE-GUESS'];
+  check('V2.18 takma yönü 9: PORT-MATE-DIR (warn, port) ve PORT-MATE-GUESS (info, port) katalogda kaynaklı; ikisi de design.js\'te',
+    rD?.level === 'warn' && rD.cat === 'port' && rD.source.length >= 5 && rG?.level === 'info' && rG.cat === 'port' && rG.source.length >= 1 &&
+    /'PORT-MATE-DIR'/.test(dsrc) && /'PORT-MATE-GUESS'/.test(dsrc), `${rD?.source?.length} · ${rG?.source?.length}`);
+
+  // 10) Yönü yalnız biçimden (tahmin) bulunan duvar portu: PORT-MATE-GUESS tek bulgu, "Yönü doğrula"
+  const g10 = run(mk([{ name: 'Conn_Wide_2P', box: { min: [72, 10, 1.6], max: [80, 16, 4.6] } }]));
+  const gf = g10.findings.filter((fd) => fd.rule === 'PORT-MATE-GUESS');
+  check('V2.18 takma yönü 10: biçimden +X tahmini (derinlik 8, yükseklik 3 mm) duvar satırında kalır; PORT-MATE-GUESS tek bilgi bulgusu, düzeltme portEdit "1|+X" (Yönü doğrula; alan mate: düzenleyicide odak takma yönü seçimine)',
+    keysOf(g10).includes('1|+X') && mateOf(g10, 1)?.dir === '+X' && mateOf(g10, 1)?.conf === 'low' && gf.length === 1 && gf[0].level === 'info' &&
+    /Conn_Wide_2P/.test(gf[0].text) && gf[0].fix?.key === 'portEdit' && gf[0].fix.value === '1|+X' && gf[0].fix.label === 'Yönü doğrula' && gf[0].fix.field === 'mate',
+    `${gf[0]?.text} · ${J(gf[0]?.fix)}`);
+}
+
+// ---------- V2.18 kapak ve taban açıklıkları (spec 2026-12-07-port-mating-direction §8.4–8.6, §8.8, §8.10, §8.12, §8.13) ----------
+// Yapay kart 80 × 50 × 1,6 (FDM PETG, IP'siz); parçalar kutu ağıdır, yön ad ve aileden. Kapak ve taban açıklığı varsayılan
+// olarak kapalıdır; testler portOverrides 'pid|±Z' → { access: 'open' } ile açar. cx = cutout_clearance_xy, mb = design.js
+// minBridge (max(min_wall; 1,5)). Sol alt montaj deliği seçilmez.
+{
+  const J = (v) => JSON.stringify(v);
+  const near = (a, b, e = 1e-6) => Math.abs(a - b) <= e;
+  const { faceEnvelope, FACE_USAGES } = await import('../js/ipport.js');
+  const petg = await rulesFor('fdm/petg');
+  const cx = petg.cutout_clearance_xy;
+  const mb = Math.max(petg.min_wall, 1.5);
+  const SEL = new Set([1, 2, 3]);
+  const bmesh = (bx) => {
+    const [x0, y0, z0] = bx.min; const [x1, y1, z1] = bx.max;
+    return { position: new Float32Array([x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1]),
+      index: new Uint32Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]) };
+  };
+  const B = { min: [0, 0, 0], max: [80, 50, 1.6] };
+  const edgesOf = (bx) => {
+    const d = { '-X': B.min[0] - bx.min[0], '+X': bx.max[0] - B.max[0], '-Y': B.min[1] - bx.min[1], '+Y': bx.max[1] - B.max[1] };
+    const out = [];
+    for (const [side, v] of Object.entries(d)) {
+      if (v > 0.05) out.push({ side, kind: 'overhang', value: Math.round(v * 100) / 100 });
+      else if (v > -1) out.push({ side, kind: 'near', value: Math.round(-v * 100) / 100 });
+    }
+    return out;
+  };
+  const mk = (defs) => {
+    const all = [{ name: 'TEST_PCB', box: B, isBoard: true }, ...defs];
+    const top = defs.filter((p) => p.box.max[2] > 1.6);
+    const bot = defs.filter((p) => p.box.min[2] < 0);
+    return {
+      ...analysis,
+      parts: all.map((p, i) => ({ id: i, name: p.name, meshIdx: [i], box: p.box, isBoard: !!p.isBoard, edges: p.isBoard ? [] : edgesOf(p.box) })),
+      meshBoxes: all.map((p) => p.box),
+      meshes: all.map((p) => bmesh(p.box)),
+      board: { ...analysis.board, box: B },
+      maxAbove: { value: Math.max(0, ...top.map((p) => p.box.max[2] - 1.6)), partId: top.length ? defs.indexOf(top[0]) + 1 : null, name: top[0]?.name || '' },
+      maxBelow: { value: Math.max(0, ...bot.map((p) => -p.box.min[2])), partId: bot.length ? defs.indexOf(bot[0]) + 1 : null, name: bot[0]?.name || '' },
+    };
+  };
+  const run = (an, extra = {}, user = {}, rules = petg) => runDesignLoop(an, rules, { userParams: user }, opts({ selectedHoles: SEL, ...extra }));
+  const open = (...keys) => new Map(keys.map((k) => [k, { access: 'open' }]));
+  const fpOf = (L, key) => (L.design.facePorts || []).find((q) => q.key === key);
+  const cutsOf = (L, part = 'lid') => (L.design.geometry.faceCuts || []).filter((c) => c.part === part);
+  const W = (r) => (r ? [r.max[0] - r.min[0], r.max[1] - r.min[1]] : [NaN, NaN]);
+  const xy = (a, b) => a.min[0] < b.max[0] && a.max[0] > b.min[0] && a.min[1] < b.max[1] && a.max[1] > b.min[1];
+  const hdr = { name: 'PinHeader_2x05', box: { min: [30, 20, 1.6], max: [42.7, 25.08, 10.1] } };
+  const tall = { name: 'CP_Elec_10x16', box: { min: [50, 20, 1.6], max: [60, 30, 17.6] } };
+  const usbA = { name: 'USB_A_Vertical', box: { min: [30, 20, 1.6], max: [43.1, 25.7, 17.6] } };
+
+  // 0) Fiş tablosu sürüm 3 ve kapak zarfı
+  const eD = faceEnvelope?.('dupont', 12.7, 5.08, plugs, {});
+  const eI = faceEnvelope?.('idc', 25.4, 5.08, plugs, {});
+  const eF = faceEnvelope?.('ffc', 20, 5, plugs, {});
+  const eW = faceEnvelope?.('wtb', 7.5, 4.5, plugs, {});
+  const eU = faceEnvelope?.('usb-a', 13.1, 5.7, plugs, { plugW: 20, plugLen: 40 });
+  const eA = faceEnvelope?.('usb-a', 13.1, 5.7, plugs, {});
+  check('V2.18 kapak açıklığı 0: FACE_USAGES none/service/open; faceEnvelope: dupont 2,54 ızgarası (12,7 × 5,08, boy 14, tel payı 5), IDC + kenar 1,5 (28,4 × 8,08; şerit payı 10·1), FFC 16 × 0,3 (boy 0, şerit payı 10·0,3), WTB + kenar 1, usb-a satırı (uzun kenar 16), kullanıcının plugW/plugLen değeri önce; bilinmeyen aile null',
+    J(FACE_USAGES) === J(['none', 'service', 'open']) && plugs?.version === 3 &&
+    eD?.id === 'dupont' && near(eD.w, 12.7) && near(eD.h, 5.08) && eD.len === 14 && eD.allow === 5 &&
+    eI?.id === 'idc' && near(eI.w, 28.4) && near(eI.h, 8.08) && eI.allow === 10 &&
+    eF?.id === 'ffc' && eF.w === 16 && eF.h === 0.3 && eF.len === 0 && near(eF.allow, 3) &&
+    eW?.id === 'wtb' && near(eW.w, 9.5) && near(eW.h, 6.5) && eW.allow === 5 &&
+    eA?.id === 'usb-a' && eA.w === 16 && eA.h === 8.5 && eA.len === 35 && eA.allow === 5 &&
+    eU?.id === 'user' && eU.w === 20 && eU.h === 8.5 && eU.len === 40 && faceEnvelope('yok-boyle', 5, 5, plugs, {}) === null,
+    J({ eD, eI, eF, eW, eA, eU }));
+
+  // 1) Başlık ölçüsü; varsayılan kapalı
+  const L1c = run(mk([hdr]));
+  const f1c = fpOf(L1c, '1|+Z');
+  check('V2.18 kapak açıklığı 1a: üstten takılan PinHeader_2x05 kapak listesinde (+Z, lid), varsayılan kapalı: kesim yok',
+    f1c?.face === '+Z' && f1c.part === 'lid' && f1c.access === 'closed' && f1c.cut === false && f1c.role === 'connector' && f1c.mate?.dir === '+Z' &&
+    !(L1c.design.geometry.faceCuts || []).length, J(f1c && { face: f1c.face, part: f1c.part, access: f1c.access, cut: f1c.cut }));
+  const L1 = run(mk([hdr]), { portOverrides: open('1|+Z') });
+  const f1 = fpOf(L1, '1|+Z');
+  const c1 = cutsOf(L1);
+  check('V2.18 kapak açıklığı 1: açık PinHeader_2x05 (12,7 × 5,08): rect kesit + 2·cx, kutu ortasında, r 0,5, zarf dupont; FDM\'de tek kesim (kapak, pencere)',
+    f1?.access === 'open' && f1.cut === true && near(W(f1.rect)[0], 12.7 + 2 * cx) && near(W(f1.rect)[1], 5.08 + 2 * cx) &&
+    near(f1.rect.min[0], 30 - cx) && near(f1.rect.min[1], 20 - cx) && f1.r === 0.5 && f1.env?.id === 'dupont' && f1.style === 'window' &&
+    (L1.design.geometry.faceCuts || []).length === 1 && c1.length === 1 && J(c1[0].keys) === J(['1|+Z']) && c1[0].edge === null && c1[0].r === 0.5,
+    `${J(f1 && { rect: f1.rect, r: f1.r, env: f1.env, cut: f1.cut })} · ${J(L1.design.geometry.faceCuts)}`);
+
+  // 2) Fiş zarfı
+  const L2 = run(mk([usbA]), { portOverrides: open('1|+Z') });
+  const f2 = fpOf(L2, '1|+Z');
+  check('V2.18 kapak açıklığı 2: açık USB_A_Vertical (13,1 × 5,7): zarf usb-a satırı 16 × 8,5; rect 16 × 8,5 + 2·cx, kutu ortasında, uzun kenar X',
+    f2?.cut === true && f2.env?.id === 'usb-a' && f2.mate?.dir === '+Z' && near(W(f2.rect)[0], 16 + 2 * cx) && near(W(f2.rect)[1], 8.5 + 2 * cx) &&
+    near((f2.rect.min[0] + f2.rect.max[0]) / 2, 36.55) && near((f2.rect.min[1] + f2.rect.max[1]) / 2, 22.85),
+    J(f2 && { rect: f2.rect, env: f2.env, mate: f2.mate }));
+
+  // 2b) FFC şerit yarığı: şerit konnektör gövdesinden kısa; uzun kenarda min(gövde, şerit eni), kısa kenarda gövde
+  const ffcL = { name: 'FFC_CSI_Camera', box: { min: [40, 5, 1.6], max: [43.5, 27, 7.1] } };
+  const fpcS = { name: 'FPC_10P_Vertical', box: { min: [55, 20, 1.6], max: [62, 23, 6.6] } };
+  const L2f = run(mk([ffcL]), { portOverrides: open('1|+Z'), mateOverrides: new Map([[1, '+Z']]) });
+  const L2s = run(mk([fpcS]), { portOverrides: open('1|+Z'), mateOverrides: new Map([[1, '+Z']]) });
+  const f2f = fpOf(L2f, '1|+Z');
+  const f2s = fpOf(L2s, '1|+Z');
+  check('V2.18 kapak açıklığı 2b: FFC açıklığı şerit yarığı: uzun kenarda min(gövde, şerit eni 16), kısa kenarda gövde; 3,5 × 22 gövdede 3,5 × 16, 7 × 3 gövdede 7 × 3 (+ 2·cx), gövde ortasında',
+    f2f?.cut === true && f2f.env?.id === 'ffc' && near(W(f2f.rect)[0], 3.5 + 2 * cx) && near(W(f2f.rect)[1], 16 + 2 * cx) &&
+    near((f2f.rect.min[0] + f2f.rect.max[0]) / 2, 41.75) && near((f2f.rect.min[1] + f2f.rect.max[1]) / 2, 16) &&
+    f2s?.cut === true && f2s.env?.id === 'ffc' && near(W(f2s.rect)[0], 7 + 2 * cx) && near(W(f2s.rect)[1], 3 + 2 * cx),
+    J({ f2f: f2f && { rect: f2f.rect, env: f2f.env, cut: f2f.cut }, f2s: f2s && { rect: f2s.rect, env: f2s.env, cut: f2s.cut } }));
+
+  // 3) Birleşme
+  const s1 = { name: 'PinSocket_1x10', box: { min: [20, 20, 1.6], max: [45.4, 22.54, 10.1] } };
+  const s2 = { name: 'PinSocket_1x10', box: { min: [20, 24.06, 1.6], max: [45.4, 26.6, 10.1] } };
+  const L3 = run(mk([s1, s2]), { portOverrides: open('1|+Z', '2|+Z') });
+  const c3 = cutsOf(L3);
+  check('V2.18 kapak açıklığı 3: 1,52 mm arayla iki açık PinSocket_1x10 tek kesimde birleşir (aradaki et 1,52 − 2·cx < minBridge); keys iki anahtar, kesim grubun dış kutusu',
+    c3.length === 1 && c3[0].keys.includes('1|+Z') && c3[0].keys.includes('2|+Z') && near(c3[0].min[1], 20 - cx) && near(c3[0].max[1], 26.6 + cx) &&
+    near(c3[0].min[0], 20 - cx) && near(c3[0].max[0], 45.4 + cx) && fpOf(L3, '1|+Z')?.group != null && fpOf(L3, '1|+Z').group === fpOf(L3, '2|+Z')?.group,
+    J(c3));
+
+  // 4) Kenar eti: et 1,2 mm (kullanıcı); yerleşim tasarımın cav, et ve minBridge değerlerinden
+  const user4 = { wall: 1.2 };
+  const e4 = run(mk([]), {}, user4);
+  const cav4 = e4.design.cavity;
+  const wall4 = e4.design.params.wall;
+  const yThin = cav4.max[1] + wall4 - (mb - 0.15) - cx; // et minBridge − 0,15
+  const yThick = cav4.max[1] + wall4 - (mb + 0.5) - cx; // et minBridge + 0,5
+  const t1 = { name: 'PinSocket_1x04', box: { min: [10, yThin - 2.54, 1.6], max: [20.16, yThin, 10.1] } };
+  const t2 = { name: 'PinSocket_1x04', box: { min: [50, yThick - 2.54, 1.6], max: [60.16, yThick, 10.1] } };
+  const L4 = run(mk([t1, t2]), { portOverrides: open('1|+Z', '2|+Z') }, user4);
+  const g4 = (k) => cutsOf(L4).find((c) => c.keys.includes(k));
+  const f4a = fpOf(L4, '1|+Z');
+  check('V2.18 kapak açıklığı 4: kenar eti (tasarımın cav, et ve minBridge değerleri): et < minBridge olan açıklık +Y kenarına açılır (autoEdge, kesim dış kenarın 1 mm ötesine), et ≥ minBridge olan pencere kalır',
+    wall4 === 1.2 && yThin <= B.max[1] && J(L4.design.cavity.max) === J(cav4.max) && f4a?.autoEdge === true && f4a.edgeSide === '+Y' && f4a.style === 'edge' &&
+    g4('1|+Z')?.edge === '+Y' && near(g4('1|+Z').max[1], cav4.max[1] + wall4 + 1) &&
+    fpOf(L4, '2|+Z')?.autoEdge === false && fpOf(L4, '2|+Z').style === 'window' && fpOf(L4, '2|+Z').edgeSide === null && g4('2|+Z')?.edge === null,
+    `y ${yThin} / ${yThick} · ${J(f4a && { style: f4a.style, edge: f4a.edgeSide, rect: f4a.rect })} · ${J(cutsOf(L4))}`);
+  const L4b = run(mk([t1, t2]), { portOverrides: new Map([['1|+Z', { access: 'open', style: 'window' }], ['2|+Z', { access: 'open' }]]) }, user4);
+  const w4 = L4b.findings.filter((fd) => fd.rule === 'PORT-LID-WEB');
+  check('V2.18 kapak açıklığı 4b: kullanıcı pencere seçince ince etli açıklık kenara açılmaz; PORT-LID-WEB uyarı, düzeltme faceStyle "1|+Z|edge"',
+    fpOf(L4b, '1|+Z')?.style === 'window' && fpOf(L4b, '1|+Z').autoEdge === false && cutsOf(L4b).length === 2 && cutsOf(L4b).every((c) => c.edge === null) &&
+    w4.length === 1 && w4[0].level === 'warn' && w4[0].fix?.key === 'faceStyle' && w4[0].fix.value === '1|+Z|edge' && w4[0].focus?.partId === 1,
+    J(w4.map((fd) => [fd.level, fd.text, fd.fix])));
+
+  // 5) Kaçamayan çakışma: köşe vidası (köşe payı Y ekseninde; vida (3,4; −4,4), boss Ø7,8, kartın alt kenarında soket)
+  const sk5 = { name: 'PinSocket_1x04', box: { min: [2.1, 0.3, 1.6], max: [12.26, 2.84, 10.1] } };
+  const L5 = run(mk([sk5, hdr]), { lidMode: 'corner', cornerAxis: 'y', portOverrides: open('1|+Z', '2|+Z') });
+  const w5 = L5.findings.filter((fd) => fd.rule === 'PORT-LID-WEB');
+  const f5 = fpOf(L5, '1|+Z');
+  check('V2.18 kapak açıklığı 5: köşe vidalı kapakta açıklığı + minBridge köşe vidasına değen soket: PORT-LID-WEB hata, o anahtara kesim yok, blocked.kind screw; ortadaki başlık kesilir',
+    w5.some((fd) => fd.level === 'error' && fd.focus?.partId === 1) && f5?.cut === false && f5.blocked?.kind === 'screw' && !cutsOf(L5).some((c) => c.keys.includes('1|+Z')) &&
+    fpOf(L5, '2|+Z')?.cut === true && fpOf(L5, '2|+Z').blocked === null && cutsOf(L5).some((c) => c.keys.includes('2|+Z')),
+    `${J(f5 && { cut: f5.cut, blocked: f5.blocked, rect: f5.rect })} · ${J(w5.map((fd) => [fd.level, fd.text]))} · vida ${J((L5.design.geometry.lidHoles || []).map((h) => [h.x, h.y]))}`);
+
+  // 6) Kapak dili +Y duvarı yanındaki açıklığın önünde bölünür
+  const cav0 = run(mk([])).design.cavity;
+  const yW = cav0.max[1] - 0.3;
+  const sk6 = { name: 'PinSocket_1x04', box: { min: [30, yW - 2.54, 1.6], max: [40.16, yW, 10.1] } };
+  const L6 = run(mk([sk6]), { portOverrides: open('1|+Z') });
+  const f6 = fpOf(L6, '1|+Z');
+  const lipY = (L6.design.lipBars || []).filter((l) => l.side === '+Y');
+  const lo6 = f6 ? f6.rect.min[0] - 0.3 : NaN;
+  const hi6 = f6 ? f6.rect.max[0] + 0.3 : NaN;
+  check('V2.18 kapak açıklığı 6: +Y duvarı yanındaki açık soketin önünde kapak dili bölünür: +Y dil parçaları [rect.min − 0,3; rect.max + 0,3] aralığına girmez, iki yanda parça kalır',
+    f6?.cut === true && lipY.length >= 2 && lipY.every((l) => l.max[0] <= lo6 + 1e-6 || l.min[0] >= hi6 - 1e-6) &&
+    lipY.some((l) => l.max[0] <= lo6 + 1e-6) && lipY.some((l) => l.min[0] >= hi6 - 1e-6),
+    `[${lo6}; ${hi6}] · ${J(lipY.map((l) => [l.min[0], l.max[0], l.depth]))}`);
+
+  // 7) Kaçabilen özellikler: geçme kolu ve kart baskısı. Kapalı koşuda kol (ya da baskı) açıklığın yerindeydi; açınca kaçar
+  const band = (a, fit) => {
+    const n1 = a.wallLine - a.dir * (fit + a.hRoot);
+    const min = [0, 0]; const max = [0, 0];
+    min[a.along] = a.u0; max[a.along] = a.u1; min[a.axis] = Math.min(a.wallLine, n1); max[a.axis] = Math.max(a.wallLine, n1);
+    return { min, max };
+  };
+  const an7 = mk([{ name: 'Button_Tact_6x6', box: { min: [19, 0.3, 1.6], max: [25, 6.3, 5.1] } }, tall]);
+  const L7c = run(an7, { lidMode: 'snap' });
+  const L7 = run(an7, { lidMode: 'snap', portOverrides: open('1|+Z') });
+  const fit7 = L7.design.params.fit;
+  const cut7 = cutsOf(L7)[0];
+  const arms7 = L7.design.geometry.snapArms || [];
+  check('V2.18 kapak açıklığı 7a: geçmeli kapakta hiçbir kol XY\'de kapak açıklığına değmez (kapalıyken −Y kolu düğmenin üstündeydi)',
+    !!cut7 && (L7c.design.geometry.snapArms || []).some((a) => xy(band(a, fit7), cut7)) && arms7.length > 0 && !arms7.some((a) => xy(band(a, fit7), cut7)),
+    `${J(cut7)} · kapalı ${J((L7c.design.geometry.snapArms || []).map((a) => [a.side, a.u0, a.u1]))} · açık ${J(arms7.map((a) => [a.side, a.u0, a.u1]))}`);
+  const an7b = mk([{ name: 'Button_Tact_6x6', box: { min: [0.3, 5.1, 1.6], max: [6.3, 11.1, 5.1] } }, tall]);
+  const L7d = run(an7b, { edgeHold: 'on' });
+  const L7e = run(an7b, { edgeHold: 'on', portOverrides: open('1|+Z') });
+  const cut7e = cutsOf(L7e)[0];
+  const pr7 = L7e.design.geometry.edgePressers || [];
+  check('V2.18 kapak açıklığı 7b: kenar tutucu açık: hiçbir kart baskı dili XY\'de kapak açıklığına değmez (kapalıyken −X baskısı açıklığın yerindeydi)',
+    !!cut7e && (L7d.design.geometry.edgePressers || []).some((q) => xy(q, cut7e)) && pr7.length > 0 && !pr7.some((q) => xy(q, cut7e)),
+    `${J(cut7e)} · kapalı ${J((L7d.design.geometry.edgePressers || []).map((q) => [q.edge, q.min, q.max]))} · açık ${J(pr7.map((q) => [q.edge, q.min, q.max]))}`);
+
+  // 8) Kurallar: kavrama, basma, tek bilgi bulgusu (yüksek kondansatör kapağı fişin üstüne kaldırır)
+  const bt8 = { name: 'Button_Tact_6x6', box: { min: [10, 10, 1.6], max: [16, 16, 5.1] } };
+  const L8 = run(mk([hdr, bt8, tall]), { portOverrides: open('1|+Z', '2|+Z') });
+  const f8 = fpOf(L8, '1|+Z');
+  const b8 = fpOf(L8, '2|+Z');
+  const zTop8 = L8.design.z.zTop;
+  const reach = L8.findings.filter((fd) => fd.rule === 'PORT-LID-REACH');
+  const press = L8.findings.filter((fd) => fd.rule === 'PORT-LID-PRESS');
+  const opn = L8.findings.filter((fd) => fd.rule === 'PORT-LID-OPEN');
+  check('V2.18 kapak açıklığı 8: açık başlıkta PORT-LID-REACH uyarı (stickOut = üst + 14 − zTop < 10, measured = stickOut); açık düğmede PORT-LID-PRESS bilgi (zTop − üst > 1); PORT-LID-OPEN tek bilgi bulgusu',
+    f8?.stickOut != null && near(f8.stickOut, 10.1 + 14 - zTop8) && f8.stickOut < 10 && f8.top === 10.1 && reach.length === 1 && reach[0].level === 'warn' &&
+    near(reach[0].measured, f8.stickOut, 0.01) && reach[0].focus?.partId === 1 &&
+    b8?.pressDepth != null && near(b8.pressDepth, zTop8 - 5.1) && press.length === 1 && press[0].level === 'info' && press[0].focus?.partId === 2 &&
+    opn.length === 1 && opn[0].level === 'info' && /PinHeader_2x05/.test(opn[0].text) && /Button_Tact_6x6/.test(opn[0].text),
+    `zTop ${zTop8} · ${J(f8 && { stickOut: f8.stickOut, top: f8.top })} · ${J(reach.map((fd) => [fd.text, fd.measured]))} · ${J(press.map((fd) => fd.text))} · ${J(opn.map((fd) => fd.text))}`);
+
+  // 9) Süreçler
+  const al = await rulesFor('cnc/al6061');
+  const L9 = run(mk([usbA]), { portOverrides: open('1|+Z') }, {}, al);
+  const f9 = fpOf(L9, '1|+Z');
+  const tL = L9.design.geometry.lidToolDiameter;
+  const r9 = f9 ? Math.min(cncCutoutR(tL), Math.min(...W(f9.rect)) / 2 - 0.05) : NaN;
+  check('V2.18 kapak açıklığı 9a: CNC (al6061) kapak açıklığında r = cncCutoutR(kapak takım çapı); açıklık bu yarıçaptan geniş',
+    f9?.cut === true && Number.isFinite(tL) && near(f9.r, r9, 1e-9) && near(cutsOf(L9)[0]?.r, r9, 1e-9) && cncCutoutR(tL) < Math.min(...W(f9.rect)) / 2 - 0.05,
+    `takım ${tL} · r ${f9?.r} · beklenen ${r9} · ${J(f9?.rect)}`);
+  const abs = await rulesFor('injection/abs');
+  const L9b = run(mk([hdr]), { portOverrides: open('1|+Z') }, {}, abs);
+  check('V2.18 kapak açıklığı 9b: enjeksiyonda kapak açıklığı kesilir ve INJ-SIDE-ACTION bulgusu çıkmaz (açıklık kalıp açılma yönünde)',
+    cutsOf(L9b).length === 1 && !L9b.findings.some((fd) => fd.rule === 'INJ-SIDE-ACTION'),
+    `${cutsOf(L9b).length} · ${J(L9b.findings.filter((fd) => fd.rule === 'INJ-SIDE-ACTION').map((fd) => fd.text))}`);
+  // 9c) CNC'de kapak açıklığı da parmak frezeyle açılır: tek sıra soketin açıklığı (2,54 + 2·cx) kapak frezesinden dar
+  const sk9 = { name: 'PinSocket_1x10', box: { min: [20, 20, 1.6], max: [45.4, 22.54, 10.1] } };
+  const L9c = run(mk([sk9]), { portOverrides: open('1|+Z') }, {}, al);
+  const tL9c = L9c.design.geometry.lidToolDiameter;
+  const ct9 = L9c.findings.filter((fd) => fd.rule === 'CNC-CUTOUT-TOOL');
+  check('V2.18 kapak açıklığı 9c: CNC (al6061) kapakta tek sıra soketin açıklığı (2,54 + 2·cx) kapak frezesinden dar: CNC-CUTOUT-TOOL uyarı (kapak, measured kısa kenar, limit takım çapı); geniş USB-A açıklığında uyarı yok',
+    fpOf(L9c, '1|+Z')?.cut === true && 2.54 + 2 * al.cutout_clearance_xy < tL9c && ct9.length === 1 && ct9[0].level === 'warn' && ct9[0].focus?.partId === 1 &&
+    ct9[0].part === 'lid' && near(ct9[0].measured, 2.54 + 2 * al.cutout_clearance_xy, 0.01) && near(ct9[0].limit, tL9c, 0.01) && /kapak/.test(ct9[0].text) &&
+    !L9.findings.some((fd) => fd.rule === 'CNC-CUTOUT-TOOL'),
+    `takım ${tL9c} · ${J(ct9.map((fd) => [fd.text, fd.measured, fd.limit, fd.part]))} · USB-A ${J(L9.findings.filter((fd) => fd.rule === 'CNC-CUTOUT-TOOL').map((fd) => fd.text))}`);
+
+  // 10) Taban
+  const bh = { name: 'PinHeader_1x08', box: { min: [30, 10, -8.5], max: [32.54, 30.32, 0] } };
+  const L10c = run(mk([bh]));
+  const L10 = run(mk([bh]), { portOverrides: open('1|-Z') });
+  const f10c = fpOf(L10c, '1|-Z');
+  const c10 = cutsOf(L10, 'base');
+  check('V2.18 taban açıklığı 10a: alt yüzdeki PinHeader_1x08 −Z listesinde (taban, varsayılan kapalı, kesim yok); açılınca part: base kesimi',
+    f10c?.face === '-Z' && f10c.part === 'base' && f10c.access === 'closed' && f10c.cut === false && !(L10c.design.geometry.faceCuts || []).length &&
+    c10.length === 1 && c10[0].keys.includes('1|-Z') && fpOf(L10, '1|-Z')?.cut === true && !cutsOf(L10, 'lid').length,
+    `${J(f10c && { face: f10c.face, part: f10c.part, access: f10c.access })} · ${J(L10.design.geometry.faceCuts)}`);
+  const bh2 = { name: 'PinHeader_1x08', box: { min: [69.76, 1, -8.5], max: [72.3, 21.32, 0] } };
+  const L10b = run(mk([bh2]), { portOverrides: open('1|-Z') });
+  const w10 = L10b.findings.filter((fd) => fd.rule === 'PORT-LID-WEB');
+  check('V2.18 taban açıklığı 10b: standoff yanına düşen alt başlık (açıklık + minBridge standoff\'a değer): PORT-LID-WEB hata, kesim yok, blocked.kind standoff',
+    w10.some((fd) => fd.level === 'error' && fd.focus?.partId === 1) && fpOf(L10b, '1|-Z')?.cut === false && fpOf(L10b, '1|-Z').blocked?.kind === 'standoff' && !cutsOf(L10b, 'base').length,
+    `${J(fpOf(L10b, '1|-Z')?.blocked)} · ${J(w10.map((fd) => fd.text))} · ${J((L10b.design.geometry.standoffs || []).map((s) => [s.x, s.y, s.od]))}`);
+
+  // 11) Katalog: dört kural kaynaklı ve design.js'te
+  const dsrc4 = await (await fetch('../js/design.js')).text();
+  const lidRules = ['PORT-LID-OPEN', 'PORT-LID-REACH', 'PORT-LID-WEB', 'PORT-LID-PRESS'];
+  const lvl = { 'PORT-LID-OPEN': 'info', 'PORT-LID-REACH': 'warn', 'PORT-LID-WEB': 'warn', 'PORT-LID-PRESS': 'info' };
+  check('V2.18 kapak açıklığı 11: PORT-LID-OPEN (info), PORT-LID-REACH (warn), PORT-LID-WEB (warn/hata), PORT-LID-PRESS (info) katalogda kaynaklı (port); dördü de design.js\'te',
+    lidRules.every((id) => RULES[id]?.cat === 'port' && RULES[id].level === lvl[id] && RULES[id].source.length >= 1 && new RegExp(`'${id}'`).test(dsrc4)),
+    lidRules.map((id) => `${id}: ${RULES[id]?.level}/${RULES[id]?.source?.length}`).join(' · '));
+
+  // 12–16) İçeride fişli (üst fiş bölgesi, spec §8.7) ve IP kullanımları (§8.9). ceil01 design.js'teki gibi
+  const ceil01 = (v) => Math.ceil(v * 10 - 1e-6) / 10;
+  const ov1 = (key, v) => new Map([[key, v]]);
+  const zoneF = (L) => L.findings.filter((fd) => fd.rule === 'PORT-LID-ZONE');
+  const sealF = (L) => L.findings.filter((fd) => fd.rule === 'IP-PORT-SEAL');
+  const L12c = run(mk([hdr]));
+  const L12 = run(mk([hdr]), { portOverrides: ov1('1|+Z', { access: 'plugged' }) });
+  const z12 = L12.design.lidZones || [];
+  check('V2.18 üst fiş bölgesi 12: IP\'siz "İçeride fişli" PinHeader_2x05: kavite üstü ceil01(üst + 14 + 5) (dupont boyu + tel payı), lidZones tek satır, PORT-LID-ZONE bilgi; açıklık kesilmez',
+    L12.design.z.cavTop === ceil01(10.1 + 14 + 5) && L12c.design.z.cavTop < L12.design.z.cavTop && z12.length === 1 && z12[0].key === '1|+Z' && z12[0].partId === 1 &&
+    near(z12[0].need, 10.1 + 14 + 5) && z12[0].len === 14 && z12[0].allow === 5 && fpOf(L12, '1|+Z')?.access === 'plugged' && fpOf(L12, '1|+Z').cut === false &&
+    !cutsOf(L12).length && zoneF(L12).length === 1 && zoneF(L12)[0].level === 'info' && zoneF(L12)[0].focus?.partId === 1 && !zoneF(L12c).length,
+    `cavTop ${L12c.design.z.cavTop} → ${L12.design.z.cavTop} · ${J(z12)} · ${J(zoneF(L12).map((fd) => [fd.text, fd.measured]))}`);
+  const ip65 = sealing.levels.find((l) => l.id === 'IP65');
+  const L13 = run(mk([hdr]), { sealing: ip65 });
+  const L13n = run(mk([hdr]), { sealing: ip65, mating: null });
+  check('V2.18 üst fiş bölgesi 13: IP65 varsayılan: kapaktaki başlık "Kullanılmıyor" (none), kesim ve fiş bölgesi yok; kavite üstü yön sistemi kapalı koşuyla aynı',
+    fpOf(L13, '1|+Z')?.usage === 'none' && !(L13.design.geometry.faceCuts || []).length && Array.isArray(L13.design.lidZones) && !L13.design.lidZones.length &&
+    L13.design.z.cavTop === L13n.design.z.cavTop && !zoneF(L13).length && !sealF(L13).length,
+    `${L13.design.z.cavTop} / ${L13n.design.z.cavTop} · ${J(fpOf(L13, '1|+Z')?.usage)} · ${J(L13.design.lidZones)}`);
+  const L14 = run(mk([hdr]), { sealing: ip65, portOverrides: ov1('1|+Z', { usage: 'open' }) });
+  const s14 = sealF(L14);
+  check('V2.18 üst fiş bölgesi 14: IP65 "Açık": kapak açıklığı kesilir, IP-PORT-SEAL hata; metinde kapak açıklığından düşey damla notu; düzeltme Servis (kapak açılarak)',
+    cutsOf(L14).length === 1 && fpOf(L14, '1|+Z')?.cut === true && s14.length === 1 && s14[0].level === 'error' && /damla/.test(s14[0].text) &&
+    s14[0].focus?.partId === 1 && s14[0].fix?.key === 'portUsage' && s14[0].fix.value === '1|+Z|service' && !(L14.design.lidZones || []).length,
+    `${cutsOf(L14).length} · ${J(s14.map((fd) => [fd.text, fd.fix, fd.fixes]))}`);
+  const L15 = run(mk([hdr]), { sealing: ip65, portOverrides: ov1('1|+Z', { usage: 'service' }) });
+  const z15 = L15.design.lidZones || [];
+  check('V2.18 üst fiş bölgesi 15: IP65 "Servis (kapak açılarak)": fiş bölgesi var (kavite üstü ceil01(üst + 14 + 5)), kesim yok, IP-PORT-SEAL yok',
+    z15.length === 1 && z15[0].key === '1|+Z' && L15.design.z.cavTop === ceil01(10.1 + 14 + 5) && !(L15.design.geometry.faceCuts || []).length &&
+    fpOf(L15, '1|+Z')?.usage === 'service' && fpOf(L15, '1|+Z').cut === false && !sealF(L15).length && zoneF(L15).length === 1,
+    `${L15.design.z.cavTop} · ${J(z15)} · ${J(sealF(L15).map((fd) => fd.text))}`);
+  check('V2.18 üst fiş bölgesi 16: PORT-LID-ZONE (info, port) katalogda kaynaklı (FLIR-BEND dahil) ve design.js\'te; IP-PORT-SEAL açıklaması düşey damla notunu taşıyor',
+    RULES['PORT-LID-ZONE']?.level === 'info' && RULES['PORT-LID-ZONE'].cat === 'port' && RULES['PORT-LID-ZONE'].source.some((s) => /flir/i.test(`${s.title} ${s.url}`)) &&
+    /'PORT-LID-ZONE'/.test(dsrc4) && /damla/.test(RULES['IP-PORT-SEAL']?.why || ''),
+    `${RULES['PORT-LID-ZONE']?.level} · ${J(RULES['PORT-LID-ZONE']?.source?.map((s) => s.title))}`);
+
+  // 17) Teknik resim (Görev 8): kapak ve taban paftasında açıklık tablosu. Satır A<i>: merkez X ve Y sıfır noktasından (gövde
+  // dış köşesi), boyut X × Y (kenara açıkta kapak dış kenarına kadar), tip ve köşe yarıçapı, parça adları; üst görünüşte balon
+  // ve merkez işareti, delik satırları gibi. Görünüşler sahte (60 × 30 dikdörtgen); yalnız tablo ve işaretler sınanır.
+  const dw = await import('../js/drawing.js').catch(() => ({}));
+  const fpv = { visible: ['M0 0L60 0L60 30L0 30Z'], hidden: [] };
+  const fViews = { base: { top: fpv, front: fpv, right: fpv, back: fpv, left: fpv }, lid: { top: fpv, front: fpv, bottom: fpv } };
+  const dinfo = { project: 'kart', material: 'PETG', process: 'FDM', lidMaterial: null, lidProcess: null, ip: 'Yok', date: '2026-12-07', version: 'test' };
+  const sheetOf = (L, title) => {
+    try {
+      const sh = dw.buildSheets({ views: fViews, design: L.design, rules: petg, lidRules: null, explode: 20, preferred: [], review: null, info: dinfo });
+      return sh.find((x) => x.title === title) || { svg: `pafta yok: ${title}` };
+    } catch (e) { return { svg: `hata: ${e?.message || e}` }; }
+  };
+  const fmt1 = (v) => new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 1 }).format(Math.round(v * 10) / 10);
+  const fmt2 = (v) => new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 2 }).format(Math.round(v * 100) / 100);
+  const plain = (sh) => (sh?.svg || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const nA = (sh, i = 1) => ((sh?.svg || '').match(new RegExp(`>A${i}<`, 'g')) || []).length;
+  const nMark = (sh) => ((sh?.svg || '').match(/stroke-dasharray="2 0\.6 0\.4 0\.6"/g) || []).length;
+  // Kesimin kapak dış kenarına kırpılmış dikdörtgeni → [merkez X, merkez Y, boyut] (sıfır noktası gövde dış köşesi)
+  const rowOf = (L, c) => {
+    const g = L.design.geometry;
+    const o = [g.center[0] - g.outer.L / 2, g.center[1] - g.outer.W / 2];
+    const lo = [Math.max(c.min[0], o[0]), Math.max(c.min[1], o[1])];
+    const hi = [Math.min(c.max[0], o[0] + g.outer.L), Math.min(c.max[1], o[1] + g.outer.W)];
+    return [fmt2((lo[0] + hi[0]) / 2 - o[0]), fmt2((lo[1] + hi[1]) / 2 - o[1]), `${fmt1(hi[0] - lo[0])}×${fmt1(hi[1] - lo[1])}`];
+  };
+  const lid1 = sheetOf(L1, 'Kapak');
+  const lid1c = sheetOf(L1c, 'Kapak');
+  const [x17, y17, s17] = rowOf(L1, c1[0]);
+  const tx17 = plain(lid1);
+  check('V2.18 kapak açıklığı 17: kapak paftasında AÇIKLIK TABLOSU (KAPAK): A1 balonu ve satırı (merkez X/Y sıfır noktasından, boyut X×Y, "Pencere R0,5", parça adı); merkez işareti bir fazla; açıklıksız kapakta tablo ve A1 yok',
+    nA(lid1) === 2 && tx17.includes('AÇIKLIK TABLOSU (KAPAK)') && tx17.includes(` ${x17} `) && tx17.includes(` ${y17} `) && tx17.includes(` ${s17} `) &&
+    s17 === `${fmt1(12.7 + 2 * cx)}×${fmt1(5.08 + 2 * cx)}` && tx17.includes('Pencere R0,5') && tx17.includes('PinHeader_2x05') &&
+    nMark(lid1) === nMark(lid1c) + 1 && nA(lid1c) === 0 && !plain(lid1c).includes('AÇIKLIK TABLOSU') && !/NaN|undefined|Infinity/.test(lid1.svg),
+    `${x17} ${y17} ${s17} · A1 ${nA(lid1)} · işaret ${nMark(lid1)}/${nMark(lid1c)} · ${tx17.slice(tx17.indexOf('AÇIKLIK'), tx17.indexOf('AÇIKLIK') + 200)}`);
+  // Birleşik kesim tek satır (adlar sayıyla); kenara açık kesimde boyut ve merkez kapak dış kenarına kadar
+  const lid3 = sheetOf(L3, 'Kapak');
+  const lid4 = sheetOf(L4, 'Kapak');
+  const [x4, y4, s4] = rowOf(L4, g4('1|+Z'));
+  const tx4 = plain(lid4);
+  check('V2.18 kapak açıklığı 17b: birleşik iki soket tek satır (A1, "PinSocket_1x10 ×2", A2 yok); kenara açık açıklık "Kenara açık R0,5", boyut ve merkez kapak dış kenarına kırpılmış',
+    nA(lid3) === 2 && nA(lid3, 2) === 0 && plain(lid3).includes('PinSocket_1x10 ×2') &&
+    tx4.includes('Kenara açık R0,5') && tx4.includes(` ${s4} `) && tx4.includes(` ${y4} `) && tx4.includes(` ${x4} `) && nA(lid4, 2) === 2 &&
+    g4('1|+Z').max[1] > L4.design.geometry.center[1] + L4.design.geometry.outer.W / 2,
+    `${plain(lid3).slice(plain(lid3).indexOf('AÇIKLIK'), plain(lid3).indexOf('AÇIKLIK') + 160)} · ${x4} ${y4} ${s4} · ${tx4.slice(tx4.indexOf('AÇIKLIK'), tx4.indexOf('AÇIKLIK') + 220)}`);
+  // Adları farklı iki soket birleşince not sütununa sığmaz: ilk ad kısaltılır, ikinci parça "+1" olarak görünür kalır
+  const L3n = run(mk([{ ...s1, name: 'PinSocket_1x10_D8-SCL' }, { ...s2, name: 'PinSocket_1x08_D0-D7' }]), { portOverrides: open('1|+Z', '2|+Z') });
+  const tx3n = plain(sheetOf(L3n, 'Kapak'));
+  check('V2.18 kapak açıklığı 17d: adları farklı birleşik açıklığın notu sütuna sığmayınca "PinSocket_1x10_… +1" (ilk ad kısaltılır, kalan parça sayısı görünür)',
+    cutsOf(L3n).length === 1 && tx3n.includes(' PinSocket_1x10_… +1 '), tx3n.slice(tx3n.indexOf('AÇIKLIK'), tx3n.indexOf('AÇIKLIK') + 200));
+  // Taban açıklığı gövde paftasında aynı biçimle; kapak paftasında A satırı yok
+  const base10 = sheetOf(L10, 'Gövde');
+  const [x10, y10, s10] = rowOf(L10, c10[0]);
+  const tx10 = plain(base10);
+  check('V2.18 taban açıklığı 17c: gövde paftasında AÇIKLIK TABLOSU (TABAN): A1 balonu ve satırı (merkez, boyut, Pencere, PinHeader_1x08); kapak paftasında A1 yok; kapalı tabanda tablo yok',
+    nA(base10) === 2 && tx10.includes('AÇIKLIK TABLOSU (TABAN)') && tx10.includes(` ${x10} `) && tx10.includes(` ${y10} `) && tx10.includes(` ${s10} `) &&
+    tx10.includes('PinHeader_1x08') && nA(sheetOf(L10, 'Kapak')) === 0 && !plain(sheetOf(L10c, 'Gövde')).includes('AÇIKLIK TABLOSU (TABAN)') && !/NaN|undefined|Infinity/.test(base10.svg),
+    `${x10} ${y10} ${s10} · A1 ${nA(base10)} · ${tx10.slice(tx10.indexOf('AÇIKLIK TABLOSU (TABAN)'), tx10.indexOf('AÇIKLIK TABLOSU (TABAN)') + 200)}`);
 }
 
 // ---------- Sonuç ----------

@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Takma yönü testi</title>
+<style>
+  :root { --bg: #fff; --fg: #1d1f24; --muted: #667; --ok: #1a7f37; --bad: #c62828; --line: #dde; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #15171b; --fg: #e8e8ea; --muted: #99a; --ok: #4cc26b; --bad: #ff6b6b; --line: #333; } }
+  body { background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; margin: 16px; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  .sum { margin: 8px 0 16px; font-weight: 600; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: left; vertical-align: top; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .muted { color: var(--muted); }
+  code { font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>Takma yönü: ad, aile, biçim ve birleştirme</h1>
+<p class="muted">1. bölüm: <code>js/mating.js</code> ad ipuçları (KLC yön alanı, açılı ve dik ifadeler, JST adları, referans
+  tanımlayıcıları), <code>rules/mating.json</code> aile tablosu, biçim kuralı ve kaynakların birleştirilmesi
+  (tasarım belgesi §8.1–8.2). 2. bölüm: kutulardan kurulu yapay parçalarda geometriyle yön (§8.3). 3. bölüm: dokuz örnek
+  kart tam ve "ad gizli" kipte sınıflandırılır ve <code>mating-truth.json</code> ile karşılaştırılır; yüksek ya da orta güvenli
+  yanlış olmamalı. 4. bölüm (isteğe bağlı, yerel): <code>?local=1&amp;files=a,b</code> ile <code>yerel-testler/</code> içindeki
+  kartlar ve <code>mating-truth.local.json</code>; sonuçlar yalnız sayı olarak yazılır. Tanı seçenekleri: <code>&amp;detail=1</code>
+  yerel kartlarda parça satırları, <code>&amp;evidence=1</code> yüz başına cep ve ada alanları, <code>&amp;list=1</code> doğru tabloyu
+  yazmak için yön aranan parçaların listesi (sınıflandırıcı çalışmaz; <code>&amp;part=</code> ile alt gövdeler).
+  Başsız çalıştırma: <code>tools/testpage.ps1 -Page test/mating.html</code>.</p>
+<div class="sum" id="sum">Çalışıyor…</div>
+<table><thead><tr><th>Sonuç</th><th>Test</th><th>Ayrıntı</th></tr></thead><tbody id="rows"></tbody></table>
+<script type="module">
+import * as mating from '../js/mating.js';
+import { analyzeOriented } from '../js/orient.js';
+
+const {
+  MATE_DIRS, MATE_ROLES, nameHints, compileFamilies, familyOf, partSide, shapeMate, mergeMate, applyUserMate, mateLabel,
+} = mating;
+const qs = new URLSearchParams(location.search);
+
+const results = [];
+const table = [];
+const check = (name, pass, detail = '') => results.push({ name, pass: !!pass, detail: String(detail).slice(0, 600) });
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const deq = (a, b) => {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deq(a[k], b[k]));
+};
+const show = (v) => JSON.stringify(v === undefined ? null : v);
+let sec = 0;
+let seq = 0;
+const section = (n) => { sec = n; seq = 0; };
+const eq = (actual, expected, label = '') => {
+  seq++;
+  const pass = deq(actual, expected);
+  check(`${sec}.${seq}${label ? ' ' + label : ''}`, pass, pass ? show(actual) : `beklenen ${show(expected)}, bulunan ${show(actual)}`);
+};
+const ok = (cond, label = '') => { seq++; check(`${sec}.${seq}${label ? ' ' + label : ''}`, cond); };
+
+// ---------------------------------------------------------------------------------------------------------------
+// 1. bölüm: ad, aile, biçim, birleştirme
+section(1);
+{
+  const famJson = await (await fetch('../rules/mating.json', { cache: 'no-store' })).json();
+  const fam = compileFamilies(famJson);
+  ok(compileFamilies(famJson) === fam, 'aile tablosu önbellekten');
+  ok(Object.isFrozen(MATE_DIRS) && MATE_DIRS.length === 6 && Object.isFrozen(MATE_ROLES) && MATE_ROLES.length === 4, 'yön ve rol listeleri');
+
+  // Ad: KLC yön alanı, açılı ve dik ifadeler, Straight, montaj yüzü, JST
+  eq(nameHints('PinHeader_1x04_P2.54mm_Vertical').orient, 'vertical', 'KLC Vertical');
+  eq(nameHints('JST_XH_S2B-XH-A_1x02_P2.50mm_Horizontal').orient, 'side', 'KLC Horizontal');
+  for (const n of ['USB_A_Right_Angle', 'SMA_RA_Jack', 'Conn_R/A_2x5', 'Molex_Angled_4P', 'DC_Side_Entry', 'SMA_Edge_Mount']) eq(nameHints(n).orient, 'side', n);
+  for (const n of ['USB_A_Top_Entry', 'Conn_Upright_8P', 'RJ45_Vertical']) eq(nameHints(n).orient, 'vertical', n);
+  eq(nameHints('PinHeader_1x08_Straight').orient, 'vertical', 'Straight başlıkta dik');
+  eq(nameHints('USB_C_Straight').orient, null, 'Straight USB’de yön değil');
+  for (const n of ['USB_C_Receptacle_TopMnt', 'Conn_Top_Mount_4P', 'TRAP_4P']) eq(nameHints(n).orient, null, n);
+  for (const n of ['B2B-XH-A', 'BM04B-SRSS-TB']) eq(nameHints(n).orient, 'vertical', n);
+  for (const n of ['S4B-PH-K-S', 'SM02B-SRSS-TB']) eq(nameHints(n).orient, 'side', n);
+  // Referans tanımlayıcıları
+  for (const [n, d] of [['J13_Camera_Connector', 'J'], ['P3_USB_Host', 'P'], ['X2_Socket', 'X'], ['S1_Reset_Button', 'S'], ['TB1_Power', 'TB'],
+    ['CN8', 'CN'], ['CON1_DG306-5.0-3P', 'CON'], ['SW1_BOOTSEL_button', 'SW'], ['BTN2', 'BTN']]) eq(nameHints(n).designator, d, n);
+  for (const n of ['SH1_U19_CYW43439', 'U1_RP2040', 'PWR1_PWRJ-2mm', 'REL1_RAS-0515']) eq(nameHints(n).designator, null, n);
+  // Rol
+  eq(nameHints('J2_SODIMM_Connector').role, 'internal', 'SO-DIMM iç');
+  eq(nameHints('MICRO_SD1_TFC-WXCP11').role, 'card', 'microSD kart yuvası');
+  eq(nameHints('Button_Reset').role, 'button', 'düğme');
+  eq(nameHints('J40_Button_Header').role, 'connector', 'düğme başlığı konnektör');
+  eq(nameHints('CP_Elec_10x10').role, null, 'kondansatör rolsüz');
+  for (const n of ['ATmega328P_DIP-28_Socket', 'Socket_DIP28', 'PLCC44 Socket', 'ZIF_Socket_40']) {
+    eq([nameHints(n).role, familyOf(n, fam)], [null, null], `IC soketi konnektör değil: ${n}`);
+  }
+  // Aile tablosu
+  eq(familyOf('J48_Power_Jack_USB_Power_Select_Jumper', fam)?.id, 'header', 'jumper başlık');
+  eq(familyOf('J40_Button_Header', fam)?.id, 'header', 'düğme başlığı');
+  eq(familyOf('S3_Power_Button', fam)?.id, 'tact', 'düğme');
+  eq(familyOf('CAN1_TB3-3.5MM_HD-351_3P', fam)?.id, 'terminal', 'TB klemens');
+  eq(familyOf('J2_SODIMM_Connector', fam)?.id, 'internal', 'SO-DIMM');
+  eq(familyOf('FFC_CSI_Camera', fam)?.orient, null, 'FFC belirsiz');
+  eq(familyOf('USB_B_Receptacle', fam)?.orient, 'side', 'USB yan');
+  eq(familyOf('TerminalBlock_2P_5.08', fam)?.alt, '+Z', 'klemens vidası üstten');
+  ok(fam.every((r) => r.source && (!r.v || r.source.includes('(V)'))), 'her satır kaynaklı');
+
+  // Biçim: kart 50 × 40 × 1,6; pb(min, max, edges, side)
+  let pid = 100;
+  const pb = (min, max, edges = [], side) => ({ id: pid++, name: 'parça', box: { min, max }, edges, ...(side ? { side } : {}) });
+  const B = { box: { min: [0, 0, 0], max: [50, 40, 1.6] }, top: 1.6, bottom: 0, thickness: 1.6, length: 50, width: 40 };
+  const s1 = shapeMate(pb([-2, 10, 1.6], [8, 20, 5], [{ side: '-X', kind: 'overhang', value: 2 }]), B);
+  eq([s1?.dir, s1?.conf], ['-X', 'mid'], 'taşan kenar');
+  const s2 = shapeMate(pb([20, 0.5, 1.6], [23, 3.5, 11.6]), B);
+  eq([s2?.dir, s2?.conf], ['+Z', 'low'], 'h 10 ≥ 1,5 × d 3');
+  eq(shapeMate(pb([20, 0.2, 1.6], [28, 10.2, 4.6]), B)?.dir, '-Y', 'd 10 ≥ 1,5 × h 3');
+  eq(shapeMate(pb([20, 0.2, 1.6], [26, 6.2, 7.6]), B), null, 'h 6, d 6 belirsiz');
+  eq(shapeMate(pb([20, 0.5, -10], [23, 3.5, 0], [], 'bottom'), B)?.dir, '-Z', 'alt yüzde dik');
+  const top = pb([20, 10, 1.6], [25, 15, 6]);
+  const bottomPart = pb([20, 10, -5], [25, 15, 0], [], 'bottom');
+  eq(partSide(top, B), 'top', 'kutu ortasından üst');
+  eq(partSide(pb([20, 10, -5], [25, 15, 0]), B), 'bottom', 'kutu ortasından alt');
+
+  // Birleştirme
+  const mc = mergeMate({ part: top, board: B, name: { role: 'connector', orient: 'side' }, geom: { dir: '+Z', conf: 'high', scores: { '+Z': 9, '-X': 2 } } });
+  eq([mc.dir, mc.source, mc.conflict], ['-X', 'name', true], 'ad yan, duvar geometrinin en iyi yan yüzünden, çelişki');
+  eq(mergeMate({ part: top, board: B, name: { role: 'connector' }, geom: { dir: null, two: ['+Z', '-X'] }, shape: { dir: '-X', conf: 'mid' } }).dir, null, 'iki yön belirsiz');
+  eq(mergeMate({ part: top, board: B, family: { orient: 'side' }, geom: { dir: null, scores: { '-Y': 3, '+Z': 0 } } }).dir, '-Y', 'aile yan, duvar geometriden');
+  eq(mergeMate({ part: top, board: B, family: { orient: 'side' }, shape: { dir: '+X', conf: 'mid' } }).dir, '+X', 'aile yan, duvar taşmadan');
+  eq(mergeMate({ part: top, board: B, geom: { dir: '+Z', conf: 'low' }, shape: { dir: '-Y', conf: 'mid' } }).dir, '-Y', 'taşma düşük güvenli geometriden önce');
+  const m = { dir: '+Z', role: 'connector', family: 'header', source: 'family', conf: 'mid', why: 'aile: header', alt: null, conflict: false, evidence: null, two: null };
+  eq(applyUserMate(m, '-Z', top, B), m, 'üst parçaya alt yön geçersiz');
+  eq(applyUserMate(m, '+Z', bottomPart, B), m, 'alt parçaya üst yön geçersiz');
+  eq(applyUserMate(m, '+X', top, B), { ...m, dir: '+X', source: 'user', conf: 'high' }, 'kullanıcı seçimi');
+  eq(mateLabel({ dir: '-X', source: 'name', conf: 'high' }), '−X · ad', 'etiket: ad');
+  eq(mateLabel({ dir: '+Z', source: 'geom', conf: 'low' }), 'üst · tahmin', 'etiket: tahmin');
+  eq(mateLabel({ dir: null }), 'belirsiz', 'etiket: belirsiz');
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Ortak: aile tablosu, kutu ağları, sınıflandırma sayımı
+const FAM = compileFamilies(await (await fetch('../rules/mating.json', { cache: 'no-store' })).json());
+const has = (fn) => typeof mating[fn] === 'function';
+
+// Kutu ağı: 8 köşe, 12 dışa bakan üçgen
+const boxMesh = (mn, mx) => {
+  const [x0, y0, z0] = mn;
+  const [x1, y1, z1] = mx;
+  return {
+    position: new Float32Array([x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1]),
+    index: new Uint32Array([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]),
+  };
+};
+// Dış kutudan kesilen kutular: eksenler kesim sınırlarından hücrelere bölünür, ortası bir kesimin içinde kalmayan hücreler
+// katıdır. Dönüş: [[min], [max]] kutuları.
+const solidMinus = (mn, mx, cuts = []) => {
+  const br = [0, 1, 2].map((k) => [...new Set([mn[k], mx[k], ...cuts.flatMap((c) => [c[0][k], c[1][k]])])]
+    .filter((v) => v >= mn[k] && v <= mx[k]).sort((p, q) => p - q));
+  const out = [];
+  for (let i = 0; i < br[0].length - 1; i++) {
+    for (let j = 0; j < br[1].length - 1; j++) {
+      for (let k = 0; k < br[2].length - 1; k++) {
+        const c = [(br[0][i] + br[0][i + 1]) / 2, (br[1][j] + br[1][j + 1]) / 2, (br[2][k] + br[2][k + 1]) / 2];
+        if (cuts.some((q) => c.every((v, ax) => v > q[0][ax] && v < q[1][ax]))) continue;
+        out.push([[br[0][i], br[1][j], br[2][k]], [br[0][i + 1], br[1][j + 1], br[2][k + 1]]]);
+      }
+    }
+  }
+  return out;
+};
+const SB = { partId: 0, box: { min: [0, 0, 0], max: [60, 40, 1.6] }, top: 1.6, bottom: 0, thickness: 1.6, length: 60, width: 40 };
+const synth = (defs) => {
+  const meshes = [];
+  const meshBoxes = [];
+  const parts = defs.map((d, i) => {
+    const meshIdx = d.boxes.map(([mn, mx]) => { meshes.push(boxMesh(mn, mx)); meshBoxes.push({ min: [...mn], max: [...mx] }); return meshes.length - 1; });
+    const box = { min: [0, 1, 2].map((k) => Math.min(...d.boxes.map((b) => b[0][k]))), max: [0, 1, 2].map((k) => Math.max(...d.boxes.map((b) => b[1][k]))) };
+    return { id: i + 1, name: d.name, meshIdx, box, isBoard: false, side: d.side || null, edges: d.edges || [], height: 0, above: 0, below: 0 };
+  });
+  return { board: SB, parts, meshes, meshBoxes };
+};
+
+const SURE = (c) => c === 'high' || c === 'mid';
+const fmtMate = (m) => (m ? `${m.dir ?? '—'} ${m.source ?? ''}/${m.conf ?? ''}` : 'seçilmedi');
+const inTable = (tBoard, name) => Object.prototype.hasOwnProperty.call(tBoard, name);
+// Tam ve ad gizli kipte sınıflandırır ve doğru tabloyla sayar (aynı adlı parçaların her biri sayılır). Arayüz olmayan
+// parçalar (dir null) ayrı sayılır.
+function evaluate(a, tBoard) {
+  const res = {};
+  for (const blind of [false, true]) {
+    const map = mating.classifyBoard(a, { families: FAM, blind });
+    const c = { dogru: 0, tahminDogru: 0, belirsiz: 0, yanlis: 0, tahminYanlis: 0, arayuzDegil: 0, arayuzDegilYon: 0 };
+    const wrong = [];
+    for (const p of a.parts) {
+      if (!inTable(tBoard, p.name)) continue;
+      const t = tBoard[p.name];
+      const m = map.get(p.id);
+      if (!m) continue;
+      if (t.dir === null) { c.arayuzDegil++; if (m.dir) c.arayuzDegilYon++; continue; }
+      if (!m.dir) c.belirsiz++;
+      else if (m.dir === t.dir) { if (SURE(m.conf)) c.dogru++; else c.tahminDogru++; }
+      else if (SURE(m.conf)) { c.yanlis++; wrong.push(`${p.name}: ${fmtMate(m)}, doğrusu ${t.dir}`); }
+      else c.tahminYanlis++;
+    }
+    res[blind ? 'blind' : 'full'] = { map, c, wrong };
+  }
+  return res;
+}
+const fmtCounts = (c) => `doğru ${c.dogru}, tahmin-doğru ${c.tahminDogru}, belirsiz ${c.belirsiz}, yanlış ${c.yanlis}, tahmin-yanlış ${c.tahminYanlis}`
+  + `; arayüz değil ${c.arayuzDegil} (yön verilen ${c.arayuzDegilYon})`;
+
+// Kart okuma: uygulamayla aynı STEP işçisi ve analyzeOriented
+const worker = new Worker('../js/step-worker.js');
+const waiters = new Map();
+let wseq = 0;
+worker.onmessage = (ev) => {
+  const m = ev.data;
+  const w = waiters.get(m.id);
+  if (!w) return;
+  if (m.type === 'result') { waiters.delete(m.id); w.resolve(m); }
+  else if (m.type === 'error') { waiters.delete(m.id); w.reject(new Error(m.message)); }
+};
+const readStep = (buffer) => new Promise((resolve, reject) => {
+  const id = ++wseq;
+  waiters.set(id, { resolve, reject });
+  worker.postMessage({ id, buffer }, [buffer]);
+});
+async function loadBoard(url) {
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`okunamadı (${res.status})`);
+  const msg = await readStep(await res.arrayBuffer());
+  return analyzeOriented(msg.root, msg.meshes);
+}
+
+// Bir kartın denetimleri: kapsam (tablodaki her parça seçili, her seçili parça tabloda), iki kipte aynı küme, emin yanlış yok
+function checkBoard(label, a, tBoard, { detail = true } = {}) {
+  const ev = evaluate(a, tBoard);
+  const byId = new Map(a.parts.map((p) => [p.id, p]));
+  const missing = [
+    ...Object.keys(tBoard).filter((n) => !a.parts.some((q) => q.name === n)),
+    ...a.parts.filter((p) => inTable(tBoard, p.name) && !ev.full.map.has(p.id)).map((p) => p.name),
+  ];
+  const extra = [...ev.full.map.keys()].map((id) => byId.get(id)?.name).filter((n) => !inTable(tBoard, n));
+  check(`${sec} ${label}: tablodaki her parça seçili`, !missing.length, missing.join(', '));
+  check(`${sec} ${label}: her seçili parça tabloda`, !extra.length, extra.join(', '));
+  eq([...ev.full.map.keys()].sort((p, q) => p - q), [...ev.blind.map.keys()].sort((p, q) => p - q), `${label}: ad gizli kipte aynı küme`);
+  check(`${sec} ${label}: tam kipte emin yanlış yok`, !ev.full.wrong.length, ev.full.wrong.join(' | '));
+  check(`${sec} ${label}: ad gizli kipte emin yanlış yok`, !ev.blind.wrong.length, ev.blind.wrong.join(' | '));
+  table.push({ name: `${label} tam`, detail: fmtCounts(ev.full.c) });
+  table.push({ name: `${label} ad gizli`, detail: fmtCounts(ev.blind.c) });
+  if (detail) {
+    for (const p of a.parts) {
+      if (!inTable(tBoard, p.name)) continue;
+      const t = tBoard[p.name];
+      const mf = ev.full.map.get(p.id);
+      const mb = ev.blind.map.get(p.id);
+      const sc = mb?.evidence ? Object.entries(mb.evidence).map(([d, v]) => `${d}:${Math.round(v * 10) / 10}`).join(' ') : '';
+      table.push({ name: `${label} / ${p.name}`, detail: `gerçek ${t.dir ?? '—'} | tam ${fmtMate(mf)} | gizli ${fmtMate(mb)} | ${sc} | ${mb?.why ?? ''}` });
+      if (qs.has('evidence')) {
+        const g = mating.geomMate(a, p, a.board);
+        const fmt = (xs) => (xs.length > 8 ? `${xs.length} adet, en büyük ${Math.max(...xs)}` : xs.join(' '));
+        for (const [f, e] of Object.entries(g.evidence || {})) {
+          if (e.pockets.length || e.islands.length) table.push({ name: `${label} / ${p.name} / ${f}`, detail: `cep: ${fmt(e.pockets)} | ada: ${fmt(e.islands)}` });
+        }
+      }
+    }
+  }
+  return ev;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 2. bölüm: yapay parçalarda geometriyle yön
+section(2);
+if (!has('geomMate')) check('2 geomMate', false, 'geomMate yok');
+else {
+  const z0 = 1.6;
+  const pole = (i) => 5 + 2.54 + 5.08 * i;
+  const defs = [
+    // USB benzeri: 7,5 (derinlik) × 9 × 3,3 kabuk; -X yüzünde 8 × 2,4 ağız, 6 derin
+    { name: 'usb', boxes: solidMinus([10, 10, z0], [17.5, 19, z0 + 3.3], [[[9, 10.5, z0 + 0.45], [16, 18.5, z0 + 2.85]]]) },
+    // Dişi soket: 25,4 × 2,54 × 8,5; üstte 10 adet 1 × 1 × 2 delik
+    { name: 'socket', boxes: solidMinus([10, 25, z0], [35.4, 27.54, z0 + 8.5],
+      Array.from({ length: 10 }, (_, i) => { const c = 10 + 1.27 + 2.54 * i; return [[c - 0.5, 25.77, z0 + 6.5], [c + 0.5, 26.77, z0 + 9]]; })) },
+    // Erkek başlık: 12,7 × 2,54 × 2,5 taban, üstünde 5 adet 0,64 × 0,64 × 6 pin
+    { name: 'header', boxes: [[[40, 5, z0], [52.7, 7.54, z0 + 2.5]],
+      ...Array.from({ length: 5 }, (_, i) => { const c = 40 + 1.27 + 2.54 * i; return [[c - 0.32, 5.95, z0 + 2.5], [c + 0.32, 6.59, z0 + 8.5]]; })] },
+    { name: 'flat', boxes: [[[40, 20, z0], [50, 28, z0 + 4]]] },
+    // Klemens: 15,24 × 8 × 10; -Y yüzünde 3 tel ağzı (3 × 3, 4 derin), üstte 3 vida kuyusu (3 × 3, 3 derin)
+    { name: 'terminal', boxes: solidMinus([5, 30, z0], [20.24, 38, z0 + 10], [
+      ...[0, 1, 2].map((i) => [[pole(i) - 1.5, 29, z0 + 2], [pole(i) + 1.5, 34, z0 + 5]]),
+      ...[0, 1, 2].map((i) => [[pole(i) - 1.5, 32.5, z0 + 7], [pole(i) + 1.5, 35.5, z0 + 11]])]) },
+    // Tek yanlı basamak: 12 × 6 × 3 kutu, bir uzun kenarında boydan boya 1 mm yükselen çubuk
+    { name: 'step', boxes: [[[20, 2, z0], [32, 8, z0 + 3]], [[20, 2, z0 + 3], [32, 3, z0 + 4]]] },
+    // Dik FFC: 20 × 5 × 3 gövde, üstte bir uzun kenarda çubuk, ortada 0,5 × 16 × 1,5 yarık
+    { name: 'ffc', boxes: [...solidMinus([35, 30, z0], [55, 35, z0 + 3], [[[37, 32.5, z0 + 1.5], [53, 33, z0 + 4]]]), [[35, 30, z0 + 3], [55, 31, z0 + 4]]] },
+    // Alt yüz: kartın altında, ağzı +X'te; karta bakan (+Z) yüzünde iki cep
+    { name: 'under', side: 'bottom', boxes: solidMinus([45, 10, -3.3], [52.5, 19, 0], [[[46.5, 10.5, -2.85], [53.5, 18.5, -0.45]],
+      [[45.2, 12, -0.8], [46.2, 13, 0.5]], [[45.2, 15, -0.8], [46.2, 16, 0.5]]]) },
+  ];
+  const a = synth(defs);
+  const part = (n) => a.parts.find((p) => p.name === n);
+  const g = (n) => mating.geomMate(a, part(n), a.board);
+  const gu = g('usb');
+  eq([gu.dir, gu.conf], ['-X', 'high'], 'USB benzeri: ağız -X');
+  const gs = g('socket');
+  eq([gs.dir, gs.conf], ['+Z', 'high'], 'dişi soket: üstte delikler');
+  const gh = g('header');
+  eq(gh.dir, '+Z', 'erkek başlık: üst');
+  eq(['-X', '+X', '-Y', '+Y'].map((d) => gh.scores[d]), [0, 0, 0, 0], 'erkek başlık: yan puanları 0');
+  const gf = g('flat');
+  eq([gf.dir, gf.conf], [null, null], 'düz kutu: kanıt yok');
+  const gt = g('terminal');
+  eq([gt.dir, Array.isArray(gt.two) && gt.two.length === 2], [null, true], 'klemens: iki yön');
+  eq(g('step').scores['+Z'], 0, 'tek yanlı basamak: +Z puanı 0');
+  eq(g('ffc').dir, '+Z', 'dik FFC: yarık üstte');
+  const gb = g('under');
+  eq([gb.dir, '+Z' in gb.scores], ['+X', false], 'alt yüz: +X; +Z denenmez');
+  // Ada ağırlıklı kanıt en çok tahmin: pin ve düğme başlığı da, modül üstündeki bileşen ya da kalkan da çıkıntıdır
+  eq(gh.conf, 'low', 'erkek başlık: yalnız ada, güven düşük');
+  const gm = mating.geomMate(synth([{ name: 'module', boxes: [[[10, 10, 1.6], [40, 30, 2.6]], [[14, 14, 2.6], [20, 20, 4.6]], [[24, 22, 2.6], [36, 27, 9.6]]] }]),
+    { id: 1, name: 'module', meshIdx: [0, 1, 2], box: { min: [10, 10, 1.6], max: [40, 30, 9.6] }, edges: [] }, SB);
+  eq([gm.dir, gm.conf], ['+Z', 'low'], 'modül: üstteki bileşenler ada, güven düşük');
+  const dm = mating.depthMap(a, part('usb'), a.board, '-X');
+  ok(dm.depth.length === dm.nu * dm.nv && dm.h >= 0.08 && dm.h <= 0.3, 'derinlik haritası boyutu ve hücre');
+  const fin = Array.from(dm.depth).filter(Number.isFinite);
+  eq([Math.round(Math.min(...fin) * 10) / 10, Math.round(Math.max(...fin) * 10) / 10], [0, 6], 'USB ağız derinliği 6');
+  eq(mating.mapEvidence(mating.depthMap(a, part('socket'), a.board, '+Z')).pockets.length, 10, 'soket: 10 cep');
+  eq(mating.needsMate({ name: 'Crystal_HC49', edges: [] }, FAM), false, 'kristal: yön aranmaz');
+  eq(mating.needsMate({ name: 'Crystal_HC49', edges: [{ side: '-X', kind: 'near', value: 0.2 }] }, FAM), true, 'kenardaki parça');
+  eq(mating.needsMate({ name: 'J7', edges: [] }, FAM), true, 'tanımlayıcı');
+  eq(mating.needsMate({ name: 'Button_X', edges: [] }, FAM), true, 'düğme');
+  eq(mating.needsMate({ name: 'CAN1_TB3-3.5MM', edges: [] }, FAM), true, 'rol aileden');
+  const m1 = mating.mateFor(a, part('usb'), { families: FAM });
+  ok(mating.mateFor(a, part('usb'), { families: FAM }) === m1, 'mateFor önbellekten');
+  const m2 = mating.mateFor(a, part('usb'), { families: FAM, blind: true });
+  ok(m2 !== m1 && m2.role === null && m1.role === 'connector', 'ad gizli ayrı ve rolsüz');
+  eq([m1.dir, m1.source], ['-X', 'geom'], 'USB: geometri ailenin önünde');
+  const cf = mating.classifyBoard(a, { families: FAM });
+  const cb = mating.classifyBoard(a, { families: FAM, blind: true });
+  eq([...cf.keys()].sort(), [...cb.keys()].sort(), 'ad gizli kipte aynı küme');
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 3. bölüm: dokuz örnek kart
+section(3);
+const SAMPLE_IDS = ['ornek-kart', 'arduino-uno-r3', 'raspberry-pi-4b', 'esp32-devkitc', 'nucleo-64', 'pico-w', 'beaglebone-black',
+  'olimex-esp32-evb', 'jetson-nano'];
+const truth = await (await fetch('mating-truth.json', { cache: 'no-store' })).json();
+if (!has('classifyBoard')) check('3 örnek kart sayıları', false, 'classifyBoard yok');
+else {
+  for (const id of SAMPLE_IDS) {
+    try {
+      const a = await loadBoard(`../samples/${id}.step`);
+      const ev = checkBoard(id, a, truth.boards[id] || {});
+      if (id === 'beaglebone-black') {
+        const bad = [];
+        for (const n of ['P4_USB_Client', 'P6_microHDMI_connector', 'P10_microSD_slot']) {
+          const p = a.parts.find((q) => q.name === n);
+          for (const k of ['full', 'blind']) if (!p || ev[k].map.get(p.id)?.dir === '-Z') bad.push(`${n} (${k})`);
+        }
+        check('3 beaglebone-black: P4, P6, P10 tabana bakmaz', !bad.length, bad.join(', '));
+      }
+      if (id === 'jetson-nano') {
+        const t0 = performance.now();
+        mating.classifyBoard({ ...a }, { families: FAM });
+        const ms = performance.now() - t0;
+        check('3 jetson-nano: classifyBoard ≤ 300 ms', ms <= 300, `${Math.round(ms)} ms`);
+        table.push({ name: 'jetson-nano süre', detail: `${Math.round(ms)} ms` });
+      }
+    } catch (e) {
+      check(`3 ${id}: okundu`, false, e.message || String(e));
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 4. bölüm (isteğe bağlı): yerel kartlar. Adlar ve içerik yazılmaz; yalnız sayılar.
+if (qs.has('local') && has('classifyBoard')) {
+  section(4);
+  const files = (qs.get('files') || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const localTruth = await fetch('../../yerel-testler/mating-truth.local.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  check('4 yerel doğru tablosu okundu', !!localTruth, 'yerel-testler/mating-truth.local.json');
+  for (const [i, f] of files.entries()) {
+    const label = `yerel-${i + 1}`;
+    try {
+      const a = await loadBoard(`../../yerel-testler/${encodeURIComponent(f)}`);
+      if (qs.has('list')) {
+        // Doğru tabloyu yazmak için: yön aranan parçalar, yüzleri, kutuları ve kenarları (sınıflandırıcı çalıştırılmaz)
+        const r1 = (v) => Math.round(v * 10) / 10;
+        table.push({ name: `${label} kart`, detail: `${(a.board?.box ? [...a.board.box.min, ...a.board.box.max] : []).map(r1).join(', ')}` });
+        for (const p of a.parts) {
+          if (!mating.needsMate(p, FAM)) continue;
+          table.push({ name: `${label} / ${p.name}`, detail: `${p.side} | ${[...p.box.min, ...p.box.max].map(r1).join(', ')} | ${(p.edges || []).map((e) => `${e.side}${e.kind[0]}${r1(e.value)}`).join(' ')}` });
+          if (qs.get('part') && p.name.includes(qs.get('part'))) {
+            for (const mi of p.meshIdx.slice(0, 40)) {
+              const b = a.meshBoxes[mi];
+              table.push({ name: `${label} / ${p.name} / ${a.meshes[mi]?.name ?? mi}`, detail: [...b.min, ...b.max].map(r1).join(', ') });
+            }
+          }
+        }
+        continue;
+      }
+      const t0 = performance.now();
+      mating.classifyBoard({ ...a }, { families: FAM });
+      table.push({ name: `${label} süre`, detail: `${Math.round(performance.now() - t0)} ms, ${a.parts.length} parça` });
+      checkBoard(label, a, localTruth?.boards?.[f] || {}, { detail: qs.has('detail') });
+    } catch (e) {
+      check(`4 ${label}: okundu`, false, e.message || String(e));
+    }
+  }
+}
+worker.terminate();
+
+// ---------------------------------------------------------------------------------------------------------------
+const failed = results.filter((r) => !r.pass);
+document.getElementById('sum').innerHTML = failed.length
+  ? `<span class="bad">${failed.length} / ${results.length} test başarısız</span>`
+  : `<span class="ok">${results.length} testin tümü geçti</span>`;
+document.getElementById('rows').innerHTML = results.map((r) => `<tr><td class="${r.pass ? 'ok' : 'bad'}">${r.pass ? 'geçti' : 'KALDI'}</td><td>${esc(r.name)}</td><td class="muted">${esc(r.detail)}</td></tr>`).join('')
+  + table.map((t) => `<tr><td class="muted">bilgi</td><td>${esc(t.name)}</td><td class="muted">${esc(t.detail)}</td></tr>`).join('');
+const out = { total: results.length, failed: failed.length, rules: 0, failures: failed, table };
+console.log('IKRA-TEST-RESULT ' + JSON.stringify(out));
+console.log('IKRA-TEST-DONE');
+</script>
+<script>
+  window.addEventListener('error', (e) => console.log('IKRA-TEST-ERROR ' + (e.message || e.error)));
+  window.addEventListener('unhandledrejection', (e) => console.log('IKRA-TEST-ERROR ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason)));
+</script>
+</body>
+</html>

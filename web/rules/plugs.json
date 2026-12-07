@@ -1,7 +1,7 @@
 {
-  "version": 2,
-  "aciklama": "Karşı fiş gövdesi zarfları (mm), konnektör ailesine göre. Aile bileşen adından ipport.js connectorFamily ile bulunur; id aile kimliğidir. w × h: fiş gövdesinin duvardan geçen kesiti; len: fiş + gerilme giderici boyu (fiş bölgesi); cable_d: kablo dış çapı (rakor sıkma aralığı). Ön yüz duvarın 1,5 mm'den fazla içinde kaldığında açıklık fiş gövdesine göre açılır (plugEnvelope). Aile tanınmazsa genel yedek: kesit + kenar başına pad, len ve cable_d generic satırından.",
-  "note": "v: true → zarf (w × h) varsayımdır (V), kaynağı doğrulanmadı. len ve cable_d microSD dışında bütün ailelerde varsayımdır (V). Erişim (fişin kavranabileceği en büyük ön yüz derinliği) = len − grip_min; grip_min parmakla kavrama payı, varsayım (V).",
+  "version": 3,
+  "aciklama": "Karşı fiş gövdesi zarfları (mm), konnektör ailesine göre. Aile bileşen adından ipport.js connectorFamily ile bulunur; id aile kimliğidir. w × h: fiş gövdesinin duvardan geçen kesiti; len: fiş + gerilme giderici boyu (fiş bölgesi); cable_d: kablo dış çapı (rakor sıkma aralığı). Ön yüz duvarın 1,5 mm'den fazla içinde kaldığında açıklık fiş gövdesine göre açılır (plugEnvelope). Aile tanınmazsa genel yedek: kesit + kenar başına pad, len ve cable_d generic satırından. Sürüm 3 (V2.18): karta dik takılan fişlerin satırları (dupont, idc, ffc, wtb); aile connectorFamily dış fiş ailesi vermediğinde rules/mating.json plug alanından gelir. Kapak ve taban açıklığı ile üst fiş bölgesi bunları kullanır (ipport.js faceEnvelope): pitch satırında kesit max(1, round(L / pitch)) × pitch ve max(1, round(S / pitch)) × pitch, artı kenar başına pad; w ve t satırında w × t (şerit); yalnız pad satırında parça kesiti + kenar başına pad. cable: wire (tel; kablo payı 5 mm, V) ya da ribbon (şerit; kablo payı bükme yarıçapı 10 × t).",
+  "note": "v: true → zarf (w × h) varsayımdır (V), kaynağı doğrulanmadı. len ve cable_d microSD dışında bütün ailelerde varsayımdır (V). Erişim (fişin kavranabileceği en büyük ön yüz derinliği) = len − grip_min; grip_min parmakla kavrama payı, varsayım (V). Sürüm 3 satırlarında v: true olanların kesit dışı değerleri (len, pad, t) varsayımdır.",
   "grip_min": 10,
   "generic": { "pad": 2, "len": 30, "cable_d": 5 },
   "types": [
@@ -114,6 +114,45 @@
       "cable_d": null,
       "v": false,
       "source": "SD Association: microSD kart 11 × 15 × 1 mm"
+    },
+    {
+      "id": "dupont",
+      "label": "2,54 mm jumper (kıvırma) gövdesi, pin başlığı ve soket",
+      "pitch": 2.54,
+      "len": 14,
+      "cable": "wire",
+      "v": true,
+      "source": "[POLOLU-HOUSING] Pololu 0,1\" (2,54 mm) kıvırma konnektör gövdesi: kesit satır sayısı × 2,54 mm; boy ≈ 14 mm varsayım (V)"
+    },
+    {
+      "id": "idc",
+      "label": "2,54 mm şerit kablo IDC soketi, kutulu başlık",
+      "pitch": 2.54,
+      "pad": 1.5,
+      "len": 9.5,
+      "cable": "ribbon",
+      "t": 1.0,
+      "v": true,
+      "source": "Kesit pin ızgarası + kenar başına 1,5 mm, boy 9,5 mm ve şerit kalınlığı 1,0 mm varsayım (V); bir üretici çiziminden doğrulanacak"
+    },
+    {
+      "id": "ffc",
+      "label": "FFC/FPC şerit kablo",
+      "w": 16.0,
+      "t": 0.3,
+      "len": 0,
+      "cable": "ribbon",
+      "v": true,
+      "source": "[RPI-CAM-CABLE] Raspberry Pi RP-008146-DS-1 standart kamera kablosu: en 16,0 mm; kalınlık 0,3 mm varsayım (V); bükme yarıçapı 10 × kalınlık [FLIR-BEND]"
+    },
+    {
+      "id": "wtb",
+      "label": "Tel-kart konnektörü (JST, Molex), adı yön söylemeyen",
+      "pad": 1.0,
+      "len": 10,
+      "cable": "wire",
+      "v": true,
+      "source": "Kesit parça kesiti + kenar başına 1,0 mm, boy 10 mm varsayım (V)"
     }
   ]
 }

@@ -28,6 +28,7 @@ export const isRfName = (name) => RF_SUBSTR.test(name) || RF_FAMILY.test(name) |
   String(name).toLowerCase().split(/[^a-z0-9]+/).some((t) => RF_TOKENS.has(t));
 
 import { detectPorts, isConnectorName, isPortName, manualPort, partWallGap, PORT_SIDES } from './ports.js';
+import { compileFamilies, mateFor, applyUserMate, needsMate, mateLabel, dirLabel } from './mating.js';
 import { planPanel, panelData, FACE_LABEL, holeText } from './panel.js';
 import { planMount } from './mount.js';
 import { planEdgeHold, holdSpreadCheck } from './edgehold.js';
@@ -36,7 +37,8 @@ import { toleranceOf, lidGap, adjustScrewRow, pocketAf, compHole, tolAt } from '
 import { recessM } from './screw-shapes.js';
 import { grooveInnerPerimeter, selectOring, selectOringMaterial, oringMaxStretch, oringRing } from './oring.js';
 import { pickLength, plugEnvelope, plugAdjust, roofOpening, panelTypeFor, SEAL_PATH_LABEL, planCovers, coverRects, coverFasteners, coverBody,
-  usageOf, defaultUsage, powerPartId, connectorFamily, USAGE_PATH, USAGE_LABEL, glandSizes, glandNote, plugZoneDepth, GLAND_GAP, PLUG_BEND } from './ipport.js';
+  usageOf, defaultUsage, powerPartId, connectorFamily, USAGE_PATH, USAGE_LABEL, glandSizes, glandNote, plugZoneDepth, GLAND_GAP, PLUG_BEND,
+  faceEnvelope, faceZoneDepth, FACE_USAGES } from './ipport.js';
 import { OPPOSITE_SIDE, slideFree } from './insertpath.js';
 import { clampPitchMax, lidModulus, planEdgeSpots, thermalRise, areaForRise } from './ipcalc.js';
 import { runDesignLoop } from './dfm/loop.js';
@@ -689,6 +691,69 @@ export function computeDesign(analysis, rules, params, options = {}) {
   // büyümeden önce kullanılabilir. Senaryo (options.usageAll) yalnız port adlı (ports.js isPortName: arayüz türü adı, iç ara
   // bağlantı değil) ya da aileli portlara uygulanır.
   const portOverrides = options.portOverrides || new Map();
+  // --- Takma yönü (V2.18, mating.js; spec §8.1–8.4): fişin, kartın ya da parmağın geldiği yön. options.mating (rules/
+  // mating.json) yoksa yön sistemi kapalıdır: mates boş, portlar bugünkü gibi (testlerde karşılaştırma tabanı, tablo
+  // yüklenemezse güvenli yedek). Yön analiz başına önbellekten okunur; kullanıcının seçtiği yön (options.mateOverrides:
+  // Map(partId → yön)) her hesapta eklenir. Duvar portu yalnız takma yönündeki duvarda kalır (aşağıda, portlar) ---
+  const mateFams = options.mating && typeof options.mating === 'object' ? compileFamilies(options.mating) : null;
+  const mateOv = options.mateOverrides instanceof Map ? options.mateOverrides : new Map();
+  const partById = new Map((analysis.parts || []).map((q) => [String(q.id), q]));
+  const userMateDir = (pid) => (mateOv.has(pid) ? mateOv.get(pid) : mateOv.get(String(pid)) ?? mateOv.get(Number(pid)));
+  const mateMemo = new Map();
+  const mateOfPart = (pt) => {
+    if (!mateFams || !pt || pt.isBoard) return null;
+    const k = String(pt.id);
+    if (!mateMemo.has(k)) {
+      const m = mateFor(analysis, pt, { families: mateFams });
+      const u = userMateDir(pt.id);
+      mateMemo.set(k, u ? applyUserMate(m, u, pt, b) : m);
+    }
+    return mateMemo.get(k);
+  };
+  const mateOfId = (pid) => mateOfPart(partById.get(String(pid)));
+  // Çıktı satırı: mates öğesi, ports[i].mate ve portCandidates[i].mate aynı biçimde
+  const mateRows = new Map();
+  const mateRowOf = (pid) => {
+    const k = String(pid);
+    const m = mateOfId(pid);
+    if (!m) return null;
+    if (!mateRows.has(k)) {
+      const pt = partById.get(k);
+      mateRows.set(k, { partId: pt.id, name: pt.name, dir: m.dir, role: m.role, family: m.family, source: m.source, conf: m.conf, why: m.why,
+        alt: m.alt, conflict: !!m.conflict });
+    }
+    return mateRows.get(k);
+  };
+  // Yönü aranan parçalar (mates): adı rol, gösterge ya da aile veren, kart kenarına taşan, kullanıcının eklediği ya da
+  // yönünü seçtiği parçalar. Duvar portu olarak bulunanlar portlardan sonra eklenir (aşağıda, mates)
+  const mateWant = new Set();
+  if (mateFams) {
+    for (const q of analysis.parts) if (!q.isBoard && needsMate(q, mateFams)) mateWant.add(String(q.id));
+    for (const [k, ov] of portOverrides) if (ov?.add) mateWant.add(String(k).split('|')[0]);
+    for (const k of mateOv.keys()) mateWant.add(String(k));
+  }
+  // Kapak/taban listesindeki yüz (spec §8.4): takma yönü ±Z ise o, değilse kullanıcının eklediği yüz ('pid|±Z' add).
+  // Rolsüz, yalnız biçimden "dik" çıkan parça listelenmez; kullanıcı ekleyebilir
+  const FACE_DIRS = ['+Z', '-Z'];
+  const faceOfPart = (q, m) => {
+    const userFace = FACE_DIRS.find((fc) => portOverrides.get(`${q.id}|${fc}`)?.add) || null;
+    const face = FACE_DIRS.includes(m?.dir) ? m.dir : userFace;
+    if (!face || !(userFace === face || m?.source === 'user' || m?.role || m?.source === 'geom')) return null;
+    return face;
+  };
+  // Kapak zarfı (faceEnvelope) yalnız konnektörde: aile önce connectorFamily, yoksa mating.json plug alanı
+  const faceEnvOf = (q, m, ov) => {
+    const dx = q.box.max[0] - q.box.min[0];
+    const dy = q.box.max[1] - q.box.min[1];
+    const famId = connectorFamily(q.name) || mateFams?.find((fm) => fm.id === m?.family)?.plug || null;
+    return faceEnvelope(m?.role === 'connector' ? famId : null, Math.max(dx, dy), Math.min(dx, dy), options.plugs, ov);
+  };
+  // Kullanıcının bu duvar anahtarındaki seçimi (kullanım, açma/kapama, eski sızdırmazlık alanı, ekleme): takma yönü dışındaki
+  // kenarda da geçerlidir (eski projeler, "Açıklık ekle")
+  const userWallUse = (key) => {
+    const ov = portOverrides.get(key);
+    return !!ov && (!!ov.add || ov.enabled !== undefined || ov.usage !== undefined || ov.seal !== undefined);
+  };
   const usageCtx = { powerId: seal ? powerPartId(analysis.parts) : null, usageAll: options.usageAll ?? null };
   const portish = (name) => !!connectorFamily(name) || isPortName(name);
   // Fiş zarfının genel yedeği için konnektör sınıfı yeter (V2.11): senaryo kapsamı (portish) iç ara bağlantıyı ve türsüz
@@ -708,7 +773,15 @@ export function computeDesign(analysis, rules, params, options = {}) {
     const otherSide = powerSide && String(partId) === String(usageCtx.powerId) && String(key).split('|')[1] !== powerSide;
     return otherSide ? { ...c, powerId: null } : c;
   };
-  const portUsage = (key, name, partId) => (seal ? usageOf({ key, name, partId }, portOverrides, ctxFor(key, name, partId)) : null);
+  const rawUsage = (key, name, partId) => usageOf({ key, name, partId }, portOverrides, ctxFor(key, name, partId));
+  // Takma yönü (V2.18): takma yönü başka yüzde olan kenarın kullanımı none'dır, senaryo (usageAll) bu kenara uygulanmaz;
+  // kullanıcının bu anahtardaki seçimi geçerlidir. Böylece içeri alma, fiş bölgesi ve köşe payı doluluğu da yönü izler
+  const portUsage = (key, name, partId) => {
+    if (!seal) return null;
+    const m = mateOfId(partId);
+    if (m?.dir && m.dir !== String(key).split('|')[1] && !userWallUse(key)) return { usage: 'none', auto: true, mate: true };
+    return rawUsage(key, name, partId);
+  };
   const portPath = (key, name, partId) => { const u = portUsage(key, name, partId); return u ? USAGE_PATH[u.usage] : null; };
   // Duvara açıklık açan yollar: kapaklı ve açık (none, lid, panel ve rakorda duvar tam)
   const cutPath = (path) => path === 'cover' || path === 'open';
@@ -889,7 +962,27 @@ export function computeDesign(analysis, rules, params, options = {}) {
   }
   const floorTop = b.bottom - p.standoffHeight;
   const z0 = floorTop - floor;
-  const cavTop = b.top + above + p.topClearance;
+  // --- Üst fiş bölgesi (V2.18, spec §8.7): "İçeride fişli" (IP'de "Servis (kapak açılarak)") seçilen, kapağa takılan
+  // konnektörün fişi ve kablo payı kapağın altına sığar: kavite üstü max(bugünkü, parça üstü + fiş boyu + kablo payı).
+  // Fiş boyu ve payı kapak zarfından (faceZoneDepth: tel 5 mm, şerit 10 × kalınlık; aile bilinmezse genel satır, V).
+  // Bölge kaviteyi yükseltirse yeni üst 0,1'e yukarı yuvarlanır; yükseltmezse bugünkü değer aynen kalır (IP-PLUG-ZONE
+  // büyümesi gibi). Yalnız kapak listesine girebilen parça (yönü aranan, yüzü +Z, rolü konnektör) ---
+  const lidZones = [];
+  if (mateFams) {
+    for (const [key, ov] of portOverrides) {
+      const [pid, fc] = String(key).split('|');
+      if (fc !== '+Z' || !ov || !(seal ? ov.usage === 'service' : ov.access === 'plugged')) continue;
+      const q = partById.get(pid);
+      if (!q || q.isBoard || !q.box || !mateWant.has(pid)) continue;
+      const m = mateOfPart(q);
+      if (m?.role !== 'connector' || faceOfPart(q, m) !== '+Z') continue;
+      const zd = faceZoneDepth(faceEnvOf(q, m, ov), options.plugs, ov);
+      lidZones.push({ key: `${q.id}|+Z`, partId: q.id, name: q.name, need: q.box.max[2] + zd.len + zd.allow, len: zd.len, allow: zd.allow, v: zd.v });
+    }
+  }
+  const cavBase = b.top + above + p.topClearance;
+  const zoneTop = lidZones.reduce((mx, z) => Math.max(mx, z.need), -Infinity);
+  const cavTop = zoneTop > cavBase + 1e-9 ? ceil01(zoneTop) : cavBase;
   const zTop = cavTop + lidT;
 
   const outer = { L: cavL + 2 * wall, W: cavW + 2 * wall, H: zTop - z0, r: rOut };
@@ -1014,7 +1107,33 @@ export function computeDesign(analysis, rules, params, options = {}) {
       if (mp) { detected.push({ ...mp, manual: false, enclosedPort: true }); known.add(z.key); }
     }
   }
-  // Port eklenebilecek bileşenler: her biri için duvara en yakın kenar (kullanıcının "açıklık ekle" listesi)
+  // --- Takma yönü (V2.18, spec §8.1, §8.4): yön aranan parçalar needsMate parçaları, duvar adayları ve kullanıcının seçtikleri
+  // (ekleme, yön). Duvar portu kalır: yön belirsizse, takma yönü bu duvarsa, parça duvarı geçiyorsa (geçiş kesimi ayrıca
+  // kalır), IP'de içeri alınan parçanın kullanılan portuysa (enclosedPort) ya da kullanıcı bu anahtarda açtıysa (açma, ekleme,
+  // IP'de none dışı kullanım). Anma boşluğunda duvarı geçecek parça (pulledIn) burada yakın sayılır. Kalmayan port listeden
+  // düşer; kullanıcı seçimiyle kalan uyumsuz port mateMismatch taşır (PORT-MATE-DIR) ---
+  const mates = [];
+  if (mateFams) {
+    const want = new Set(mateWant);
+    for (const pt of detected) want.add(String(pt.partId));
+    for (const q of analysis.parts) if (!q.isBoard && want.has(String(q.id))) mates.push(mateRowOf(q.id));
+    const keepWall = (pt) => {
+      const m = mateOfId(pt.partId);
+      if (!m?.dir || m.dir === pt.side || pt.crossing || pt.enclosedPort) return true;
+      const ov = portOverrides.get(pt.key);
+      if (ov?.add || ov?.enabled === true) return true;
+      return !!seal && userWallUse(pt.key) && rawUsage(pt.key, pt.name, pt.partId).usage !== 'none';
+    };
+    for (let i = detected.length - 1; i >= 0; i--) if (!keepWall(detected[i])) detected.splice(i, 1);
+  }
+  const mateSet = new Set(mates.map((m) => String(m.partId)));
+  // Port eklenebilecek bileşenler (kullanıcının "açıklık ekle" listesi): side duvara en yakın kenar (duvar yüksekliğinde
+  // değilse null), face takma yönü (belirsizse en yakın duvar), mate yön aranan parçada takma satırı. Yön sistemi kapalıyken
+  // bugünkü liste: yalnız duvar yüksekliğindeki parçalar, yüz en yakın duvar
+  const nearestWall = (q) => {
+    const d = { '-X': q.box.min[0] - cav.min[0], '+X': cav.max[0] - q.box.max[0], '-Y': q.box.min[1] - cav.min[1], '+Y': cav.max[1] - q.box.max[1] };
+    return PORT_SIDES.reduce((a, s) => (d[s] < d[a] ? s : a));
+  };
   const portCandidates = [];
   for (const part of analysis.parts || []) {
     if (part.isBoard) continue;
@@ -1023,15 +1142,26 @@ export function computeDesign(analysis, rules, params, options = {}) {
       const g = partWallGap(analysis, part, side, cav, [floorTop, cavTop]);
       if (g && (!best || g.gap < best.gap)) best = { side, gap: g.gap };
     }
-    if (best) portCandidates.push({ partId: part.id, name: part.name, side: best.side, gap: Math.round(best.gap * 100) / 100 });
+    const gap = best ? Math.round(best.gap * 100) / 100 : null;
+    if (!mateFams) {
+      if (best) portCandidates.push({ partId: part.id, name: part.name, side: best.side, gap, face: best.side, mate: null });
+      continue;
+    }
+    if (!part.box) continue;
+    const mate = mateSet.has(String(part.id)) ? mateRowOf(part.id) : null;
+    portCandidates.push({ partId: part.id, name: part.name, side: best ? best.side : null, gap, face: mate?.dir || (best ? best.side : nearestWall(part)), mate });
   }
-  portCandidates.sort((x, y) => x.gap - y.gap);
+  portCandidates.sort((x, y) => (x.gap ?? Infinity) - (y.gap ?? Infinity));
   const ports = detected.map((pt0) => {
     const ov = portOverrides.get(pt0.key) || {};
     // IP'de kullanım (V2.11): port none dışındaki her kullanımda açıktır (açıklık, rakor, panel parçası ya da fiş bölgesi);
     // IP yoksa kullanıcının açtığı/kapattığı ya da kendiliğinden açık (geçen, çekilen, konnektör adlı, elle eklenen) port
     const pu = portUsage(pt0.key, pt0.name, pt0.partId);
     const enabled = pu ? pu.usage !== 'none' : ov.enabled ?? (pt0.crossing || pt0.pulledIn || pt0.connectorLike || !!pt0.manual || !!pt0.enclosedPort);
+    // Takma yönü (V2.18): mate takma satırı (yön sistemi kapalıysa null); mateMismatch: takma yönü başka yüzde ve port yalnız
+    // kullanıcı seçimiyle duruyor (duvarı geçmiyor, içeri alınan parçanın portu değil)
+    const mate = mateRowOf(pt0.partId);
+    const mateMismatch = !!(mate?.dir && mate.dir !== pt0.side && !pt0.crossing && !pt0.enclosedPort);
     // Takma yolu (PORT-INSERT): kart kutuya yukarıdan indirilir. İç duvar düzlemini geçen parça kapalı pencereden geçemez,
     // pencerenin üstündeki duvara çarpar; kullanıcı stil seçmediyse açıklık üstten açık çentik olur (kapaktan inen dolgu dili
     // kapatır, V2.12 notchtab.js).
@@ -1106,10 +1236,11 @@ export function computeDesign(analysis, rules, params, options = {}) {
       enabled, style, autoNotch, insertNotch, protrude, clippedBottom, a0, a1, zLo, zLoNat: g.zLoNat, zHi,
       pathTop: gw.zHi, reliefR: g.reliefR, openWidth: a1 - a0, openHeight, bridge, inner, outerPlane, recess, cornerGap, r,
       seal: sealPath, usage: pu ? pu.usage : null, usageAuto: pu ? pu.auto : null,
-      // usageDefault: kenarın varsayılan kullanımı (kullanıcı seçse de; arayüzün "· varsayılan" işareti, güç portunun kenarı dahil)
-      usageDefault: pu ? defaultUsage(pt0.name, pt0.partId, ctxFor(pt0.key, pt0.name, pt0.partId).powerId) : null,
+      // usageDefault: kenarın varsayılan kullanımı (kullanıcı seçse de; arayüzün "· varsayılan" işareti, güç portunun kenarı dahil);
+      // takma yönü dışındaki kenarda none
+      usageDefault: pu ? (mateMismatch ? 'none' : defaultUsage(pt0.name, pt0.partId, ctxFor(pt0.key, pt0.name, pt0.partId).powerId)) : null,
       cut, plugEnv, plugOpen, roof, roofFlat: ro ? ro.flat : null, zTop: zHi + roof,
-      glandThrough, glandSize: zi?.gland?.size ?? null };
+      glandThrough, glandSize: zi?.gland?.size ?? null, mate, mateMismatch };
   });
   // Açıklığı açılan portlar (açık ve cut !== false): kesimler, açıklık kuralları, panel ve sabitleme yerleşimi bunları görür
   const openPorts = ports.filter((pt) => pt.enabled && pt.cut !== false);
@@ -1205,6 +1336,119 @@ export function computeDesign(analysis, rules, params, options = {}) {
     }
   }
 
+  // --- Kapak ve taban açıklıkları (V2.18, spec §8.4–8.6, §8.13): takma yönü ±Z olan parçanın erişim açıklığı ---
+  // Listelenen: yönü ±Z olup rolü ya da geometri kanıtı olan parça; kullanıcının eklediği ('pid|±Z' add) ya da yönünü ±Z
+  // seçtiği parça (faceOfPart). Varsayılan kapalı; 'plugged' (İçeride fişli) yalnız kapaktaki konnektörde. IP'de kesimi
+  // kullanım verir (FACE_USAGES, açık yalnız 'open'; 'service' İçeride fişli'nin karşılığıdır, yalnız kapaktaki
+  // konnektörde; usageAll senaryosu bu portlara uygulanmaz). Ölçü: parçanın kart yüzündeki XY kutusu ile fiş zarfının
+  // (faceEnvOf) eksen başına büyüğü; zarf kutu ortasında, uzun kenarı kutunun uzun
+  // kenarına paralel (FFC'de uzun kenar şerit eni, gövdeden uzun değil); her yana cutout_clearance_xy + kullanıcı payı. Köşe yarıçapı min(cutR, kısa kenar / 2 − 0,05): CNC'de
+  // kapakta kapak frezesiyle, tabanda gövde frezesiyle, diğer süreçlerde 0,5 mm. Aynı plakada aralarında minBridge'den az et
+  // kalan açıklıklar birleşir (grubun dış kutusu, en küçük r; tekrarlı). Kenar eti IP'siz tasarımda plakanın dış kenarına
+  // göre ölçülür: minBridge'den inceyse ve stil kullanıcıdan gelmiyorsa açıklık en ince kenara açılır, kesim dış kenarın
+  // 1 mm ötesine uzar; "Kenara açık" en yakın kenara uzar. IP'de (karar) et kavite iç düzlemine göre ölçülür, kenara
+  // açılmaz. Kaçamayan özelliklerle çakışma kapak vidaları ve panelden önce (kapak), sabitlemeden sonra (taban) bulunur ---
+  const faceCutR = (part) => ((part === 'lid' ? lr.process : rules.process) === 'cnc' ? cncCutoutR(part === 'lid' ? toolL : toolD) : 0.5);
+  const facePorts = [];
+  if (mateFams) {
+    for (const q of analysis.parts) {
+      // Yalnız yönü aranan parçalar (mates; kullanıcının eklediği de orada): yön her parça için hesaplanmaz (büyük kartta süre)
+      if (q.isBoard || !q.box || !mateSet.has(String(q.id))) continue;
+      const m = mateOfPart(q);
+      const face = faceOfPart(q, m);
+      if (!face) continue;
+      const key = `${q.id}|${face}`;
+      const ov = portOverrides.get(key) || {};
+      const part = face === '+Z' ? 'lid' : 'base';
+      const role = m?.role || null;
+      const plugOk = face === '+Z' && role === 'connector';
+      const accessOk = (a) => a === 'open' || a === 'closed' || (a === 'plugged' && plugOk);
+      const access = accessOk(ov.access) ? ov.access : ov.add ? 'open' : 'closed';
+      const usage = seal ? (FACE_USAGES.includes(ov.usage) && (ov.usage !== 'service' || plugOk) ? ov.usage : 'none') : null;
+      const want = seal ? usage === 'open' : access === 'open';
+      const bx = q.box;
+      const dx = bx.max[0] - bx.min[0];
+      const dy = bx.max[1] - bx.min[1];
+      const longX = dx >= dy;
+      const env = faceEnvOf(q, m, ov);
+      const ex = env ? (longX ? env.w : env.h) : 0;
+      const ey = env ? (longX ? env.h : env.w) : 0;
+      const cxm = (bx.min[0] + bx.max[0]) / 2;
+      const cym = (bx.min[1] + bx.max[1]) / 2;
+      const m0 = cxy + Math.max(0, Number(ov.pad) || 0);
+      const rect = {
+        min: [Math.min(bx.min[0], cxm - ex / 2) - m0, Math.min(bx.min[1], cym - ey / 2) - m0],
+        max: [Math.max(bx.max[0], cxm + ex / 2) + m0, Math.max(bx.max[1], cym + ey / 2) + m0],
+      };
+      if (env?.id === 'ffc') {
+        // FFC şerit yarığı (karar, V2.18 doğrulaması): kilit kapak açıkken kapanır, kapaktan yalnız şerit geçer. Uzun
+        // kenarda açıklık şerit eni kadardır ve gövdeden uzun olamaz (şerit konnektörden geniş değildir); kısa kenar gövde
+        const ax = longX ? 0 : 1;
+        const half = Math.min(longX ? dx : dy, longX ? ex : ey) / 2;
+        const mid = longX ? cxm : cym;
+        rect.min[ax] = mid - half - m0;
+        rect.max[ax] = mid + half + m0;
+      }
+      const short = Math.min(rect.max[0] - rect.min[0], rect.max[1] - rect.min[1]);
+      const r = Math.max(0, Math.min(faceCutR(part), short / 2 - 0.05));
+      // top: parçanın plakaya bakan yüzü (kapakta üst, tabanda alt); stickOut: fiş gövdesinin plaka dış yüzünden çıkan
+      // kısmı (konnektör), pressDepth: düğme yüzünün plaka dış yüzüne derinliği
+      const top = part === 'lid' ? bx.max[2] : bx.min[2];
+      const stickOut = role === 'connector' && env ? (part === 'lid' ? top + env.len - zTop : env.len - (top - z0)) : null;
+      const pressDepth = role === 'button' ? (part === 'lid' ? zTop - top : top - z0) : null;
+      // Örtülme: parçanın plakaya bakan yüzünün önünde XY'de çakışan başka bir parça
+      const cover = analysis.parts.find((o) => !o.isBoard && o !== q && o.box && o.box.max[0] > bx.min[0] && o.box.min[0] < bx.max[0] &&
+        o.box.max[1] > bx.min[1] && o.box.min[1] < bx.max[1] && (part === 'lid' ? o.box.min[2] >= bx.max[2] - 0.05 : o.box.max[2] <= bx.min[2] + 0.05));
+      facePorts.push({ key, partId: q.id, name: q.name, face, part, mate: mateRowOf(q.id), role, access, usage, style: ov.style === 'edge' ? 'edge' : 'window',
+        autoEdge: false, edgeSide: null, sec: { min: [bx.min[0], bx.min[1]], max: [bx.max[0], bx.max[1]] }, env, rect, r, group: null, cut: false,
+        blocked: null, top, stickOut, pressDepth, covered: cover ? cover.name : null, want, userStyle: ov.style === 'edge' || ov.style === 'window' ? ov.style : null });
+    }
+  }
+  // Birleşme: aynı plakada aradaki et (dikdörtgenler arası uzaklık) minBridge'den azsa
+  const rectGap = (a, b) => Math.hypot(Math.max(0, a.min[0] - b.max[0], b.min[0] - a.max[0]), Math.max(0, a.min[1] - b.max[1], b.min[1] - a.max[1]));
+  const faceGroups = [];
+  for (const plate of ['lid', 'base']) {
+    const groups = facePorts.filter((fp) => fp.part === plate && fp.want)
+      .map((fp) => ({ part: plate, min: [...fp.rect.min], max: [...fp.rect.max], r: fp.r, ports: [fp] }));
+    for (let merged = true; merged;) {
+      merged = false;
+      for (let i = 0; i < groups.length && !merged; i++) {
+        for (let j = i + 1; j < groups.length && !merged; j++) {
+          if (rectGap(groups[i], groups[j]) >= minBridge - 1e-9) continue;
+          const a = groups[i];
+          const g2 = groups[j];
+          a.min = [Math.min(a.min[0], g2.min[0]), Math.min(a.min[1], g2.min[1])];
+          a.max = [Math.max(a.max[0], g2.max[0]), Math.max(a.max[1], g2.max[1])];
+          a.r = Math.min(a.r, g2.r);
+          a.ports.push(...g2.ports);
+          groups.splice(j, 1);
+          merged = true;
+        }
+      }
+    }
+    faceGroups.push(...groups);
+  }
+  // Kenar eti ve kesim kutusu (cut: kenara açıkta dış kenarın 1 mm ötesine uzar). thin: kesimden sonra ince kalan kenarlar
+  const plateLim = seal ? { min: [cav.min[0], cav.min[1]], max: [cav.max[0], cav.max[1]] }
+    : { min: [cav.min[0] - wall, cav.min[1] - wall], max: [cav.max[0] + wall, cav.max[1] + wall] };
+  faceGroups.forEach((g, gi) => {
+    const userStyle = g.ports.map((fp) => fp.userStyle).find(Boolean) || null;
+    const webs = { '-X': g.min[0] - plateLim.min[0], '+X': plateLim.max[0] - g.max[0], '-Y': g.min[1] - plateLim.min[1], '+Y': plateLim.max[1] - g.max[1] };
+    const thinAll = PORT_SIDES.filter((s) => webs[s] < minBridge - 1e-9).sort((a, b) => webs[a] - webs[b]);
+    let edge = null;
+    let autoEdge = false;
+    if (!seal && userStyle === 'edge') edge = PORT_SIDES.reduce((a, s) => (webs[s] < webs[a] ? s : a));
+    else if (!seal && !userStyle && thinAll.length) { edge = thinAll[0]; autoEdge = true; }
+    const cut = { min: [...g.min], max: [...g.max] };
+    if (edge) {
+      const k = edge[1] === 'X' ? 0 : 1;
+      if (edge[0] === '-') cut.min[k] = cav.min[k] - wall - 1;
+      else cut.max[k] = cav.max[k] + wall + 1;
+    }
+    Object.assign(g, { id: gi, webs, edge, autoEdge, userStyle, cut, thin: thinAll.filter((s) => s !== edge), blocked: null });
+    for (const fp of g.ports) Object.assign(fp, { group: gi, style: edge ? 'edge' : 'window', autoEdge, edgeSide: edge });
+  });
+
   // --- Kapak dili çubukları ---
   // Bileşen engeli: dil, altındaki en yüksek bileşenin LIP_COMPONENT_GAP üstünde biter (tüm kenar kısalır ya da kalkar).
   // Fiş yolu engeli: duvara ulaşmayan (geri çekilmiş ya da yakın) açık bir konnektörün ön yüzüyle iç duvar arasındaki koridor
@@ -1265,6 +1509,15 @@ export function computeDesign(analysis, rules, params, options = {}) {
       if (q.side !== s.side) continue;
       baseRanges = baseRanges.flatMap(([u0, u1]) => (q.a + bossHalf <= u0 || q.a - bossHalf >= u1 ? [[u0, u1]]
         : [[u0, Math.min(u1, q.a - bossHalf)], [Math.max(u0, q.a + bossHalf), u1]]));
+    }
+    // V2.18: kapak açıklığının (kesim kutusu dil şeridine giriyorsa) önünde dil hep bölünür: açıklık ± LIP_COMPONENT_GAP;
+    // CNC'de boşluk en az kapak frezesi çapı. Çakışmadan açılmayacak açıklık da böler (çakışma vidalardan sonra bulunur)
+    for (const g of faceGroups) {
+      if (g.part !== 'lid' || !(g.cut.max[nx] > s.min[nx] && g.cut.min[nx] < s.max[nx])) continue;
+      const grow = Math.max(0, (gapMin - (g.cut.max[ax] - g.cut.min[ax] + 2 * LIP_COMPONENT_GAP)) / 2);
+      const a0 = g.cut.min[ax] - LIP_COMPONENT_GAP - grow;
+      const a1 = g.cut.max[ax] + LIP_COMPONENT_GAP + grow;
+      baseRanges = baseRanges.flatMap(([u0, u1]) => (a1 <= u0 || a0 >= u1 ? [[u0, u1]] : [[u0, Math.min(u1, a0)], [Math.max(u0, a1), u1]]));
     }
     baseRanges = baseRanges.filter(([u0, u1]) => u1 - u0 >= LIP_MIN_LENGTH - 1e-9);
     if (!baseRanges.length) continue;
@@ -2503,6 +2756,41 @@ export function computeDesign(analysis, rules, params, options = {}) {
   const coveredKeys = new Set(covers.flatMap((cv) => cv.ports));
   const wallPorts = [...openPorts.filter((pt) => !coveredKeys.has(pt.key)), ...coverRects(covers)];
 
+  // --- Kapak ve taban açıklığının kaçamayan özelliklerle çakışması (V2.18, spec §8.6): açıklık + minBridge bir özelliğe XY'de
+  // değerse açıklık açılmaz (PORT-LID-WEB hata). Kapakta: vida (deliğin, başın, havşanın, yastığın ve oturduğu boss'un en
+  // büyüğü), vida borusu (montaj deliğine bağlı, karar), köşe ve kenar boss'u (duvara bağlayan blok dahil), çentik dolgu
+  // dili. Tabanda (sabitlemeden sonra): standoff, taban montaj vidası, DIN klipsi ve ayak. Önce bulunan özellik yazılır ---
+  const featureHit = (g, feats) => {
+    const r = { min: [g.cut.min[0] - minBridge, g.cut.min[1] - minBridge], max: [g.cut.max[0] + minBridge, g.cut.max[1] + minBridge] };
+    return feats.find((ft) => (ft.box ? overlaps2D(ft.box, r, 0) : distToBoxXY(r, ft.x, ft.y) < ft.r - 1e-9)) || null;
+  };
+  const sameXY = (a, b) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
+  const lidFeats = [];
+  for (const h of lidHoles) {
+    const sc = screws.find((q) => q.lid && sameXY(q, h));
+    const boss = cornerBosses.find((c) => sameXY(c, h));
+    const d = Math.max(h.holeD || 0, sc?.head_d || 0, h.counterbore?.d || 0, h.countersink?.dTop || 0, h.pad?.od || 0, boss?.od || 0);
+    lidFeats.push({ x: h.x, y: h.y, r: d / 2, kind: 'screw', by: boss?.edge ? 'kenar vidası' : 'köşe vidası' });
+  }
+  for (const t of lidTubes) {
+    const sc = screws.find((q) => q.lid && sameXY(q, t));
+    const d = Math.max(t.od || 0, sc?.head_d || 0, t.counterbore?.d || 0, t.countersink?.dTop || 0);
+    lidFeats.push({ x: t.x, y: t.y, r: d / 2, kind: 'tube', by: 'kapak vidası borusu' });
+  }
+  for (const c of cornerBosses) {
+    lidFeats.push({ x: c.x, y: c.y, r: c.od / 2, kind: 'boss', by: c.edge ? 'kenar boss\'u' : 'köşe boss\'u' });
+    if (c.block) lidFeats.push({ box: c.block, kind: 'boss', by: c.edge ? 'kenar boss\'u' : 'köşe boss\'u' });
+  }
+  for (const t of notchTabs) lidFeats.push({ box: t, kind: 'tab', by: `${t.name} çentik dolgu dili` });
+  for (const g of faceGroups) {
+    if (g.part !== 'lid') continue;
+    const ft = featureHit(g, lidFeats);
+    g.blocked = ft ? { by: ft.by, kind: ft.kind } : null;
+  }
+  // Açılan kapak açıklıkları: panel elemanı, ışık borusu, kart baskısı ve geçme kolu bunlardan kaçar
+  const lidOpenings = faceGroups.filter((g) => g.part === 'lid' && !g.blocked)
+    .map((g) => ({ min: [...g.cut.min], max: [...g.cut.max], name: `${g.ports.map((fp) => fp.name).join(' + ')} kapak açıklığı` }));
+
   // --- Panel elemanları (Toolbox Paket D): RF konnektör, rakor, basınç dengeleme, ışık borusu, ayak, özel delik ---
   // Anten adlı parçalar önce (panel RF konnektörü yayın noktasına, yani antene yakın konur; radyo yongası da RF sayılır)
   const rfAll = analysis.parts.filter((pt) => !pt.isBoard && isRfName(pt.name)).sort((a, b) => isAntennaName(b.name) - isAntennaName(a.name));
@@ -2540,7 +2828,7 @@ export function computeDesign(analysis, rules, params, options = {}) {
   const panel = planPanel({
     specs: [...autoPanel, ...(options.panelParts || [])], types: options.toolbox?.panel || [], analysis, rules, p, cav, center, wall, floorTop, cavTop, zTop, z0,
     lidT, rIn, rOut, outer, fit, lipT, lipBars, standoffs, lidTubes, cornerBosses, lidHoles, screws, ports: wallPorts, groove, seal,
-    obstacles, boardObstacles, boardTop: b.top, tol, lidTol, sideRoom,
+    obstacles, boardObstacles, boardTop: b.top, tol, lidTol, sideRoom, lidOpenings,
     rfParts: rfAll.filter((pt) => !portIds.has(pt.id)).length ? rfAll.filter((pt) => !portIds.has(pt.id)) : rfAll,
   });
   bom.push(...panel.bom);
@@ -2563,6 +2851,31 @@ export function computeDesign(analysis, rules, params, options = {}) {
     addPart({ qty: 2, kind: 'screw', standard: dn.method === 'self_tap' ? '' : 'ISO 7045', name: dn.method === 'self_tap' ? 'Plastik için diş açan vida' : 'Yıldız başlı silindir vida', size: dn.method === 'self_tap' ? 'Ø3' : 'M3', length: dn.len, material: screwMat?.tag || '', spec: 'içeriden, + pul', where, at: at(mount.floorHoles[0]) });
     if (dn.method === 'insert') addPart({ qty: 2, kind: 'insert', standard: '', name: 'Isıyla gömülen insert', size: 'M3', spec: `delik Ø${f(dn.holeD)}`, where: 'DIN klipsi', at: [mount.floorHoles[1].x, mount.floorHoles[1].y, z0 - 1], part: 'clip' });
   }
+  // Taban açıklığı çakışmaları (V2.18, sabitlemeden sonra): standoff (aralayıcıda altıgenin köşe ölçüsü; alttaki havşa ve
+  // somun cebi dahil), taban montaj vidası (Ø + 6 mm; edgehold.js ile aynı iz), DIN klipsi (klips dış kutusu) ve ayak
+  const baseFeats = [];
+  for (const s of standoffs) {
+    const d = Math.max(s.insert?.kind === 'standoff' ? s.insert.sw * 1.155 : s.od || 0, s.bottomCountersink?.dTop || 0, s.nutPocket?.s ? s.nutPocket.s * 1.155 : 0);
+    baseFeats.push({ x: s.x, y: s.y, r: d / 2, kind: 'standoff', by: 'standoff' });
+  }
+  for (const h of mount.floorHoles || []) baseFeats.push({ x: h.x, y: h.y, r: (h.d + 6) / 2, kind: 'hole', by: 'taban montaj vidası' });
+  if (mount.din) {
+    const dn = mount.din;
+    const vs = (dn.profile || []).map((q) => q[0]);
+    const pts = [-1, 1].flatMap((su) => [Math.min(...vs), Math.max(...vs)].map((v) => (dn.axis === 0 ? [dn.center[0] + su * dn.L / 2, dn.center[1] + v] : [dn.center[0] - v, dn.center[1] + su * dn.L / 2])));
+    baseFeats.push({ box: { min: [Math.min(...pts.map((q) => q[0])), Math.min(...pts.map((q) => q[1]))], max: [Math.max(...pts.map((q) => q[0])), Math.max(...pts.map((q) => q[1]))] }, kind: 'din', by: 'DIN klipsi' });
+  }
+  for (const it of panel.items) if (it.kind === 'foot') for (const q of it.positions || []) baseFeats.push({ x: q.x, y: q.y, r: (it.pd?.d || 10) / 2, kind: 'foot', by: 'lastik ayak' });
+  for (const g of faceGroups) {
+    if (g.part !== 'base') continue;
+    const ft = featureHit(g, baseFeats);
+    g.blocked = ft ? { by: ft.by, kind: ft.kind } : null;
+  }
+  // Açılan taban açıklığı kart alt desteğine engeldir (destek taban plakasından yükselir)
+  const baseOpenObs = faceGroups.filter((g) => g.part === 'base' && !g.blocked).map((g) => ({
+    box: { min: [g.cut.min[0], g.cut.min[1], z0 - 1], max: [g.cut.max[0], g.cut.max[1], floorTop + 0.01] }, name: `${g.ports.map((fp) => fp.name).join(' + ')} taban açıklığı` }));
+  // Kesim durumu: istenen ve kaçamayan özelliğe değmeyen açıklık açılır
+  for (const g of faceGroups) for (const fp of g.ports) { fp.cut = !g.blocked; fp.blocked = g.blocked; }
 
   // --- Kart kenarı tutucu: montaj deliği yoksa (ya da istenirse) alt destek + kapak baskısı ---
   const lidItems = [];
@@ -2570,11 +2883,13 @@ export function computeDesign(analysis, rules, params, options = {}) {
     if (it.face === 'lid' && Number.isFinite(it.x) && it.E) lidItems.push({ box: { min: [it.x - it.E / 2, it.y - it.E / 2, cavTop - (it.pd?.inner || 5)], max: [it.x + it.E / 2, it.y + it.E / 2, cavTop] }, name: it.title });
     for (const q of it.positions || []) if (it.kind === 'lightpipe' && Number.isFinite(q.top)) lidItems.push({ box: { min: [q.x - 2, q.y - 2, q.top], max: [q.x + 2, q.y + 2, cavTop] }, name: 'ışık borusu' });
   }
+  // V2.18: açılan kapak açıklığı kart baskısına ve geçme koluna engeldir (kapak plakası orada yok)
+  for (const o of lidOpenings) lidItems.push({ box: { min: [o.min[0], o.min[1], cavTop - 0.5], max: [o.max[0], o.max[1], zTop + 1] }, name: o.name });
   // Köşe boss'u–duvar içbükey radyüsü (GEO-CORNER-CONCAVE) duvar boyunca kavite köşesinden bu kadar uzanır (kapak dili ucu
   // lipEnd ile aynı bağıntı): kart kenarı tutucunun destek ve baskıları bu bölgeye konmaz
   const cornerReach = cplan ? cplan.Rb + Math.sqrt(Math.max(0, (RbRoot + concaveR) ** 2 - (cplan.Rb - concaveR) ** 2)) : 0;
   const edge = planEdgeHold({
-    mode: options.edgeHold, hasHoles: usedHoles.length > 0, b, cav, floorTop, cavTop, rIn, fit, clr, obstacles, standoffs, cornerBosses,
+    mode: options.edgeHold, hasHoles: usedHoles.length > 0, b, cav, floorTop, cavTop, rIn, fit, clr, obstacles: [...obstacles, ...baseOpenObs], standoffs, cornerBosses,
     cornerReach, lidTubes, lidHoles, floorHoles: mount.floorHoles, lidItems, rules,
   });
 
@@ -3109,6 +3424,113 @@ export function computeDesign(analysis, rules, params, options = {}) {
   // Çentiğin üstünü ne kapatır (V2.12): dolgu dili eklendiyse o, eklenmediyse (kalan boşluk < TAB_MIN) yalnız kapak
   const tabbed = new Set(notchTabs.map((t) => t.key));
   const capText = (pt) => (tabbed.has(pt.key) ? 'açıklığın üstünü kapaktan inen dolgu dili kapatır' : 'kapak üstünü kapatır');
+  // PORT-MATE-DIR (V2.18, spec §8.12): kullanıcı seçimiyle açık kalan (ör. eski proje), takma yönü başka yüzde olan duvar
+  // portu. Düzeltme portFace "pid|kenar|yüz": bu kenarın açıklığını kapatır, takma yönündeki yüzü açar. Üstten takılan
+  // konnektörde açıklık yalnız kablo çıkışı içinse fiş kapağın altında kalabilir: faceAccess "pid|+Z|plugged". Fiş bölgesi
+  // ayrılmış parçada (lidZones: içeride fişli, IP'de servis) duvar açıklığı kablo çıkışıdır, uyarı çıkmaz
+  const zoned = new Set(lidZones.map((z) => String(z.partId)));
+  for (const pt of ports) {
+    if (!pt.enabled || !pt.mateMismatch || zoned.has(String(pt.partId))) continue;
+    const face = pt.mate.dir;
+    const plugIn = face === '+Z' && pt.mate.role === 'connector';
+    const faceFix = { key: 'portFace', value: `${pt.key}|${face}`,
+      label: face === '+Z' ? 'Kapaktan aç' : face === '-Z' ? 'Tabandan aç' : `${dirLabel(face)} duvarına taşı` };
+    const fixes = [faceFix, plugIn ? { key: 'faceAccess', value: `${pt.partId}|+Z|plugged`, label: 'İçeride fişli' } : null].filter(Boolean);
+    const from = face === '+Z' ? 'üstten (kapaktan)' : face === '-Z' ? 'alttan (tabandan)' : `${dirLabel(face)} duvarından`;
+    add('warn', `${pt.name}: takma yönü ${dirLabel(face)} (${mateLabel(pt.mate)}); fiş ${from} takılır, ${pt.side} duvarındaki açıklıktan girmez.` +
+      (plugIn ? ' Açıklık yalnız kablo çıkışı içinse fiş ve kablo payı kapağın altında kalabilir: İçeride fişli.' : ''),
+      faceFix, { partId: pt.partId }, 'PORT-MATE-DIR', fixes.length > 1 ? { fixes } : null);
+  }
+  // PORT-MATE-GUESS (V2.18, bilgi, tek bulgu): duvar listesinde yönü tahmin (düşük güven) ya da ad ile geometri çelişkili parçalar
+  {
+    const seen = new Set();
+    const guess = ports.filter((pt) => pt.mate?.dir && (pt.mate.conf === 'low' || pt.mate.conflict) && !seen.has(pt.partId) && seen.add(pt.partId));
+    if (guess.length) {
+      const items = guess.map((pt) => `${pt.name} (${mateLabel(pt.mate)}${pt.mate.conflict ? '; ad ile geometri çelişiyor, ad seçildi' : ''})`);
+      add('info', `Takma yönü tahmin edildi: ${items.join('; ')}. Yön satırdan doğrulanmalı; yanlışsa açıklık yanlış yüze açılır.`,
+        { key: 'portEdit', value: guess[0].key, label: 'Yönü doğrula', field: 'mate' }, { partId: guess[0].partId }, 'PORT-MATE-GUESS');
+    }
+  }
+  // Kapak ve taban açıklıkları (V2.18, spec §8.5–8.8, §8.12). PORT-LID-OPEN tek bilgi bulgusu: açılanlar, birleşenler, kenara
+  // açılanlar ve önü başka parçayla örtülenler. PORT-LID-WEB: kaçamayan özellikle çakışma hata (açıklık açılmadı); kesimden
+  // sonra ince kalan kenar eti uyarı (IP'siz düzeltme "Kenara aç", faceStyle "pid|yüz|edge"). PORT-LID-REACH: açık konnektörde
+  // fiş gövdesi plaka dış yüzünden grip_min'den az çıkıyorsa uyarı. PORT-LID-PRESS: açık düğmenin yüzü plaka dış yüzünün
+  // 1 mm'den (V) derinindeyse bilgi
+  {
+    const plateTxt = (part) => (part === 'lid' ? 'kapak' : 'taban');
+    const opened = faceGroups.filter((g) => !g.blocked);
+    if (opened.length) {
+      const items = opened.map((g) => `${g.ports.map((fp) => fp.name).join(' + ')} (${plateTxt(g.part)}, ` +
+        `${g.edge ? `${g.edge} kenarına açık` : `${f(g.cut.max[0] - g.cut.min[0])} × ${f(g.cut.max[1] - g.cut.min[1])} mm`}${g.ports.length > 1 ? ', birleşik' : ''})`);
+      const covered = opened.flatMap((g) => g.ports).filter((fp) => fp.covered);
+      const merged = opened.filter((g) => g.ports.length > 1).length;
+      const edged = opened.filter((g) => g.edge).length;
+      add('info', `Kapak ve taban açıklıkları fiş ölçüsü ve ${f(cxy)} mm boşlukla açıldı: ${items.join('; ')}.` +
+        (merged ? ` ${merged} açıklıkta aradaki et ${f(minBridge)} mm'den ince kaldığı için açıklıklar birleşti.` : '') +
+        (edged ? ` ${edged} açıklık kenar eti ${f(minBridge)} mm'den ince kaldığı için kenara açık.` : '') +
+        (covered.length ? ` Önü başka parçayla örtülü: ${covered.map((fp) => `${fp.name} (${fp.covered})`).join(', ')}.` : ''),
+        null, { partId: opened[0].ports[0].partId }, 'PORT-LID-OPEN');
+    }
+    for (const g of faceGroups) {
+      const names = g.ports.map((fp) => fp.name).join(' + ');
+      const fp0 = g.ports[0];
+      if (g.blocked) {
+        add('error', `${names}: ${plateTxt(g.part)} açıklığı ${g.blocked.by} ile çakışıyor; arada en az ${f(minBridge)} mm et kalmalı. Açıklık açılmadı: küçültülmeli, kenara açılmalı ya da kapalı bırakılmalı.`,
+          { key: 'faceAccess', value: `${fp0.partId}|${fp0.face}|closed`, label: 'Kapalı bırak' }, { partId: fp0.partId }, 'PORT-LID-WEB', { part: g.part });
+        continue;
+      }
+      if (g.thin.length) {
+        const s = g.thin[0];
+        const web = Math.max(0, g.webs[s]);
+        add('warn', `${names}: ${plateTxt(g.part)} açıklığı ile ${s} ${seal ? 'kavite iç yüzü' : 'kenarı'} arasında ${f(web)} mm et kalıyor; en az ${f(minBridge)} mm gerekir.` +
+          (seal ? ' IP\'de açıklık kenara açılmaz: açıklık içeri alınmalı ya da kapalı bırakılmalı.' : ' Açıklık kenara açık yapılmalı.'),
+          seal ? null : { key: 'faceStyle', value: `${fp0.partId}|${fp0.face}|edge`, label: 'Kenara aç' }, { partId: fp0.partId }, 'PORT-LID-WEB',
+          { measured: num(web), limit: num(minBridge), op: '>=', unit: 'mm', part: g.part });
+      }
+    }
+    const grip = Number.isFinite(options.plugs?.grip_min) ? options.plugs.grip_min : 10;
+    for (const fp of facePorts) {
+      if (!fp.cut) continue;
+      const plate = plateTxt(fp.part);
+      if (fp.role === 'connector' && fp.stickOut !== null && fp.stickOut < grip - 1e-9) {
+        const fix = fp.face === '+Z' ? { key: 'faceAccess', value: `${fp.partId}|+Z|plugged`, label: 'İçeride fişli' } : null;
+        add('warn', `${fp.name}: fiş gövdesi ${plate} dış yüzünden ${fp.stickOut >= 0 ? `${f(fp.stickOut)} mm çıkıyor` : `${f(-fp.stickOut)} mm içeride kalıyor`}; ` +
+          `parmakla çekmek için en az ${f(grip)} mm çıkmalı (fiş boyu ${f(fp.env.len)} mm${fp.env.v ? ', varsayım' : ''}). Kullanılacak fişin boyu girilmeli` +
+          `${fix ? ' ya da fiş kapağın altında kalmalı (İçeride fişli)' : ''}.`,
+          fix, { partId: fp.partId }, 'PORT-LID-REACH', { measured: num(fp.stickOut), limit: num(grip), op: '>=', unit: 'mm', part: fp.part });
+      }
+      if (fp.role === 'button' && fp.pressDepth !== null && fp.pressDepth > 1 + 1e-9) {
+        add('info', `${fp.name}: düğme yüzü ${plate} dış yüzünün ${f(fp.pressDepth)} mm altında; parmakla basılamaz. İnce bir çubukla basılır (sıfırlama deliği gibi) ya da basma pimi gerekir.`,
+          null, { partId: fp.partId }, 'PORT-LID-PRESS', { measured: num(fp.pressDepth), limit: 1, op: '<=', unit: 'mm', part: fp.part });
+      }
+    }
+    // PORT-LID-ZONE (bilgi, tek bulgu): içeride fişli (IP'de servis) konnektörlerin fiş bölgesi; ölçü kavitenin yükselişi
+    // (bölge yer bulduysa 0). En derin bölge önce
+    if (lidZones.length) {
+      const zs = [...lidZones].sort((a, b) => b.need - a.need || String(a.key).localeCompare(String(b.key)));
+      const rise = Math.max(0, cavTop - cavBase);
+      const why = zs.map((z) => `${z.name}: parça üstünden fiş ${f(z.len)} mm + kablo payı ${f(z.allow)} mm${z.v ? ' (varsayım)' : ''}`);
+      add('info', (rise > 1e-9
+        ? `Kapak altı fiş bölgesi: kavite üstü ${f(rise)} mm yükseldi; içeride fişli konnektörün fişi ve kablosu kapağın altına sığar. `
+        : 'Kapak altı fiş bölgesi: içeride fişli konnektörün fişi ve kablosu kapağın altına zaten sığıyor. ') + `${why.join('; ')}.`,
+        null, { partId: zs[0].partId }, 'PORT-LID-ZONE', { measured: num(rise), unit: 'mm' });
+    }
+    // CNC-CUTOUT-TOOL (V2.18): kapak ve taban açıklığı da parmak frezeyle (üstten, plakadan boydan boya) açılır; frezeden
+    // dar açıklık o frezeyle açılamaz ve modeldeki köşe yarıçapı açıklığa sığacak kadar küçülür (yan duvardaki kuralın
+    // aynısı). Kapakta kapak frezesi, tabanda gövde frezesi; kenara açık açıklıkta kısa kenar yarığın enidir
+    for (const g of opened) {
+      if ((g.part === 'lid' ? lr.process : rules.process) !== 'cnc') continue;
+      const tool = g.part === 'lid' ? toolL : toolD;
+      const w = g.cut.max[0] - g.cut.min[0];
+      const h = g.cut.max[1] - g.cut.min[1];
+      const minDim = Math.min(w, h);
+      if (!(g.r < tool / 2 - 1e-6 || minDim < tool - 1e-6)) continue;
+      const sug = stdCutterAtMost((2 * g.r) / 1.3);
+      add('warn', `${g.ports.map((fp) => fp.name).join(' + ')}: ${plateTxt(g.part)} açıklığı ${f(w)} × ${f(h)} mm, Ø${f(tool)} freze için dar: bu açıklık o frezeyle açılamaz, köşeler en az R${f(tool / 2)} kalır (modelde R${f(g.r)}). ` +
+        `${sug ? `Açıklık en fazla Ø${f(sug)} mm ayrı bir frezeyle işlenmeli ya da açıklık büyütülmeli` : 'Açıklık Ø1 mm\'den küçük frezeye kalıyor; büyütülmeli'}.`,
+        null, { partId: g.ports[0].partId }, 'CNC-CUTOUT-TOOL', { measured: num(minDim), limit: num(tool), op: '>=', unit: 'mm', part: g.part });
+    }
+  }
   for (const pt of ports) {
     const focus = { partId: pt.partId };
     if (!pt.enabled) {
@@ -3557,15 +3979,39 @@ export function computeDesign(analysis, rules, params, options = {}) {
       add('error', `${pt.name} (${pt.side}): açıklık açık bırakıldı, sızdırmaz değil; ${seal.label} için vidalı kapak, panel parçası ya da kablo rakoru seçilmeli.`,
         sealFixes[0], { partId: pt.partId }, 'IP-PORT-SEAL', sealFixes.length > 1 ? { fixes: sealFixes } : null);
     }
+    // Kapak ve taban açıklığı (V2.18, spec §8.9): "Açık" kesim açar ama IP ile bağdaşmaz. Kapaktaki konnektörün düzeltmesi
+    // Servis (kapak açılarak; fiş bölgesi), diğerlerinin Kullanılmıyor. Dışarıdan servis kapağı bu sürümde yok (takip)
+    for (const fp of facePorts) {
+      if (fp.usage !== 'open') continue;
+      const svc = fp.face === '+Z' && fp.role === 'connector';
+      const fixes = [svc ? { key: 'portUsage', value: `${fp.key}|service`, label: USAGE_LABEL.service } : null,
+        { key: 'portUsage', value: `${fp.key}|none`, label: USAGE_LABEL.none }].filter(Boolean);
+      const why = fp.part === 'lid'
+        ? 'kapak açıklığından düşey damla (IPX1) doğrudan kartın üstüne düşer, toz koruması (IP5X/6X) da bozulur'
+        : 'taban açıklığından toz (IP5X/6X) ve sıçrayan su doğrudan kartın altına girer';
+      add('error', `${fp.name} (${fp.part === 'lid' ? 'kapak' : 'taban'}): açıklık açık bırakıldı, sızdırmaz değil; ${why}. ` +
+        `${seal.label} için ${svc ? 'fiş kapak açılarak takılmalı (Servis) ya da ' : ''}açıklık kapalı kalmalı.`,
+        fixes[0], { partId: fp.partId }, 'IP-PORT-SEAL', fixes.length > 1 ? { fixes } : null);
+    }
     // IP-PORT-USAGE (bilgi, tek bulgu): her IP portunun kullanımı (varsayılan mı) ve porta dönüşmemiş konnektör ailesi
     // parçalarının duvara en yakın kenarındaki kullanımı (ör. içeri alınan, kullanılmayan USB-C)
     {
       const line = (name, side, u) => `${name} (${side}): ${USAGE_LABEL[u.usage] || u.usage}${u.auto ? ' · varsayılan' : ''}`;
       const lines = ipPorts.map((pt) => line(pt.name, pt.side, { usage: pt.usage, auto: pt.usageAuto }));
       const inPorts = new Set(ports.map((pt) => pt.partId));
+      const faceOf = new Map(facePorts.map((fp) => [String(fp.partId), fp]));
       for (const c of portCandidates) {
         if (inPorts.has(c.partId) || !connectorFamily(c.name)) continue;
-        lines.push(line(c.name, c.side, portUsage(`${c.partId}|${c.side}`, c.name, c.partId)));
+        // Kapak ya da taban listesindeki parça: yüzü ve yüz kullanımı (spec §8.9)
+        const fp = faceOf.get(String(c.partId));
+        if (fp) {
+          lines.push(line(c.name, fp.part === 'lid' ? 'kapak' : 'taban', { usage: fp.usage, auto: !portOverrides.get(fp.key)?.usage }));
+          continue;
+        }
+        // Takma yönü bir duvarsa o kenar (V2.18), değilse duvara en yakın kenar; duvar yüksekliğinde olmayan parça yok
+        const s = PORT_SIDES.includes(c.face) ? c.face : c.side;
+        if (!s) continue;
+        lines.push(line(c.name, s, portUsage(`${c.partId}|${s}`, c.name, c.partId)));
       }
       if (lines.length) {
         add('info', `Port kullanımı (${seal.label}; duvara yalnız kullanılan bağlantılar açılır): ${lines.join('; ')}.`, null, null, 'IP-PORT-USAGE');
@@ -3812,6 +4258,9 @@ export function computeDesign(analysis, rules, params, options = {}) {
       lipEnd,
       lidHoles,
       cutouts,
+      // Kapak ve taban açıklıkları (V2.18): açılan gruplar; part 'lid' | 'base', min/max XY kesim kutusu (kenara açıkta dış
+      // kenarın 1 mm ötesine), r köşe yarıçapı, keys grubun port anahtarları, edge açıldığı kenar ya da null
+      faceCuts: faceGroups.filter((g) => !g.blocked).map((g) => ({ part: g.part, min: [...g.cut.min], max: [...g.cut.max], r: g.r, keys: g.ports.map((fp) => fp.key), edge: g.edge })),
       groove: grooveGeom,
       // Panel delikleri ve port kapaklarının gövde delikleri (insert ya da kılavuz)
       panelHoles: [...(panel.holes || []), ...coverPlan.holes],
@@ -3858,6 +4307,15 @@ export function computeDesign(analysis, rules, params, options = {}) {
     } : null,
     ports,
     portCandidates,
+    // mates (V2.18): yön aranan parçaların takma satırları { partId, name, dir, role, family, source, conf, why, alt, conflict };
+    // yön sistemi kapalıysa boş
+    mates,
+    // facePorts (V2.18): kapak (+Z) ve taban (−Z) açıklık satırları { key, partId, name, face, part, mate, role, access, usage,
+    // style, autoEdge, edgeSide, sec, env, rect, r, group, cut, blocked, top, stickOut, pressDepth, covered }
+    facePorts: facePorts.map(({ want, userStyle, ...fp }) => fp),
+    // lidZones (V2.18): içeride fişli (IP'de servis) kapak konnektörlerinin fiş bölgesi { key, partId, name, need (kavite
+    // üstünün en az z'si), len, allow, v }; cavTop bunların en büyüğünden aşağı olamaz
+    lidZones,
     lipBars,
     notchTabs,
     lipRemoved,

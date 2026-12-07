@@ -116,8 +116,10 @@ export function planPanel(ctx) {
   const {
     specs = [], types = [], analysis, rules, p, cav, center, wall, floorTop, cavTop, zTop, z0, lidT, rIn, rOut, outer, fit, lipT,
     lipBars = [], standoffs = [], lidTubes = [], cornerBosses = [], lidHoles = [], screws = [], ports = [], groove, seal,
-    obstacles = [], boardObstacles = [], rfParts = [], boardTop, tol = null, lidTol = null, sideRoom = {},
+    obstacles = [], boardObstacles = [], rfParts = [], boardTop, tol = null, lidTol = null, sideRoom = {}, lidOpenings = [],
   } = ctx;
+  // Kapak açıklıkları (V2.18, design.js; { min: [x, y], max: [x, y], name }): kapaktaki eleman ve ışık borusu bunlardan kaçar
+  const openingAt = (x0, y0, x1, y1, g = GAP) => lidOpenings.find((o) => x0 < o.max[0] + g && x1 > o.min[0] - g && y0 < o.max[1] + g && y1 > o.min[1] - g) || null;
   const out = { items: [], holes: [], spots: [], visuals: [], bom: [], parts: [], checks: [], hasRf: false };
   // Yapılandırılmış malzeme listesi satırı (design.js parts biçimi)
   const part = (pd, o, face, at, onLid) => ({
@@ -245,6 +247,12 @@ export function planPanel(ctx) {
       const col = cylBox(x, y, pd.hole.d, top + 0.3, cavTop);
       const hits = solids.filter((s) => !s.lip && !s.board && s.name !== led.name && hit(col, s.box, 0.2) && s.box.max[2] > top + 0.3);
       if (hits.length) issues.push({ level: 'error', text: `${led.name} üstündeki boru yolu ${names(hits)} ile kesişiyor`, focus: { partId: led.id } });
+      // LED kapak açıklığının altındaysa (V2.18) ışığı açıklıktan görünür: boru ve delik gerekmez
+      const lo = openingAt(x - rh, y - rh, x + rh, y + rh);
+      if (lo) {
+        issues.push({ level: 'info', text: `${led.name} ${lo.name} altında kalıyor; ışığı açıklıktan görünür, boru deliği açılmadı`, focus: { partId: led.id } });
+        continue;
+      }
       const disc = lidDiscs.find((q) => Math.hypot(q.x - x, q.y - y) < q.r + pd.hole.d / 2 + GAP);
       if (disc) issues.push({ level: 'error', text: `${led.name} üstündeki delik ${disc.name} ile çakışıyor`, focus: { partId: led.id } });
       if (L / pd.d > 10) issues.push({ level: 'info', text: `${led.name}: boru ${f(L)} mm, çapın ${f(L / pd.d)} katı; ışık kaybı artar (Ø5 ya da LED'e yakın kapak önerilir)` });
@@ -325,6 +333,8 @@ export function planPanel(ctx) {
     for (const q of lidDiscs) {
       if (Math.hypot(q.x - x, q.y - y) < q.r + pd.eo / 2 + GAP) { iss.push({ code: 'overlap', level: 'error', text: `${q.name} ile çakışıyor` }); break; }
     }
+    const lo = openingAt(x - Math.max(E, pd.eo) / 2, y - Math.max(E, pd.eo) / 2, x + Math.max(E, pd.eo) / 2, y + Math.max(E, pd.eo) / 2);
+    if (lo) iss.push({ code: 'overlap', level: 'error', text: `${lo.name} ile çakışıyor` });
     for (const q of placed.filter((z) => z.face === 'lid')) {
       if (Math.hypot(q.x - x, q.y - y) < q.r + pd.eo / 2 + GAP) { iss.push({ code: 'overlap', level: 'error', text: `${q.name} ile çakışıyor` }); break; }
     }

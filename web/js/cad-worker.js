@@ -57,6 +57,16 @@ function roundedSlab(L, W, r, cx, cy, z, h) {
 }
 
 /**
+ * Kapak ya da taban açıklığı (V2.18, design.js geometry.faceCuts { part, min, max, r }): plakayı z0…z1 boyunca kesen,
+ * köşesi r ile yuvarlatılmış dikdörtgen prizma; r < 0,01 ise köşesiz kutu. Açıklık yüzünde çıkma açısı yoktur; kapak
+ * delikleri gibi düz kesilir (spec §8.10). Kenara açık açıklıkta dikdörtgen dış kenarın 1 mm ötesine uzanır.
+ */
+function faceCutShape(c, z0, z1) {
+  if (!(c.r >= 0.01)) return makeBox([c.min[0], c.min[1], z0], [c.max[0], c.max[1], z1]);
+  return roundedSlab(c.max[0] - c.min[0], c.max[1] - c.min[1], c.r, (c.min[0] + c.max[0]) / 2, (c.min[1] + c.max[1]) / 2, z0, z1 - z0);
+}
+
+/**
  * Duvarı boydan boya kesen açıklık prizması.
  * c: { axis (0:X duvarı, 1:Y duvarı), along, a0, a1 (duvar boyunca), z0, z1, n0, n1 (duvar kalınlığı yönü), r }
  * replicad düzlemleri: 'YZ' → yerel x=Y, y=Z, normal +X;  'ZX' → yerel x=Z, y=X, normal +Y
@@ -349,6 +359,8 @@ function legacyBase(g) {
   }
   // Tabandan içten vidalı montaj delikleri
   for (const mh of g.mountHoles || []) base = base.cut(makeCylinder(mh.d / 2, g.floor + 1, [mh.x, mh.y, g.z0 - 0.5], up));
+  // Taban açıklıkları (V2.18): alttan takılan parçaya erişim; tabanı boydan boya
+  for (const c of (g.faceCuts || []).filter((x) => x.part === 'base')) base = base.cut(faceCutShape(c, g.z0 - 0.5, g.z0 + g.floor + 0.5));
   // Panel elemanları: lamba (yerel et inceltme) ve D/yuvarlak delikler
   for (const sp of (g.panelSpots || []).filter((x) => x.part === 'base')) {
     const dir = [0, 0, 0];
@@ -405,6 +417,8 @@ function legacyLid(g, outline = g.outer) {
   // Panel elemanları kapakta: rakor / basınç elemanı / özel delik, ışık borusu delikleri ve iç lamba
   for (const sp of (g.panelSpots || []).filter((x) => x.part === 'lid')) lid = lid.cut(makeCylinder(sp.r, sp.len, sp.p, up));
   for (const h of (g.panelHoles || []).filter((x) => x.part === 'lid')) lid = lid.cut(panelHoleShape(h));
+  // Kapak açıklıkları (V2.18): üstten takılan konnektöre ve basılan düğmeye erişim; kapak plakasını boydan boya
+  for (const c of (g.faceCuts || []).filter((x) => x.part === 'lid')) lid = lid.cut(faceCutShape(c, g.cavTop - 0.5, g.zTop + 0.5));
   return lid;
 }
 
@@ -1604,6 +1618,8 @@ function buildBaseTreated(g, T, rep, st) {
       return panelHoleShape({ ...h, p, len: h.len + ext });
     });
   }
+  // Taban açıklıkları (V2.18): alttan takılan parçaya erişim; düz kesim, çıkma açısı yok
+  for (const c of (g.faceCuts || []).filter((x) => x.part === 'base')) plainTool('face.base', 'taban açıklığı', () => faceCutShape(c, g.z0 - 0.5, floorTop + 0.5));
   // IP conta kanalı: dip radyüsü (Parker), kenar kırma, enjeksiyonda yan yüz açısı; orta çizgi duvarla birlikte kayar
   if (g.groove) {
     const gr = g.groove;
@@ -1835,6 +1851,8 @@ function buildLidTreated(g, T, rep, st) {
   });
   for (const sp of (g.panelSpots || []).filter((x) => x.part === 'lid')) plainTool('panel.spot', 'panel lambası', () => makeCylinder(sp.r, sp.len, sp.p, up));
   for (const h of (g.panelHoles || []).filter((x) => x.part === 'lid')) plainTool('panel.hole', 'panel deliği', () => panelHoleShape(h));
+  // Kapak açıklıkları (V2.18): düz kesim, çıkma açısı yok
+  for (const c of (g.faceCuts || []).filter((x) => x.part === 'lid')) plainTool('face.lid', 'kapak açıklığı', () => faceCutShape(c, g.cavTop - 0.5, g.zTop + 0.5));
   lid = applyBatch(rep, P, 'cut', lid, cuts);
   return lid;
 }

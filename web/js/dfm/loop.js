@@ -185,9 +185,12 @@ function optionsKey(o) {
     heatW: o.heatW ?? null,
     // RF geçirgen kapak önerisi (V2.11, RF-METAL-BODY düzeltmesi)
     rfLid: o.rfLid?.id ?? null,
+    // Takma yönü (V2.18): kullanıcının seçtiği yönler (parça → yön); aile tablosu (mating) aşağıda nesne kimliğiyle
+    mateOverrides: o.mateOverrides instanceof Map && o.mateOverrides.size ? [...o.mateOverrides.entries()] : null,
   };
   const tb = o.toolbox || {};
-  const big = [idOf(o.fasteners), ...['types', 'inserts', 'washers', 'nuts', 'standoffs', 'panel', 'materials'].map((k) => listKey(tb[k])), idOf(tb.model), idOf(o.orings), idOf(o.plugs)].join('|');
+  const big = [idOf(o.fasteners), ...['types', 'inserts', 'washers', 'nuts', 'standoffs', 'panel', 'materials'].map((k) => listKey(tb[k])), idOf(tb.model), idOf(o.orings), idOf(o.plugs),
+    idOf(o.mating)].join('|');
   const key = `${JSON.stringify(small)}|${big}`;
   optKeyCache.set(o, key);
   return key;

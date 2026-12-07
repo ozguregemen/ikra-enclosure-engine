@@ -33,7 +33,8 @@ import { ctrlCat, worstOf, DEFAULT_MATERIAL, stepStatus, PROCESS_CARDS, envCards
 import { fixList, canShowFinding, buildChecklist } from './checklist.js';
 import { zipStore, safeStem } from './zip.js';
 import { sealRingOf } from './oring.js';
-import { panelTypeFor, USAGES, USAGE_LABEL, usageChoices, plugEnvelope } from './ipport.js';
+import { panelTypeFor, USAGES, USAGE_LABEL, usageChoices, plugEnvelope, FACE_USAGES } from './ipport.js';
+import { MATE_DIRS, dirLabel, mateLabel, partSide } from './mating.js';
 
 const $ = (sel) => document.querySelector(sel);
 const nf2 = new Intl.NumberFormat('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -48,6 +49,13 @@ const fx = (v) => uminus(nfx.format(Math.round(v * 100) / 100 || 0));
 const REBUILD_MS = 500; // düzenlemeden sonra katı model yeniden oluşturma gecikmesi
 const COMMIT_MS = 700; // yazarken değerin uygulanması için bekleme
 const HISTORY_MAX = 50;
+// Port yüzleri (V2.18): yan duvarlar, kapak (+Z) ve taban (−Z); kapak/taban açıklığının IP'siz erişimi ve IP'deki karşılığı
+const WALL_SIDES = ['-X', '+X', '-Y', '+Y'];
+const FACE_SIDES = ['+Z', '-Z'];
+const FACE_ACCESS = ['closed', 'plugged', 'open'];
+const FACE_ACCESS_USAGE = { closed: 'none', plugged: 'service', open: 'open' };
+const FACE_ROLE_TXT = { connector: 'konnektör', button: 'düğme', card: 'kart yuvası', internal: 'iç bağlantı' };
+const PORT_ADD_MAX = 400; // "Açıklık ekle" listesindeki en çok parça (kalabalık kartta seçim listesi hafif kalsın)
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -222,8 +230,10 @@ export function createDesignUI({ viewer, ui }) {
     cornerSpec: null, // köşe kapak vidaları (null: PCB vidasıyla aynı tip, boyut otomatik)
     snapSpec: { release: 'releasable', count: 'auto' }, // geçmeli kapak: kanca tipi ve sayısı (snap.js)
     selectedHoles: new Set(),
-    portOverrides: new Map(), // "partId|kenar" → { enabled, style, add (elle eklenen), pad, plugW, plugH, plugDu, plugDz }
+    portOverrides: new Map(), // "partId|kenar" → { enabled, style, add (elle eklenen), pad, plugW, plugH, plugDu, plugDz }; kapak ve taban "partId|±Z" → { access, style, usage, add, pad, plug… } (V2.18)
+    mateOverrides: new Map(), // V2.18 takma yönü seçimi: partId → yön ('+Z', '-Z', '-X', '+X', '-Y', '+Y')
     portEdit: new Set(), // düzeltme alanları açık port satırları (yalnızca arayüz)
+    portGroupOpen: new Map(), // V2.18 port listesinde kapak ve taban öbeğinin açık/kapalı seçimi: lid | base → bool (yalnızca arayüz)
     sealingIndex: null,
     sealing: 'none',
     drawingId: null,
@@ -290,6 +300,8 @@ export function createDesignUI({ viewer, ui }) {
     if (state.oringIndex === undefined) state.oringIndex = await getJson('rules/orings.json', '').catch(() => null);
     // Fiş zarfı tablosu yüklenemezse IP kapaklı portlarda zarf bilinmez ve Kontrol bunu bildirir (PORT-PLUG)
     if (state.plugIndex === undefined) state.plugIndex = await getJson('rules/plugs.json', '').catch(() => null);
+    // Takma yönü aile tablosu (V2.18): yüklenemezse yön sistemi kapalı kalır, portlar V2.17 kuralıyla açılır
+    if (state.mating === undefined) state.mating = await getJson('rules/mating.json', '').catch(() => null);
     await loadToolbox();
     // Görünüm yalnızca görseldir: tablo yüklenemezse sessizce tema rengine dönülür
     if (state.appearance === undefined) state.appearance = await getJson('rules/appearance.json', '').catch(() => null);
@@ -816,6 +828,7 @@ export function createDesignUI({ viewer, ui }) {
   });
 
   const sealingLevel = () => (state.sealingIndex?.levels || []).find((l) => l.id === state.sealing) || null;
+  const sealOn = () => !!state.sealing && state.sealing !== 'none';
   const designOptions = () => ({
     fasteners: state.fasteners,
     lidMode: state.lidMode,
@@ -827,6 +840,8 @@ export function createDesignUI({ viewer, ui }) {
     sealing: sealingLevel(),
     orings: state.oringIndex || null,
     plugs: state.plugIndex || null,
+    mating: state.mating || null,
+    mateOverrides: state.mateOverrides,
     tempMax: state.req?.tempMax ?? null,
     heatW: state.req?.heatW ?? null,
     toolbox: { types: toolboxTypes(), inserts: insertTypes(), washers: washerTypes(), nuts: nutTypes(), standoffs: standoffTypes(), panel: panelTypes(), materials: state.fmaterials?.materials || [], model: state.fmaterials?.model || null },
@@ -1305,6 +1320,59 @@ export function createDesignUI({ viewer, ui }) {
       update();
       return true;
     }
+    if (key === 'portFace') {
+      // Takma yönündeki yüz (PORT-MATE-DIR, V2.18): "pid|kenar|yüz". Kenardaki açma seçimi (ekleme, açma, kullanım) silinir;
+      // duvarı geçen parçanın geçiş kesimi kalır. ±Z yüzü açılır (IP'de kullanım açık); yan yüzde o duvara açıklık eklenir ve
+      // IP kullanımı taşınır
+      const [pid, side, face] = String(value).split('|');
+      if (!pid || !WALL_SIDES.includes(side) || !MATE_DIRS.includes(face) || face === side) return false;
+      const wallKey = `${pid}|${side}`;
+      const was = state.portOverrides.get(wallKey) || {};
+      const next = new Map(state.portOverrides);
+      const wov = { ...was };
+      for (const k of ['add', 'enabled', 'usage', 'seal']) delete wov[k];
+      if (Object.keys(wov).length) next.set(wallKey, wov); else next.delete(wallKey);
+      const fkey = `${pid}|${face}`;
+      const fov = { ...(next.get(fkey) || {}) };
+      if (FACE_SIDES.includes(face)) {
+        if (!(state.design?.facePorts || []).some((fp) => fp.key === fkey)) fov.add = true;
+        fov.access = 'open';
+        if (sealOn()) fov.usage = 'open';
+      } else {
+        if (!(state.design?.ports || []).some((p) => p.key === fkey)) fov.add = true;
+        fov.enabled = true;
+        if (sealOn() && USAGES.includes(was.usage)) fov.usage = was.usage;
+      }
+      next.set(fkey, fov);
+      state.actionLabel = faceMoveText('face', wallKey, face);
+      state.portOverrides = next;
+      if (FACE_SIDES.includes(face)) state.portGroupOpen.set(face === '+Z' ? 'lid' : 'base', true);
+      update();
+      return true;
+    }
+    if (key === 'faceAccess' || key === 'faceStyle') {
+      // Kapak/taban açıklığı (V2.18): faceAccess "pid|yüz|durum" (closed, plugged, open; IP'de kullanım karşılığı), faceStyle
+      // "pid|yüz|stil" (edge: kenara açık, window: pencere)
+      const [pid, face, v] = String(value).split('|');
+      if (!pid || !FACE_SIDES.includes(face)) return false;
+      if (key === 'faceAccess') {
+        if (!FACE_ACCESS.includes(v) || (v === 'plugged' && face !== '+Z')) return false;
+        setFaceAccess(`${pid}|${face}`, v);
+      } else {
+        if (v !== 'edge' && v !== 'window') return false;
+        setPortOverride(`${pid}|${face}`, (ov) => { ov.style = v; }, v === 'edge' ? 'Kenara açık' : 'Pencere açıklık');
+      }
+      return true;
+    }
+    if (key === 'mateDir') {
+      // Takma yönü seçimi (V2.18): "pid|yön"; boş yön seçimi siler (bulunan yön)
+      const s = String(value);
+      const at = s.indexOf('|');
+      const pid = at < 0 ? s : s.slice(0, at);
+      const dir = at < 0 ? '' : s.slice(at + 1);
+      if (!pid || (dir && !MATE_DIRS.includes(dir))) return false;
+      return setMateDir(pid, dir || null);
+    }
     if (key === 'portUsage' || key === 'portGland') {
       // Port kullanımı "partId|kenar|kullanım" ya da rakor ölçüsü "partId|kenar|M16"; port anahtarı da '|' içerdiği için
       // değer son '|'den sonradır. Kullanım seçilince eski yol (seal) ve açık/kapalı (enabled) alanı silinir
@@ -1537,7 +1605,7 @@ export function createDesignUI({ viewer, ui }) {
   /** Arama kararının okunur adı */
   function describeMove(m) {
     const v = m.value;
-    const portName = (key) => (state.design?.ports || []).find((p) => p.key === key)?.name || key;
+    const portName = (key) => portNameOf(key);
     switch (m.key) {
       case 'holeOff': {
         const i = Number(v);
@@ -1570,6 +1638,10 @@ export function createDesignUI({ viewer, ui }) {
         return `${portName(`${pid}|${side}`)}: ${st === 'notch' ? 'çentik açıklık' : st === 'window' ? 'pencere açıklık' : st}`;
       }
       case 'portEnable': { const [pid, side] = String(v).split('|'); return `${portName(`${pid}|${side}`)}: açıklık açıldı`; }
+      case 'portFace': { const [pid, side, face] = String(v).split('|'); return faceMoveText('face', `${pid}|${side}`, face); }
+      case 'faceAccess': { const [pid, face, a] = String(v).split('|'); return faceMoveText('access', `${pid}|${face}`, a); }
+      case 'faceStyle': { const [pid, face, st] = String(v).split('|'); return faceMoveText('style', `${pid}|${face}`, st); }
+      case 'mateDir': { const s = String(v); const at = s.indexOf('|'); return faceMoveText('mate', at < 0 ? s : s.slice(0, at), at < 0 ? '' : s.slice(at + 1)); }
       case 'portPlug': return `${portName(String(v))}: açıklık fiş zarfına göre büyütüldü`;
       case 'portEnclose': return `${(state.analysis?.parts || []).find((q) => String(q.id) === String(v))?.name || v}: kutunun içine alındı`;
       case 'insertRoom': { const [side, mm] = String(v).split('|'); return `${side} duvarı kaydırma payı için ${fx(Number(mm))} mm uzatıldı`; }
@@ -1794,7 +1866,7 @@ export function createDesignUI({ viewer, ui }) {
     const al = p.side[1] === 'X' ? 'Y' : 'X';
     const needHole = p.seal === 'panel' && !panelTypeFor(p.name, 'panel');
     const zone = (state.design?.plugZones || []).find((z) => z.key === p.key) || null;
-    const fields = [];
+    const fields = p.mate ? [mateSelectHtml(p.partId, p.mate)] : [];
     if (zone) {
       const secW = p.sec.a1 - p.sec.a0;
       const secH = p.sec.z1 - p.sec.z0;
@@ -1844,17 +1916,97 @@ export function createDesignUI({ viewer, ui }) {
           </div>`;
   }
 
+  /**
+   * Kapak/taban satırı (V2.18, spec §8.4, §8.9, §8.11). IP'siz: erişim Kapalı / İçeride fişli (yalnız üstteki konnektör) /
+   * Kapaktan (Tabandan) aç; açıkken stil Pencere / Kenara açık. IP'de: kullanım Kullanılmıyor / Servis (yalnız üstteki
+   * konnektör) / Açık. Ayarla: takma yönü, ek pay ve konnektörde fiş ölçüsü
+   */
+  function facePortRow(fp, i, faceCuts, lidZones) {
+    const ip = fp.usage != null;
+    const lid = fp.part === 'lid';
+    const plate = lid ? 'kapak' : 'taban';
+    const open = state.portEdit.has(fp.key);
+    const ov = state.portOverrides.get(fp.key) || {};
+    const conn = fp.role === 'connector';
+    const plugOk = fp.face === '+Z' && conn;
+    const isOpen = ip ? fp.usage === 'open' : fp.access === 'open';
+    const plugged = ip ? fp.usage === 'service' : fp.access === 'plugged';
+    const zone = plugged ? lidZones.find((z) => z.key === fp.key) || null : null;
+    const fc = fp.cut ? faceCuts.find((c) => (c.keys || []).includes(fp.key)) || null : null;
+    const w = fp.rect.max[0] - fp.rect.min[0];
+    const h = fp.rect.max[1] - fp.rect.min[1];
+    const size = fp.cut ? `${f2(w)} × ${f2(h)}` : plugged ? (ip ? 'servis' : 'içeride fişli') : isOpen ? 'açılmadı' : 'kapalı';
+    const accOpts = [['closed', 'Kapalı'], ...(plugOk ? [['plugged', 'İçeride fişli']] : []), ['open', lid ? 'Kapaktan aç' : 'Tabandan aç']];
+    const accessSel = `<select data-face-access="${esc(fp.key)}" aria-label="${esc(fp.name)}: ${plate} erişimi">${accOpts.map(([v, l]) =>
+      `<option value="${v}" ${fp.access === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+    const note = ip && fp.usage === 'open'
+      ? `${plate} açıklığından ${lid ? 'düşey damla doğrudan kartın üstüne düşer' : 'toz ve sıçrayan su kartın altına girer'}; kutu sızdırmaz olmaz (IP-PORT-SEAL)` : '';
+    const usageSel = !ip ? '' : `<span class="port-seal"><label for="face-usage-${i}">Kullanım<span class="vh">: ${esc(fp.name)} (${plate})</span></label>` +
+      `<select id="face-usage-${i}" data-face-usage="${esc(fp.key)}"${note ? ` aria-describedby="face-usage-note-${i}"` : ''}>${FACE_USAGES.filter((u) => u !== 'service' || plugOk).map((u) =>
+        `<option value="${u}" ${u === fp.usage ? 'selected' : ''}>${esc(USAGE_LABEL[u])}${u === 'none' ? ' · varsayılan' : ''}</option>`).join('')}</select></span>` +
+      `${note ? `<span class="port-meta" id="face-usage-note-${i}">${esc(note.charAt(0).toLocaleUpperCase('tr') + note.slice(1))}.</span>` : ''}`;
+    const styleSel = ip || !isOpen ? '' : `<span class="port-seal"><label for="face-style-${i}">Açıklık tipi<span class="vh">: ${esc(fp.name)}</span></label>` +
+      `<select id="face-style-${i}" data-face-style="${esc(fp.key)}"><option value="window" ${fp.style === 'window' ? 'selected' : ''}>Pencere</option>` +
+      `<option value="edge" ${fp.style === 'edge' ? 'selected' : ''}>Kenara açık${fp.autoEdge ? ' (kenar eti ince)' : ''}</option></select></span>`;
+    const meta = [FACE_ROLE_TXT[fp.role] || null, ov.add ? 'elle eklendi' : null,
+      fc && (fc.keys || []).length > 1 ? `birleşik açıklık (${fc.keys.length} parça)` : null,
+      fp.cut && fp.edgeSide ? `${fp.edgeSide} kenarına açık` : null,
+      fp.blocked ? `açılmadı: ${fp.blocked.by} ile çakışıyor` : null,
+      fp.cut && fp.covered ? `önü ${fp.covered} ile örtülü` : null].filter(Boolean).join(' · ');
+    let editor = '';
+    if (open) {
+      const L = Math.max(fp.sec.max[0] - fp.sec.min[0], fp.sec.max[1] - fp.sec.min[1]);
+      const S = Math.min(fp.sec.max[0] - fp.sec.min[0], fp.sec.max[1] - fp.sec.min[1]);
+      const env = fp.env;
+      const fields = [mateSelectHtml(fp.partId, fp.mate), portAdjInput(fp.key, 'pad', 'Ek pay', 'her yanda, kural boşluğuna eklenir', Number(ov.pad) || null, '0')];
+      if (conn) {
+        fields.push(portAdjInput(fp.key, 'plugW', 'Fiş uzun kenarı', `karşı fişin gövdesi, parçanın uzun kenarı boyunca; boş: ${env && env.id !== 'user' ? 'aile tablosu' : 'parça kesiti'}`, Number(ov.plugW) || null, f2(env ? env.w : L)),
+          portAdjInput(fp.key, 'plugH', 'Fiş kısa kenarı', `karşı fişin gövdesi, parçanın kısa kenarı boyunca; boş: ${env && env.id !== 'user' ? 'aile tablosu' : 'parça kesiti'}`, Number(ov.plugH) || null, f2(env ? env.h : S)),
+          portAdjInput(fp.key, 'plugLen', 'Fiş boyu', 'fiş ve kablo gerilme gidericisi, parça üstünden; içeride fişlide fiş bölgesinin derinliği; boş: aile tablosu', Number(ov.plugLen) || null, env ? f2(env.len) : zone ? f2(zone.len) : ''));
+      }
+      const pad = Number(ov.pad) > 0 ? Number(ov.pad) : 0;
+      const info = `Parça kesiti ${f2(L)} × ${f2(S)} mm${env ? ` · fiş zarfı ${f2(env.w)} × ${f2(env.h)} mm (${env.id === 'user' ? 'girilen ölçü' : `aile tablosu: ${esc(env.id)}`}${env.v ? ', varsayım' : ''})` : ''}` +
+        ` → ${isOpen ? 'açıklık' : 'açılınca açıklık'} ${f2(w)} × ${f2(h)} mm (her yanda kural boşluğu ${f2(state.rules?.cutout_clearance_xy)} mm${pad ? ` + ${f2(pad)} mm ek pay` : ''}).` +
+        `${fp.cut && conn && fp.stickOut !== null ? ` Fiş gövdesi ${plate} dış yüzünden ${fp.stickOut >= 0 ? `${f2(fp.stickOut)} mm çıkar` : `${f2(-fp.stickOut)} mm içeride kalır`}.` : ''}` +
+        `${fp.role === 'button' && fp.pressDepth !== null ? ` Düğme yüzü ${plate} dış yüzünün ${f2(fp.pressDepth)} mm altında.` : ''}` +
+        `${zone ? ` Kapak altında fiş bölgesi: parça üstünden fiş ${f2(zone.len)} mm + kablo payı ${f2(zone.allow)} mm${zone.v ? ' (varsayım)' : ''}; kavite bunun için yükselir.` : ''}`;
+      editor = `
+          <div class="port-edit" id="face-edit-${i}" role="group" aria-label="${esc(fp.name)}: ${plate} açıklığı ayarı">
+            <div class="pp-fields">${fields.join('')}</div>
+            <div class="port-edit-info small muted">${info}</div>
+            <div class="port-edit-msg small t-err" aria-live="polite"></div>
+            ${hasPortAdj(ov) ? `<div><button type="button" class="link-btn" data-port-reset="${esc(fp.key)}">Düzeltmeyi sıfırla<span class="vh">: ${esc(fp.name)}</span></button></div>` : ''}
+          </div>`;
+    }
+    return `
+        <div class="port-row face ${isOpen || plugged ? '' : 'off'}" data-part="${fp.partId}">
+          <span class="port-main"><span class="port-name" title="${esc(fp.name)}">${esc(fp.name)}</span></span>
+          <span class="port-size">${size}</span>
+          ${ip ? '' : accessSel}
+          ${ip ? usageSel : styleSel}
+          <span class="port-meta">${matePill(fp.mate)}${esc(meta)}
+            <span class="port-acts"><button type="button" class="link-btn" data-port-edit="${esc(fp.key)}" aria-expanded="${open}"${open ? ` aria-controls="face-edit-${i}"` : ''}>Ayarla<span class="vh">: ${esc(fp.name)} ${plate} açıklığı</span></button>` +
+            `${ov.add ? `<button type="button" class="link-btn" data-port-del="${esc(fp.key)}">Kaldır<span class="vh">: ${esc(fp.name)} ${plate} açıklığı</span></button>` : ''}</span></span>
+          ${editor}
+        </div>`;
+  }
+
   // Düzeltme değeri "change" ile uygulanırken liste o anda çizilmez: Sekme ile odak değişirken alanlar yeniden
   // oluşturulursa tarayıcı odağı yeni oluşan aynı alana geri götürür. Odak yerine oturunca force ile çizilir.
   let portAdjHold = false;
   function renderPorts(d, { force = false } = {}) {
     const ports = d.ports || [];
+    // Kapak ve taban portları (V2.18, spec §8.11): kendi öbeklerinde; özet kesim sayısını gösterir ("Kapak açıklığı N")
+    const faceList = d.facePorts || [];
+    const faceCuts = d.geometry?.faceCuts || [];
     // IP'de (port kullanımı var) "açık" yerine kullanılan port sayısı: none dışındaki her kullanım
     const ipList = ports.some((p) => p.usage != null);
-    $('#ports-summary').textContent = ports.length ? `${ports.filter((p) => p.enabled).length} / ${ports.length} ${ipList ? 'kullanılıyor' : 'açık'}` : 'yok';
+    const plates = [['lid', 'Kapak'], ['base', 'Taban']].filter(([pl]) => faceList.some((fp) => fp.part === pl));
+    $('#ports-summary').textContent = [ports.length ? `${ports.filter((p) => p.enabled).length} / ${ports.length} ${ipList ? 'kullanılıyor' : 'açık'}` : '',
+      ...plates.map(([pl, t]) => `${t} açıklığı ${faceCuts.filter((c) => c.part === pl).length}`)].filter(Boolean).join(' · ') || 'yok';
     // Düzeltme alanına yazılırken liste yeniden çizilmez (değer "change" ile uygulanınca force ile çizilir)
     if (!force && (portAdjHold || document.activeElement?.closest?.('#port-list input[data-port-adj]'))) return;
-    const keys = new Set(ports.map((p) => p.key));
+    const keys = new Set([...ports, ...faceList].map((p) => p.key));
     for (const k of [...state.portEdit]) if (!keys.has(k)) state.portEdit.delete(k);
     let html = ports.length
       ? ports.map((p, i) => {
@@ -1870,11 +2022,13 @@ export function createDesignUI({ viewer, ui }) {
         const noCut = p.cut === false;
         const choices = ip ? usageChoices({ name: p.name, partId: p.partId }).map((c) => ({ ...c, isDefault: c.id === p.usageDefault })) : [];
         const note = ip ? choices.find((c) => c.id === p.usage)?.note || '' : '';
-        const canEdit = !(ip && p.usage === 'none');
-        const editWhat = !noCut ? 'açıklığı' : p.usage === 'cable' ? 'rakoru' : p.usage === 'field' ? 'panel parçası' : 'fiş bölgesi';
+        // Takma yönü (V2.18) her satırın düzenleyicisinde seçilir: IP'de kullanılmayan port da yön için açılır
+        const unused = ip && p.usage === 'none';
+        const canEdit = !unused || !!p.mate;
+        const editWhat = unused ? 'takma yönü' : !noCut ? 'açıklığı' : p.usage === 'cable' ? 'rakoru' : p.usage === 'field' ? 'panel parçası' : 'fiş bölgesi';
         const editor = !open || !canEdit ? '' : noCut ? portIpEditor(p, i, ov) : `
           <div class="port-edit" id="port-edit-${i}" role="group" aria-label="${esc(p.name)}: açıklık düzeltmesi">
-            <div class="pp-fields">${PORT_ADJ_FIELDS(p).map(([k, label, sr]) => {
+            <div class="pp-fields">${p.mate ? mateSelectHtml(p.partId, p.mate) : ''}${PORT_ADJ_FIELDS(p).map(([k, label, sr]) => {
               const lenTab = k === 'plugLen' ? plugEnvelope(p.name, {}, state.plugIndex || null, p.sec.a1 - p.sec.a0, p.sec.z1 - p.sec.z0)?.len : null;
               const ph = k === 'plugW' ? f2(p.sec.a1 - p.sec.a0) : k === 'plugH' ? f2(p.sec.z1 - p.sec.z0) : k === 'plugLen' ? (lenTab ? f2(lenTab) : '') : '0';
               return portAdjInput(p.key, k, label, sr, Number(ov[k]) || null, ph);
@@ -1901,13 +2055,29 @@ export function createDesignUI({ viewer, ui }) {
             `<select id="port-usage-${i}" data-port-usage="${esc(p.key)}"${note ? ` aria-describedby="port-usage-note-${i}"` : ''}>${choices.map((c) =>
               `<option value="${c.id}" ${c.id === p.usage ? 'selected' : ''}>${esc(c.label)}${c.isDefault ? ' · varsayılan' : ''}</option>`).join('')}</select></span>` +
             `${note ? `<span class="port-meta" id="port-usage-note-${i}">${esc(note.charAt(0).toLocaleUpperCase('tr') + note.slice(1))}.</span>` : ''}` : ''}
-          <span class="port-meta"><span class="pill side">${esc(p.side)}</span>${meta}
+          <span class="port-meta"><span class="pill side">${esc(p.side)}</span>${matePill(p.mate)}${meta}
             <span class="port-acts">${canEdit ? `<button type="button" class="link-btn" data-port-edit="${esc(p.key)}" aria-expanded="${open}"${open ? ` aria-controls="port-edit-${i}"` : ''}>Ayarla<span class="vh">: ${esc(p.name)} ${editWhat}</span></button>` : ''}` +
             `${p.manual ? `<button type="button" class="link-btn" data-port-del="${esc(p.key)}">Kaldır<span class="vh">: ${esc(p.name)} açıklığı</span></button>` : ''}</span></span>
           ${editor}
         </div>`;
       }).join('')
       : '<div class="hole-empty">Duvara değen veya dayalı bileşen yok.</div>';
+    // Kapak ve taban öbekleri (V2.18, spec §8.11): öbek, içinde açık ya da içeride fişli satır yoksa kapalı başlar; kullanıcının
+    // açıp kapatması (toggle) korunur. Yan duvar satırları "Yan duvarlar" başlığı altında kalır
+    if (plates.length) {
+      const wallHtml = `<div class="port-group" role="group" aria-labelledby="pg-wall"><div class="port-group-h" id="pg-wall">Yan duvarlar` +
+        `${ports.length ? `<span class="pg-count"> · ${ports.length}</span>` : ''}</div>${html}</div>`;
+      html = wallHtml + plates.map(([pl, title]) => {
+        const rows = faceList.map((fp, i) => [fp, i]).filter(([fp]) => fp.part === pl);
+        const ipF = rows.some(([fp]) => fp.usage != null);
+        const nOpen = rows.filter(([fp]) => (ipF ? fp.usage === 'open' : fp.access === 'open')).length;
+        const nIn = rows.filter(([fp]) => (ipF ? fp.usage === 'service' : fp.access === 'plugged')).length;
+        const isOpen = state.portGroupOpen.has(pl) ? state.portGroupOpen.get(pl) : nOpen + nIn > 0;
+        const count = `${rows.length}${nOpen ? `, ${nOpen} açık` : ''}${nIn ? `, ${nIn} ${ipF ? 'servis' : 'içeride fişli'}` : ''}`;
+        return `<details class="port-group" data-group="${pl}" ${isOpen ? 'open' : ''}><summary><span class="disc-chev" aria-hidden="true"></span><span class="pg-title">${title}</span>` +
+          `<span class="pg-count"> · ${count}</span></summary><div class="port-group-body">${rows.map(([fp, i]) => facePortRow(fp, i, faceCuts, d.lidZones || [])).join('')}</div></details>`;
+      }).join('');
+    }
     // Kartın dışına taşıp kutunun içine alınan parçalar (anten kendiliğinden ya da "İçeri al" ile)
     const enc = d.enclosed || [];
     if (enc.length) {
@@ -1917,18 +2087,26 @@ export function createDesignUI({ viewer, ui }) {
         `<span class="muted small">${en.auto === 'usage' ? `IP: ${esc(USAGE_LABEL[en.usage] || en.usage)}` : en.auto ? 'anten' : 'elle'}</span>` +
         `${en.auto === 'usage' ? '' : `<button type="button" class="link-btn" data-unenclose="${en.partId}">Duvardan çıkar<span class="vh">: ${esc(en.name)}</span></button>`}</div>`).join('')}</div>`;
     }
-    // Otomatik bulunmayan bir bileşen için açıklık: bileşen ve duvar seçilir (varsayılan en yakın duvar)
-    const cands = (d.portCandidates || []).slice(0, 300);
+    // Otomatik bulunmayan bir bileşen için açıklık: bileşen ve yüz seçilir. Takma yönü açıkken (V2.18, spec §8.11) aday listesinde
+    // kartın bütün parçaları var (önce duvara yakınlar, sonra yönü aranan parçalar) ve yüz varsayılanı takma yönü; kapalıyken
+    // bugünkü gibi duvar yüksekliğindeki parçalar ve en yakın duvar
+    const mateOn = !!state.mating && Array.isArray(d.mates);
+    const candAll = d.portCandidates || [];
+    const candRank = (c) => (c.gap !== null && c.gap !== undefined ? 0 : c.mate ? 1 : 2);
+    const cands = [...candAll].map((c, k) => [c, k]).sort(([a, ka], [b, kb]) => candRank(a) - candRank(b) || ka - kb).map(([c]) => c).slice(0, PORT_ADD_MAX);
     if (cands.length) {
       const prevPart = $('#port-add-part')?.value || '';
       const prevSide = $('#port-add-side')?.value || '';
+      const faces = mateOn ? [['', 'Takma yönüne göre'], ['+Z', 'Kapak'], ...WALL_SIDES.map((s) => [s, FACE_LABEL[s]]), ['-Z', 'Taban']]
+        : [['', 'En yakın'], ...WALL_SIDES.map((s) => [s, FACE_LABEL[s]])];
+      const candText = (c) => `${c.name}${c.mate ? ` · ${mateLabel(c.mate)}` : ''}${c.side ? ` · ${c.side} ${c.gap < 0 ? 'duvardan geçiyor' : `${f2(c.gap)} mm`}` : ''}`;
       html += `<div class="port-add" role="group" aria-labelledby="port-add-lbl">
-        <span class="small muted" id="port-add-lbl">Listede olmayan bir bileşene açıklık</span>
+        <span class="small muted" id="port-add-lbl">Listede olmayan bir bileşene açıklık${candAll.length > cands.length ? ` (ilk ${cands.length} / ${candAll.length} parça)` : ''}</span>
         <div class="pp-fields">
           <label class="pp-f"><span>Bileşen</span><select id="port-add-part">${cands.map((c) =>
-            `<option value="${c.partId}" ${String(c.partId) === prevPart ? 'selected' : ''}>${esc(c.name)} · ${esc(c.side)} ${c.gap < 0 ? 'duvardan geçiyor' : `${f2(c.gap)} mm`}</option>`).join('')}</select></label>
-          <label class="pp-f"><span>Duvar</span><select id="port-add-side"><option value="">En yakın</option>${['-X', '+X', '-Y', '+Y'].map((s) =>
-            `<option value="${s}" ${s === prevSide ? 'selected' : ''}>${esc(FACE_LABEL[s])}</option>`).join('')}</select></label>
+            `<option value="${c.partId}" ${String(c.partId) === prevPart ? 'selected' : ''}>${esc(candText(c))}</option>`).join('')}</select></label>
+          <label class="pp-f"><span>${mateOn ? 'Yüz' : 'Duvar'}</span><select id="port-add-side">${faces.map(([s, l]) =>
+            `<option value="${s}" ${s === prevSide ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
           <button type="button" class="btn sm" id="port-add-btn">Açıklık ekle</button>
         </div>
       </div>`;
@@ -1950,6 +2128,60 @@ export function createDesignUI({ viewer, ui }) {
   function setPortUsage(key, usage) {
     setPortOverride(key, (ov) => { ov.usage = usage; delete ov.seal; delete ov.enabled; }, 'Port kullanımı');
   }
+  /** Port satırının adı: duvar portu, kapak/taban portu ya da analizdeki parça (anahtar "pid|yüz" ya da yalnız "pid") */
+  function portNameOf(key) {
+    const k = String(key);
+    return (state.design?.ports || []).find((p) => p.key === k)?.name || (state.design?.facePorts || []).find((fp) => fp.key === k)?.name
+      || (state.analysis?.parts || []).find((q) => String(q.id) === k.split('|')[0])?.name || k;
+  }
+  /** Kapak/taban ve takma yönü seçimlerinin geçmiş satırı (V2.18): "<ad>: kapaktan açıldı", "<ad>: takma yönü üst" … */
+  function faceMoveText(kind, key, v) {
+    const name = portNameOf(key);
+    const lid = String(key).split('|')[1] !== '-Z';
+    if (kind === 'access') return `${name}: ${v === 'plugged' ? 'içeride fişli' : v === 'open' ? (lid ? 'kapaktan açıldı' : 'tabandan açıldı') : `${lid ? 'kapak' : 'taban'} açıklığı kapatıldı`}`;
+    if (kind === 'usage') return `${name}: ${USAGE_LABEL[v] || v}`;
+    if (kind === 'style') return `${name}: ${v === 'edge' ? 'kenara açık' : 'pencere açıklık'}`;
+    if (kind === 'mate') return `${name}: takma yönü ${v ? dirLabel(v) : 'bulunan (otomatik)'}`;
+    if (kind === 'face') return `${name}: ${v === '+Z' ? 'kapaktan açıldı' : v === '-Z' ? 'tabandan açıldı' : `${dirLabel(v)} duvarına taşındı`}`;
+    return name;
+  }
+  /** Kapak/taban portunun erişimi (V2.18, spec §8.4, §8.9): IP'siz access (closed | plugged | open), IP'de kullanım karşılığı */
+  function setFaceAccess(key, access) {
+    const ip = sealOn();
+    const v = ip ? FACE_ACCESS_USAGE[access] : access;
+    setPortOverride(key, (ov) => { if (ip) ov.usage = v; else ov.access = v; }, faceMoveText(ip ? 'usage' : 'access', key, v));
+  }
+  /** Kartın üst yüzündeki parçaya −Z, alt yüzündekine +Z seçilemez: o yön montaj yüzüdür (mating.js applyUserMate de yok sayar) */
+  function mateDirAllowed(part, dir) {
+    if (!MATE_DIRS.includes(dir)) return false;
+    if (!FACE_SIDES.includes(dir) || !part?.box || !state.analysis?.board) return true;
+    return partSide(part, state.analysis.board) === (dir === '+Z' ? 'top' : 'bottom');
+  }
+  /** Takma yönü seçimi (V2.18, spec §8.11): parça → yön (projeyle saklanır); null bulunan yöne döner */
+  function setMateDir(pid, dir) {
+    const part = (state.analysis?.parts || []).find((q) => String(q.id) === String(pid));
+    if (!part || part.isBoard || (dir && !mateDirAllowed(part, dir))) return false;
+    state.mateOverrides = new Map([...state.mateOverrides].filter(([k]) => String(k) !== String(part.id)));
+    if (dir) state.mateOverrides.set(part.id, dir);
+    state.actionLabel = faceMoveText('mate', String(part.id), dir);
+    update();
+    return true;
+  }
+  /** "Takma yönü" seçimi: Bulunan (otomatik) / Üst / Alt / −X / +X / −Y / +Y; montaj yüzü devre dışı */
+  function mateSelectHtml(pid, mate) {
+    const part = (state.analysis?.parts || []).find((q) => String(q.id) === String(pid));
+    const cur = mate?.source === 'user' ? mate.dir : '';
+    const opts = [['', `Bulunan (otomatik)${mate && mate.source !== 'user' ? `: ${mateLabel(mate)}` : ''}`], ['+Z', 'Üst (kapak)'], ['-Z', 'Alt (taban)'],
+      ['-X', '−X'], ['+X', '+X'], ['-Y', '−Y'], ['+Y', '+Y']];
+    return `<label class="pp-f"><span>Takma yönü<span class="vh"> (fişin geldiği yön)</span></span><select data-mate-dir="${esc(String(pid))}">${opts.map(([v, l]) => {
+      const off = v && part && !mateDirAllowed(part, v);
+      return `<option value="${v}" ${v === cur ? 'selected' : ''} ${off ? 'disabled' : ''}>${esc(l)}${off ? ' · montaj yüzü' : ''}</option>`;
+    }).join('')}</select></label>`;
+  }
+  /** Satırdaki yön etiketi: "−X · ad", "üst · tahmin", "belirsiz"; ekran okuyucuya metin olarak okunur */
+  function matePill(m) {
+    return m ? `<span class="pill mate${!m.dir || m.conf === 'low' ? ' guess' : ''}"${m.why ? ` title="${esc(m.why)}"` : ''}><span class="vh">takma yönü: </span>${esc(mateLabel(m))}</span>` : '';
+  }
 
   /**
    * Bulgudaki "Fiş ölçüsü gir" / "Veri gir" ve kontrol listesinin port satırı: Tasarım aşaması, Port açıklıkları kartı ve
@@ -1959,15 +2191,20 @@ export function createDesignUI({ viewer, ui }) {
   function openPortEditor(key, { field = null } = {}) {
     const k = CSS.escape(String(key));
     state.portEdit.add(String(key));
+    // Kapak/taban satırı (V2.18): öbeği açılır
+    const face = String(key).split('|')[1];
+    if (FACE_SIDES.includes(face)) state.portGroupOpen.set(face === '+Z' ? 'lid' : 'base', true);
     ui.selectStage('design');
     const card = document.querySelector('#side .card[data-cat="port"]');
     const tg = card?.querySelector('.card-toggle');
     if (tg && tg.getAttribute('aria-expanded') !== 'true') tg.click();
     if (state.design) renderPorts(state.design, { force: true });
     const row = (document.querySelector(`#port-list [data-port-edit="${k}"]`) || document.querySelector(`#port-list [data-port-usage="${k}"]`))?.closest('.port-row');
-    const inp = (field === 'seal' ? row?.querySelector('select[data-port-usage]') : null)
+    // field 'seal': kullanım seçimi; 'mate': takma yönü seçimi ("Yönü doğrula")
+    const inp = (field === 'seal' ? row?.querySelector('select[data-port-usage], select[data-face-usage]') : null)
+      || (field === 'mate' ? row?.querySelector('select[data-mate-dir]') : null)
       || row?.querySelector('input[data-port-adj="plugW"], input[data-port-adj="hole-d"]')
-      || row?.querySelector('.port-edit input, .port-edit select') || row?.querySelector('select[data-port-usage]');
+      || row?.querySelector('.port-edit input, .port-edit select') || row?.querySelector('select[data-port-usage], select[data-face-usage]');
     if (inp) { inp.scrollIntoView({ block: 'nearest' }); inp.focus(); }
   }
 
@@ -2015,6 +2252,46 @@ export function createDesignUI({ viewer, ui }) {
     if (usageSel) {
       const v = usageSel.value;
       if (USAGES.includes(v)) setPortUsage(usageSel.dataset.portUsage, v);
+      return;
+    }
+    // Kapak/taban satırı (V2.18): erişim (IP'siz), açıklık tipi ve IP kullanımı
+    const faceAcc = e.target.closest('select[data-face-access]');
+    if (faceAcc) { if (FACE_ACCESS.includes(faceAcc.value)) setFaceAccess(faceAcc.dataset.faceAccess, faceAcc.value); return; }
+    const faceSty = e.target.closest('select[data-face-style]');
+    if (faceSty) {
+      const key = faceSty.dataset.faceStyle;
+      const v = faceSty.value === 'edge' ? 'edge' : 'window';
+      setPortOverride(key, (ov) => { ov.style = v; }, faceMoveText('style', key, v));
+      return;
+    }
+    const faceUse = e.target.closest('select[data-face-usage]');
+    if (faceUse) {
+      const key = faceUse.dataset.faceUsage;
+      const v = faceUse.value;
+      if (FACE_USAGES.includes(v)) setPortOverride(key, (ov) => { ov.usage = v; }, faceMoveText('usage', key, v));
+      return;
+    }
+    // Takma yönü (V2.18, spec §8.11): satır yönün öbeğine taşınır; düzenleyici açık kalır, odak aynı seçime döner (rerender).
+    // Parça seçilen yöndeki duvara yakın değilse hiçbir öbekte satırı olmaz: "Açıklık ekle"de seçili gelir
+    const mateSel = e.target.closest('select[data-mate-dir]');
+    if (mateSel) {
+      const pid = mateSel.dataset.mateDir;
+      const dir = MATE_DIRS.includes(mateSel.value) ? mateSel.value : null;
+      const had = document.activeElement === mateSel;
+      for (const f of [...WALL_SIDES, ...FACE_SIDES]) state.portEdit.add(`${pid}|${f}`);
+      if (dir === '+Z') state.portGroupOpen.set('lid', true);
+      if (dir === '-Z') state.portGroupOpen.set('base', true);
+      if (!setMateDir(pid, dir)) return;
+      if (had && !$('#port-list').contains(document.activeElement)) {
+        const m = (state.design?.mates || []).find((x) => String(x.partId) === String(pid));
+        const ps = $('#port-add-part');
+        if (ps && [...ps.options].some((o) => o.value === String(pid))) {
+          ps.value = String(pid);
+          if ($('#port-add-side')) $('#port-add-side').value = '';
+          ps.focus({ preventScroll: true });
+        }
+        ui.toast(`${portNameOf(pid)}: takma yönü ${mateLabel(m)}. Parça bu yöndeki duvara yakın olmadığı için satırı yok; açıklık gerekiyorsa "Açıklık ekle" ile eklenir.`);
+      }
       return;
     }
     const glandSel = e.target.closest('select[data-port-gland]');
@@ -2065,7 +2342,29 @@ export function createDesignUI({ viewer, ui }) {
       const pid = $('#port-add-part')?.value;
       const cand = (state.design?.portCandidates || []).find((c) => String(c.partId) === pid);
       if (!cand) return;
-      const side = $('#port-add-side')?.value || cand.side;
+      // Yüz: seçilen ya da takma yönü (yön belirsizse en yakın duvar; yön sistemi kapalıyken face en yakın duvardır)
+      const side = $('#port-add-side')?.value || cand.face || cand.side;
+      if (!side) return;
+      if (FACE_SIDES.includes(side)) {
+        // Kapak/taban yüzü (V2.18): { add: true, access: 'open' }; IP'de kullanım satırdan seçilir (varsayılan kullanılmıyor)
+        const part = (state.analysis?.parts || []).find((q) => String(q.id) === String(cand.partId));
+        if (part && !mateDirAllowed(part, side)) {
+          ui.toast(`${cand.name} kartın ${side === '-Z' ? 'üst' : 'alt'} yüzünde; ${side === '-Z' ? 'taban' : 'kapak'} yönü montaj yüzüdür, açıklık açılmaz.`);
+          return;
+        }
+        const fkey = `${cand.partId}|${side}`;
+        const plate = side === '+Z' ? 'kapak' : 'taban';
+        const exists = (state.design?.facePorts || []).some((fp) => fp.key === fkey);
+        state.portGroupOpen.set(side === '+Z' ? 'lid' : 'base', true);
+        setPortOverride(fkey, (ov) => { if (!exists) ov.add = true; ov.access = 'open'; }, faceMoveText('access', fkey, 'open'));
+        state.portEdit.add(fkey);
+        renderPorts(state.design, { force: true });
+        toastUndo(sealOn() ? `${cand.name} ${plate} listesine eklendi; IP'de kullanım satırdan seçilir.`
+          : exists ? `${cand.name} ${plate} açıklığı açıldı.` : `${cand.name} için ${plate} açıklığı eklendi.`);
+        const row = document.querySelector(`#port-list [data-port-edit="${CSS.escape(fkey)}"]`)?.closest('.port-row');
+        (row?.querySelector(sealOn() ? 'select[data-face-usage]' : 'select[data-face-access]') || row?.querySelector('[data-port-edit]'))?.focus({ preventScroll: true });
+        return;
+      }
       const key = `${cand.partId}|${side}`;
       const exists = (state.design?.ports || []).some((p) => p.key === key);
       // Otomatik bulunmuş bir port zaten varsa yalnızca açılır; yoksa elle eklenir
@@ -2088,6 +2387,11 @@ export function createDesignUI({ viewer, ui }) {
     const row = e.target.closest('.port-row, .enc-row, .kp-row');
     viewer.highlight(row ? Number(row.dataset.part) : null);
   };
+  // Kapak/taban öbeğinin açık/kapalı seçimi yeniden çizimde korunur (toggle kabarcıklanmaz: yakalama evresinde dinlenir)
+  $('#port-list').addEventListener('toggle', (e) => {
+    const g = e.target;
+    if (g?.matches?.('details.port-group[data-group]')) state.portGroupOpen.set(g.dataset.group, g.open);
+  }, true);
   $('#port-list').addEventListener('mouseover', hlRow);
   $('#port-list').addEventListener('focusin', hlRow);
   $('#port-list').addEventListener('mouseleave', () => viewer.highlight(null));
@@ -4272,6 +4576,8 @@ export function createDesignUI({ viewer, ui }) {
     state.cornerAxis = 'auto';
     state.panelParts = state.panelParts.map((sp) => ({ ...sp, u: null, v: null })); // panel elemanları korunur, konumları yeni karta göre
     state.portOverrides = new Map();
+    state.mateOverrides = new Map();
+    state.portGroupOpen = new Map();
     state.encloseOverrides = new Map();
     state.insertRoom = {};
     state.sideRoom = {};
@@ -4321,6 +4627,15 @@ export function createDesignUI({ viewer, ui }) {
         // Kaydırarak takma yolu (V2.10): gereken ve açık yol, yolu kesen
         ...(p.insert ? { protrude: p.protrude, insert: p.insert } : {}),
       })),
+      // Takma yönü ve kapak/taban açıklıkları (V2.18): yön satırları, yüz portları, kesimler ve üst fiş bölgeleri
+      mates: (d.mates || []).map((m) => ({ name: m.name, dir: m.dir, role: m.role, family: m.family, source: m.source, conf: m.conf })),
+      facePorts: (d.facePorts || []).map((fp) => ({
+        key: fp.key, name: fp.name, face: fp.face, role: fp.role, access: fp.access, usage: fp.usage, style: fp.style, autoEdge: fp.autoEdge,
+        edgeSide: fp.edgeSide, rect: fp.rect, r: fp.r, group: fp.group, cut: fp.cut, blocked: fp.blocked, stickOut: fp.stickOut,
+        pressDepth: fp.pressDepth, covered: fp.covered, env: fp.env ? fp.env.id : null,
+      })),
+      faceCuts: d.geometry?.faceCuts || [],
+      lidZones: d.lidZones || [],
       lidMode: state.lidMode,
       ...(d.snap ? {
         snap: {
@@ -4369,6 +4684,7 @@ export function createDesignUI({ viewer, ui }) {
       snapSpec: { ...state.snapSpec },
       selectedHoles: [...state.selectedHoles],
       portOverrides: [...state.portOverrides.entries()],
+      mateOverrides: [...state.mateOverrides.entries()],
       sealing: state.sealing,
       screwSpec: state.screwSpec,
       insertSpec: state.insertSpec,
@@ -4426,6 +4742,8 @@ export function createDesignUI({ viewer, ui }) {
     state.cornerSpec = s.cornerSpec ? normalizeSpec(s.cornerSpec) : null;
     state.snapSpec = normalizeSnapSpec(s.snapSpec);
     state.portOverrides = new Map(Array.isArray(s.portOverrides) ? s.portOverrides : []);
+    // Takma yönü seçimi (V2.18): eski projelerde alan yoktur → boş (bulunan yön)
+    state.mateOverrides = new Map(Array.isArray(s.mateOverrides) ? s.mateOverrides : []);
     state.sealing = (state.sealingIndex?.levels || []).some((l) => l.id === s.sealing) ? s.sealing : 'none';
     if (s.screwSpec) state.screwSpec = normalizeSpec(s.screwSpec) || state.screwSpec;
     if (s.insertSpec) state.insertSpec = { ...state.insertSpec, ...s.insertSpec };

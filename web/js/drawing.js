@@ -175,10 +175,17 @@ function balloon(out, x, y, tx, ty, label) {
   out.push(text(tx, ty + 0.85, label, 2.2, { anchor: 'middle', bold: true }));
 }
 
-function centerMark(out, x, y, r) {
-  const e = r + 1.2;
-  out.push(`<path d="M${r3(x - e)} ${r3(y)}H${r3(x + e)}M${r3(x)} ${r3(y - e)}V${r3(y + e)}" stroke="#000" stroke-width="0.13" stroke-dasharray="2 0.6 0.4 0.6"/>`);
+/** Merkez işareti: delikte r yarıçap; dikdörtgen açıklıkta r yatay, ry düşey yarı boy (çizgiler kenarın 1,2 mm ötesine) */
+function centerMark(out, x, y, r, ry = r) {
+  const ex = r + 1.2, ey = ry + 1.2;
+  out.push(`<path d="M${r3(x - ex)} ${r3(y)}H${r3(x + ex)}M${r3(x)} ${r3(y - ey)}V${r3(y + ey)}" stroke="#000" stroke-width="0.13" stroke-dasharray="2 0.6 0.4 0.6"/>`);
 }
+
+/** Tablo hücresine sığmayan metni "…" ile kısaltır (2,1 mm yazıda ortalama karakter ≈ 1,25 mm; hücrede 1,5 mm pay) */
+const fitCell = (str, w) => {
+  const n = Math.max(4, Math.floor((w - 1.5) / 1.25));
+  return str.length > n ? `${str.slice(0, n - 1)}…` : str;
+};
 
 /** Basit tablo: cols [{label, w, align}], rows: string[][] */
 function table(out, x, y, title, cols, rows) {
@@ -478,6 +485,42 @@ function edgeNotes(d, part) {
 
 const METHOD_NOTE = { insert: 'ısıl insert', tapped: 'kılavuz', self_tap: 'diş açan vida ön deliği', helicoil: 'Helicoil (STI)', nut: 'geçiş + somun cebi', standoff: 'aralayıcı geçiş deliği' };
 
+/** Kapak ve taban açıklık tablosu sütunları (iki paftada aynı biçim) */
+const FACE_OPEN_COLS = [
+  { label: 'No', w: 8 }, { label: 'X', w: 12 }, { label: 'Y', w: 12 }, { label: 'Boyut', w: 14 }, { label: 'Tip', w: 20 }, { label: 'Not', w: 26 },
+];
+
+/**
+ * Kapak ya da taban açıklıkları (geometry.faceCuts, part 'lid' | 'base'; spec 2026-12-07 §8.4, §8.13): üst görünüşte merkez
+ * işareti ve A<i> balonu, delik satırları gibi. Satır: No, merkez X ve Y (sıfır noktası gövde dış köşesi), boyut X × Y, tip
+ * (pencere ya da kenara açık) ve köşe yarıçapı, parça adları. Kenara açık kesim dış kenarın 1 mm ötesine uzanır; tabloda
+ * boyut ve merkez kapak dış kenarına kırpılır. Birleşik kesim tek satırdır (aynı ad sayıyla).
+ */
+function faceOpeningRows(out, d, part, pt, s, datum) {
+  const g = d.geometry;
+  const cuts = (g.faceCuts || []).filter((c) => c.part === part);
+  const names = new Map((d.facePorts || []).map((fp) => [fp.key, fp.name]));
+  const mid = (pt.x0 + pt.x1) / 2;
+  return cuts.map((c, i) => {
+    const lo = [Math.max(c.min[0], datum[0]), Math.max(c.min[1], datum[1])];
+    const hi = [Math.min(c.max[0], datum[0] + g.outer.L), Math.min(c.max[1], datum[1] + g.outer.W)];
+    const cx = (lo[0] + hi[0]) / 2, cy = (lo[1] + hi[1]) / 2;
+    const [px, py] = pt.toPaper([cx, cy, 0]);
+    centerMark(out, px, py, ((hi[0] - lo[0]) / 2) * s, ((hi[1] - lo[1]) / 2) * s);
+    balloon(out, px, py, px + (px < mid ? 6 : -6), py + 5, `A${i + 1}`);
+    const count = new Map();
+    for (const k of c.keys || []) { const n = names.get(k) || k; count.set(n, (count.get(n) || 0) + 1); }
+    const items = [...count].map(([n, k]) => (k > 1 ? `${n} ×${k}` : n));
+    // Sığmayan birleşik notta ilk ad kısaltılır, kalan parça sayısı "+N" olarak görünür kalır
+    const w = FACE_OPEN_COLS[5].w;
+    const full = items.join(', ');
+    const more = ` +${items.length - 1}`;
+    const note = items.length < 2 || fitCell(full, w) === full ? fitCell(full, w) : `${fitCell(items[0], w - 1.25 * more.length)}${more}`;
+    return [`A${i + 1}`, d2(cx - datum[0]), d2(cy - datum[1]), `${d1(hi[0] - lo[0])}×${d1(hi[1] - lo[1])}`,
+      `${c.edge ? 'Kenara açık' : 'Pencere'}${c.r > 0.01 ? ` R${d1(c.r)}` : ''}`, note];
+  });
+}
+
 /**
  * Gövde paftasının conta notu: kanal ölçüsü ve conta. Standart O-ring seçildiyse ölçü (iç çap × kesit), malzeme, sıkışma ve
  * iç duvara gerilme (design.js, oring.js); seçilemediyse kordon. Contasız kutuda null.
@@ -582,6 +625,9 @@ function baseSheet(ctx) {
       p.style === 'notch' ? 'Çentik' : `Pencere${p.r > 0.01 ? ` R${d1(p.r)}` : ''}`]);
   });
 
+  // Taban açıklıkları (alttan takılan konnektörler) — üst görünüşte (kapaksız, tabandaki kesim görünür) balon A<i>
+  const baseOpenRows = faceOpeningRows(out, d, 'base', pt, s, datum);
+
   // Panel elemanları — ilgili duvar görünüşünde merkez işareti + balon
   const panelRows = [];
   wallPanel.forEach((it, i) => {
@@ -611,6 +657,7 @@ function baseSheet(ctx) {
       { label: 'No', w: 8 }, { label: 'Duvar', w: 10 }, { label: 'Konum', w: 15 }, { label: 'Z', w: 10 }, { label: 'G × Y', w: 22 }, { label: 'Tip', w: 27 },
     ], portRows) + 8;
   }
+  if (baseOpenRows.length) y = table(out, colX, y, 'AÇIKLIK TABLOSU (TABAN)', FACE_OPEN_COLS, baseOpenRows) + 8;
   if (panelRows.length) {
     y = table(out, colX, y, 'PANEL DELİKLERİ', [
       { label: 'No', w: 8 }, { label: 'Duvar', w: 10 }, { label: 'Konum', w: 15 }, { label: 'Z', w: 10 }, { label: 'Delik', w: 20 }, { label: 'Parça', w: 29 },
@@ -629,6 +676,7 @@ function baseSheet(ctx) {
     n.push(`DIN ray klipsi (EN 60715 TS35, ayrı parça ${d1(mi.clipL)} × ${d1(mi.clipW)} mm, ray ${mi.axis === 0 ? 'X' : 'Y'} yönünde): kutuya içeriden 2 × M3×${mi.len}; esnek kilit dilleri ${mi.latchSide} tarafında. Klips STL/STEP ayrı indirilir.`);
   }
   if (panelRows.length) n.push('Panel delikleri (E): merkez konumu duvar boyunca sıfır noktasından, Z gövde altından; D-deliklerde düzlük üstte. Lamba, parçanın panel kalınlığı sınırı için yerel et inceltmedir.');
+  if (baseOpenRows.length) n.push('Taban açıklıkları (A): merkez X ve Y sıfır noktasından; boyut X × Y yönünde, fiş ölçüsü ve boşluk dahil.');
   if (d.snap?.count) {
     const w0 = d.snap.windows[0];
     const sf = d.snap.force;
@@ -715,11 +763,15 @@ function lidSheet(ctx) {
       { label: 'No', w: 8 }, { label: 'X', w: 12 }, { label: 'Y', w: 12 }, { label: 'Çap', w: 12 }, { label: 'Tip', w: 20 }, { label: 'Not', w: 28 },
     ], rows) + 8;
   }
+  // Kapak açıklıkları (üstten takılan konnektörler, düğmeler) — üst görünüşte balon A<i>
+  const openRows = faceOpeningRows(out, d, 'lid', pt, s, datum);
+  if (openRows.length) y = table(out, 194, y, 'AÇIKLIK TABLOSU (KAPAK)', FACE_OPEN_COLS, openRows) + 8;
   const n = [
     ...toleranceNotes(rules, dl, 'lid'),
     ...edgeNotes(d, 'lid'),
     `Kapak kalınlığı ${d1(d.params.lidT)} mm. Konumlandırma dili ${d1(d.params.lipT)} mm, gövdeye ${d2(d.params.fit)} mm boşlukla oturur.`,
     'Delik koordinatları gövde ile aynı sıfır noktasına göredir.',
+    ...(openRows.length ? ['Kapak açıklıkları (A): merkez X ve Y sıfır noktasından; boyut X × Y yönünde, fiş ölçüsü ve boşluk dahil; kenara açık açıklık kapak kenarından açılır.'] : []),
   ];
   const sunk = d.lidTubes.some((t) => t.countersink);
   // Bombeli havşa başı (ISO 7047 / ISO 7051): havşa kenarı kapakla aynı hizada, bombe f kadar yukarıda

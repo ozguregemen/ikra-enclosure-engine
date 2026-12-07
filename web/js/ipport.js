@@ -228,6 +228,71 @@ export function plugEnvelope(name, ov, plugs, secW, secH) {
     source: `genel yedek: konnektör kesiti + kenar başına ${gen.pad} mm (V)` });
 }
 
+// Kapak ve taban açıklığı kullanımları (V2.18, spec §8.9): IP'de üstten ya da alttan takılan port kullanılmıyor, servis
+// (kapak açılarak) ya da açık (IP'yi bozar). Kablo payı: telde 5 mm (V), şerit kabloda bükme yarıçapı 10 × kalınlık [FLIR-BEND]
+export const FACE_USAGES = Object.freeze(['none', 'service', 'open']);
+const FACE_WIRE_ALLOW = 5;
+const FACE_RIBBON_BEND = 10;
+
+/**
+ * Karta dik takılan fişin zarfı (V2.18, spec §8.13): kapak ve taban açıklığı ile üst fiş bölgesi için. familyId plugs.json
+ * satırıdır (connectorFamily ailesi ya da mating.json plug alanı: dupont, idc, ffc, wtb); secL × secS parçanın kart
+ * yüzündeki kesitidir (uzun × kısa kenar). Satır biçimleri: pitch (n × adım + kenar başına pad), w ve t (şerit: en ×
+ * kalınlık), w ve h (yan fiş satırı; uzun kenar w), yalnız pad (kesit + kenar başına pad). Kullanıcının plugW / plugH
+ * (uzun / kısa kenar) değeri satırın önüne geçer (id 'user'), plugLen boyu ezer. Dönüş { id, w, h, len, allow, v, source }:
+ * w uzun kenara paralel, allow kablo payı; satır yoksa ve kullanıcı iki kenarı da vermediyse null.
+ */
+export function faceEnvelope(familyId, secL, secS, plugs, ov) {
+  const gen = { ...PLUG_GENERIC, ...(plugs?.generic || {}) };
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const t = familyId ? (plugs?.types || []).find((q) => q.id === familyId) : null;
+  let row = null;
+  if (t) {
+    const L = posNum(secL) ?? 0;
+    const S = posNum(secS) ?? 0;
+    const pad = posNum(t.pad) ?? 0;
+    let w = null;
+    let h = null;
+    if (posNum(t.pitch)) {
+      w = Math.max(1, Math.round(L / t.pitch)) * t.pitch + 2 * pad;
+      h = Math.max(1, Math.round(S / t.pitch)) * t.pitch + 2 * pad;
+    } else if (posNum(t.w) && posNum(t.t)) {
+      w = t.w;
+      h = t.t;
+    } else if (posNum(t.w) && posNum(t.h)) {
+      w = Math.max(t.w, t.h);
+      h = Math.min(t.w, t.h);
+    } else if (L > 0 && S > 0) {
+      w = L + 2 * pad;
+      h = S + 2 * pad;
+    }
+    if (w !== null) {
+      const len = Number.isFinite(Number(t.len)) && Number(t.len) >= 0 && t.len !== null ? Number(t.len) : gen.len;
+      const allow = t.cable === 'ribbon' ? FACE_RIBBON_BEND * (posNum(t.t) ?? 0) : FACE_WIRE_ALLOW;
+      row = { id: t.id, w: r2(w), h: r2(h), len, allow: r2(allow), v: t.v !== false, source: t.source || '' };
+    }
+  }
+  const uW = posNum(ov?.plugW);
+  const uH = posNum(ov?.plugH);
+  const uLen = posNum(ov?.plugLen);
+  if (uW || uH) {
+    if (!row && !(uW && uH)) return null;
+    return { id: 'user', w: uW ?? row.w, h: uH ?? row.h, len: uLen ?? row?.len ?? gen.len, allow: row?.allow ?? FACE_WIRE_ALLOW, v: false, source: 'kullanıcı' };
+  }
+  if (!row) return null;
+  return uLen ? { ...row, len: uLen } : row;
+}
+
+/**
+ * Üst fiş bölgesinin derinliği (V2.18, spec §8.7): parça üstünden fiş boyu + kablo payı. Zarf varsa ondan; yoksa (aile
+ * bilinmiyor) kullanıcının fiş boyu ya da genel satırın boyu ve tel payı, varsayım (V).
+ */
+export function faceZoneDepth(env, plugs, ov) {
+  if (env) return { len: env.len, allow: env.allow, v: !!env.v };
+  const gen = { ...PLUG_GENERIC, ...(plugs?.generic || {}) };
+  return { len: posNum(ov?.plugLen) ?? gen.len, allow: FACE_WIRE_ALLOW, v: true };
+}
+
 /** Zarfı port ayarına çevirir (adjustedSection biçimi): zarfın uzun kenarı kesitin uzun kenarına paralel */
 export function plugAdjust(secW, secH, env) {
   const big = Math.max(env.w, env.h);

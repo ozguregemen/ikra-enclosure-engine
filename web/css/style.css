@@ -798,6 +798,19 @@ html[data-step="kart"] .box-only { display: none; }
 .enc-list { display: grid; gap: 4px; margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--border-subtle); }
 .enc-row { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); }
 .enc-row .port-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Port öbekleri (V2.18): yan duvarlar, kapak, taban; kapak ve taban kapanabilir, başlıkta sayı */
+.port-group { display: grid; gap: 6px; }
+.port-group-body { display: grid; gap: 6px; }
+details.port-group { border-top: 1px dashed var(--border-subtle); padding-top: 4px; }
+.port-group-h, details.port-group > summary { display: flex; align-items: center; min-height: 28px; font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+details.port-group > summary { cursor: pointer; gap: 4px; border-radius: var(--r-sm); list-style: none; }
+details.port-group > summary::-webkit-details-marker { display: none; }
+details.port-group[open] > summary > .disc-chev { transform: rotate(45deg); }
+details.port-group > summary:hover .pg-title { text-decoration: underline; text-underline-offset: 2px; }
+.port-group .pg-count { font-weight: 400; color: var(--text-2); }
+/* Takma yönü etiketi: bulunan yön bilgi renginde, tahmin ve belirsiz uyarı renginde (iki temada da AA karşıtlık) */
+.pill.mate { background: var(--info-bg); color: var(--info-fg); }
+.pill.mate.guess { background: var(--warn-bg); color: var(--warn-fg); }
 
 /* Panel elemanları */
 .panel-list { display: grid; gap: 6px; margin-bottom: 4px; }

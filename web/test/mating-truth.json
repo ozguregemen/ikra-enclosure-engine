@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "aciklama": "Takma yönü doğru tablosu (V2.18, test/mating.html 3. bölüm). Dokuz örnek kartta needsMate'in seçtiği her parçanın gerçek takma yönü: fişin (kartın, parmağın) geldiği yön, analyzeOriented çerçevesinde. +Z kapak (üst yüzdeki parça), -Z taban (alt yüzdeki parça), ±X ve ±Y yan duvarlar. dir null: parça bir arayüz değildir (LED, modül, röle; yalnız kart kenarına yakın olduğu için seçilir); bunlar doğruluk sayımına girmez, ayrı sayılır. Kaynak: parçanın türü ve V2.15 örnek çizimi (tools/make-sample-step.ps1, ön yüz bağımsız değişkeni) (V); pin başlığı ve soket [POLOLU-HOUSING], açılı ve dik adlar [KLC-F3.6]. Tablo sınıflandırıcı çalıştırılmadan yazıldı; sonuca göre düzeltilmez.",
+  "boards": {
+    "ornek-kart": {
+      "USB_C_Receptacle": { "dir": "-X", "kaynak": "USB-C yatay yuva; V2.15 çizimi: ağız -X (V)" },
+      "SMA_Edge_Mount": { "dir": "+X", "kaynak": "KLC adı Edge Mount (yan); V2.15 çizimi: ağız +X" },
+      "PinHeader_1x04": { "dir": "+Z", "kaynak": "pin başlığına fiş karta dik takılır [POLOLU-HOUSING]; V2.15 çizimi" },
+      "TerminalBlock_2P_5.08": { "dir": "+Y", "kaynak": "klemens: kablo yandan, vida üstten; V2.15 çizimi: tel ağzı +Y (V)" },
+      "LED_0603": { "dir": null, "kaynak": "arayüz değil: LED" }
+    },
+    "arduino-uno-r3": {
+      "USB_B_Receptacle": { "dir": "-X", "kaynak": "USB-B yatay yuva; V2.15 çizimi: ağız -X (V)" },
+      "DC_Barrel_Jack_2.1x5.5": { "dir": "-X", "kaynak": "DC jak yatay; V2.15 çizimi: ağız -X (V)" },
+      "PinSocket_1x10_D8-SCL": { "dir": "+Z", "kaynak": "dişi soket: fiş karta dik takılır [POLOLU-HOUSING]; V2.15 çizimi" },
+      "PinSocket_1x08_D0-D7": { "dir": "+Z", "kaynak": "dişi soket [POLOLU-HOUSING]; V2.15 çizimi" },
+      "PinSocket_1x08_Power": { "dir": "+Z", "kaynak": "dişi soket [POLOLU-HOUSING]; V2.15 çizimi" },
+      "PinSocket_1x06_A0-A5": { "dir": "+Z", "kaynak": "dişi soket [POLOLU-HOUSING]; V2.15 çizimi" },
+      "PinHeader_2x03_ICSP": { "dir": "+Z", "kaynak": "pin başlığı [POLOLU-HOUSING]; V2.15 çizimi" },
+      "Button_Reset": { "dir": "+Z", "kaynak": "dokunsal düğmeye üstten basılır; V2.15 çizimi (V)" }
+    },
+    "raspberry-pi-4b": {
+      "PinHeader_2x20_GPIO": { "dir": "+Z", "kaynak": "pin başlığı [POLOLU-HOUSING]; V2.15 çizimi" },
+      "RJ45_Ethernet": { "dir": "+X", "kaynak": "RJ45 yatay; V2.15 çizimi: ağız +X (V)" },
+      "USB_A_Dual_Stack_1": { "dir": "+X", "kaynak": "USB-A yatay; V2.15 çizimi: ağız +X (V)" },
+      "USB_A_Dual_Stack_2": { "dir": "+X", "kaynak": "USB-A yatay; V2.15 çizimi: ağız +X (V)" },
+      "USB_C_Power": { "dir": "-Y", "kaynak": "USB-C yatay; V2.15 çizimi: ağız -Y (V)" },
+      "Micro_HDMI_0": { "dir": "-Y", "kaynak": "mikro-HDMI yatay; V2.15 çizimi: ağız -Y (V)" },
+      "Micro_HDMI_1": { "dir": "-Y", "kaynak": "mikro-HDMI yatay; V2.15 çizimi: ağız -Y (V)" },
+      "Audio_Jack_3.5mm": { "dir": "-Y", "kaynak": "ses jakı yatay; V2.15 çizimi: ağız -Y (V)" },
+      "FFC_CSI_Camera": { "dir": "+Z", "kaynak": "dik FPC: kablo üstten girer [PRN-PI]; V2.15 çizimi" },
+      "FFC_DSI_Display": { "dir": "+Z", "kaynak": "dik FPC [PRN-PI]; V2.15 çizimi" },
+      "PinHeader_2x02_PoE": { "dir": "+Z", "kaynak": "pin başlığı [POLOLU-HOUSING]; V2.15 çizimi" }
+    },
+    "esp32-devkitc": {
+      "ESP32-WROOM-32E_Shield": { "dir": null, "kaynak": "arayüz değil: modül" },
+      "ESP32_WiFi_PCB_Antenna": { "dir": null, "kaynak": "arayüz değil: PCB anteni" },
+      "Micro_USB_B": { "dir": "-X", "kaynak": "mikro USB yatay; V2.15 çizimi: ağız -X (V)" },
+      "Button_EN": { "dir": "+Z", "kaynak": "SMD dokunsal düğme üstten basılır; V2.15 çizimi (V)" },
+      "Button_BOOT": { "dir": "+Z", "kaynak": "SMD dokunsal düğme; V2.15 çizimi (V)" },
+      "PinHeader_1x19_J2": { "dir": "-Z", "kaynak": "kartın altındaki pin başlığı: pinler aşağı, devre tahtasına alttan takılır; V2.15 çizimi" },
+      "PinHeader_1x19_J3": { "dir": "-Z", "kaynak": "kartın altındaki pin başlığı; V2.15 çizimi" }
+    },
+    "nucleo-64": {
+      "PinSocket_1x06_CN8": { "dir": "+Z", "kaynak": "dişi soket [POLOLU-HOUSING]; V2.15 çizimi" },
+      "PinSocket_1x08_CN6": { "dir": "+Z", "kaynak": "dişi soket [POLOLU-HOUSING]; V2.15 çizimi" },
+      "PinSocket_1x08_CN9": { "dir": "+Z", "kaynak": "dişi soket [POLOLU-HOUSING]; V2.15 çizimi" },
+      "PinSocket_1x10_CN5": { "dir": "+Z", "kaynak": "dişi soket [POLOLU-HOUSING]; V2.15 çizimi" },
+      "PinHeader_2x19_CN7_Morpho": { "dir": "+Z", "kaynak": "pin başlığı [POLOLU-HOUSING]; V2.15 çizimi" },
+      "PinHeader_2x19_CN10_Morpho": { "dir": "+Z", "kaynak": "pin başlığı [POLOLU-HOUSING]; V2.15 çizimi" },
+      "Mini_USB_B_STLINK": { "dir": "+Y", "kaynak": "mini USB yatay; V2.15 çizimi: ağız +Y (V)" },
+      "Button_USER_Blue": { "dir": "+Z", "kaynak": "THT dokunsal düğme; V2.15 çizimi (V)" },
+      "Button_RESET_Black": { "dir": "+Z", "kaynak": "THT dokunsal düğme; V2.15 çizimi (V)" }
+    },
+    "pico-w": {
+      "J1_micro_USB_port": { "dir": "-X", "kaynak": "mikro USB yatay; V2.15 çizimi: ağız -X (V)" },
+      "SW1_BOOTSEL_button": { "dir": "+Z", "kaynak": "SMD dokunsal düğme; V2.15 çizimi (V)" }
+    },
+    "beaglebone-black": {
+      "J1_Serial_Debug": { "dir": "+Z", "kaynak": "6 pinli başlık [POLOLU-HOUSING]; V2.15 çizimi" },
+      "P1_DC_Power": { "dir": "-X", "kaynak": "DC jak yatay; V2.15 çizimi: ağız -X (V)" },
+      "P10_microSD_slot": { "dir": "+X", "kaynak": "kartın altındaki microSD yuvası, kart yandan girer; V2.15 çizimi: ağız +X (V)" },
+      "P3_USB_Host": { "dir": "+X", "kaynak": "USB-A yatay; V2.15 çizimi: ağız +X (V)" },
+      "P4_USB_Client": { "dir": "-X", "kaynak": "kartın altındaki mini USB, yatay; V2.15 çizimi: ağız -X (V)" },
+      "P5_10-100_Ethernet": { "dir": "-X", "kaynak": "RJ45 yatay; V2.15 çizimi: ağız -X (V)" },
+      "P6_microHDMI_connector": { "dir": "+X", "kaynak": "kartın altındaki mikro-HDMI, yatay; V2.15 çizimi: ağız +X (V)" },
+      "P8_Expansion_Connector": { "dir": "+Z", "kaynak": "2 × 23 dişi soket [POLOLU-HOUSING]; V2.15 çizimi" },
+      "P9_Expansion_Connector": { "dir": "+Z", "kaynak": "2 × 23 dişi soket [POLOLU-HOUSING]; V2.15 çizimi" },
+      "S1_Reset_Button": { "dir": "+Z", "kaynak": "SMD dokunsal düğme; V2.15 çizimi (V)" },
+      "S2_BOOT_switch": { "dir": "+Z", "kaynak": "SMD dokunsal düğme; V2.15 çizimi (V)" },
+      "S3_Power_Button": { "dir": "+Z", "kaynak": "SMD dokunsal düğme; V2.15 çizimi (V)" }
+    },
+    "olimex-esp32-evb": {
+      "BAT1_DW02R": { "dir": "+X", "kaynak": "tel-kart konnektörü; V2.15 çizimi: ağız +X (V)" },
+      "CAN1_TB3-3.5MM_HD-351_3P": { "dir": "+X", "kaynak": "klemens: kablo yandan, vida üstten; V2.15 çizimi: tel ağzı +X (V)" },
+      "CON1_DG306-5.0-3P": { "dir": "+X", "kaynak": "klemens; V2.15 çizimi: tel ağzı +X (V)" },
+      "CON2_DG306-5.0-3P": { "dir": "+X", "kaynak": "klemens; V2.15 çizimi: tel ağzı +X (V)" },
+      "LAN1_RJLBC-060TC1_LPJ4013EDNL": { "dir": "+Y", "kaynak": "RJ45 yatay; V2.15 çizimi: ağız +Y (V)" },
+      "MICRO_SD1_TFC-WXCP11-08-LF": { "dir": "-X", "kaynak": "microSD yuvası, kart yandan girer; V2.15 çizimi: ağız -X (V)" },
+      "PWR1_PWRJ-2mm_YDJ-1134": { "dir": "+X", "kaynak": "DC jak yatay; V2.15 çizimi: ağız +X (V)" },
+      "REL2_RAS-0515_SUNHOLD": { "dir": null, "kaynak": "arayüz değil: röle" },
+      "U3_ESP32-WROOM-32E-N4": { "dir": null, "kaynak": "arayüz değil: modül" },
+      "USB-UART1_MISB-SWMM-5B-LF": { "dir": "-Y", "kaynak": "mikro USB yatay; V2.15 çizimi: ağız -Y (V)" }
+    },
+    "jetson-nano": {
+      "J13_Camera_Connector": { "dir": "+Z", "kaynak": "dik FPC kamera konnektörü; V2.15 çizimi" },
+      "J15_Fan_Header": { "dir": "+Z", "kaynak": "dik tel-kart başlığı; V2.15 çizimi: ağız +Z" },
+      "J2_SODIMM_Connector": { "dir": "+Y", "kaynak": "SO-DIMM yuvası (iç bağlantı); V2.15 çizimi: yuva +Y (V)" },
+      "J25_Power_Jack": { "dir": "-Y", "kaynak": "DC jak yatay; V2.15 çizimi: ağız -Y (V)" },
+      "J28_Micro_B_USB": { "dir": "-Y", "kaynak": "mikro USB yatay; V2.15 çizimi: ağız -Y (V)" },
+      "J32_USB_3.0_Type_A_stacked": { "dir": "-Y", "kaynak": "USB-A yatay; V2.15 çizimi: ağız -Y (V)" },
+      "J33_USB_3.0_Type_A_stacked": { "dir": "-Y", "kaynak": "USB-A yatay; V2.15 çizimi: ağız -Y (V)" },
+      "J38_POE_Power_over_Ethernet": { "dir": "+Z", "kaynak": "2 × 2 pin başlığı [POLOLU-HOUSING]; V2.15 çizimi" },
+      "J40_Button_Header": { "dir": "+Z", "kaynak": "pin başlığı (jumper'lı) [POLOLU-HOUSING]; V2.15 çizimi" },
+      "J41_Expansion_Header": { "dir": "+Z", "kaynak": "pin başlığı [POLOLU-HOUSING]; V2.15 çizimi" },
+      "J43_Ethernet_Jack": { "dir": "-Y", "kaynak": "RJ45 yatay; V2.15 çizimi: ağız -Y (V)" },
+      "J44_Serial_Port_Header": { "dir": "+Z", "kaynak": "pin başlığı [POLOLU-HOUSING]; V2.15 çizimi" },
+      "J48_Power_Jack_USB_Power_Select_Jumper": { "dir": "+Z", "kaynak": "jumper başlığı [POLOLU-HOUSING]; V2.15 çizimi" },
+      "J501_microSD_card_slot": { "dir": "+Y", "kaynak": "modülün altındaki microSD yuvası; V2.15 çizimi: ağız +Y (V)" },
+      "J6_HDMI_Type_A_and_DP_stacked": { "dir": "-Y", "kaynak": "HDMI ve DisplayPort yatay; V2.15 çizimi: ağız -Y (V)" },
+      "Jetson_Nano_module_P3448-0000_with_heatsink": { "dir": null, "kaynak": "arayüz değil: soğutuculu modül" }
+    }
+  }
+}

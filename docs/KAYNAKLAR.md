@@ -1,6 +1,6 @@
 # Kaynaklar
 
-[TASARIM-ALGORITMASI.md](TASARIM-ALGORITMASI.md) ve kural kataloğunda (`web/js/dfm/catalog.js`, 150 kural) atıf yapılan kaynaklar. V2.11'deki IP65 literatür taramasının tam listesi `docs/IP65-LITERATUR.md` §9'dadır; burada yalnızca atıf yapılanlar vardır. Her girdi: anahtar, yayıncı, başlık, bağlantı, Ikra'da ne için kullanıldığı ve doğrulama durumu. Katalogdaki kaynak adlarının bu anahtarlarla eşlemesi sondaki "Katalog anahtarları" tablosundadır; uygulamada her bulgunun "Neden?" bölümü ve DFM rapor paftasının kaynak listesi aynı başlık ve bağlantıları gösterir.
+[TASARIM-ALGORITMASI.md](TASARIM-ALGORITMASI.md) ve kural kataloğunda (`web/js/dfm/catalog.js`, 157 kural) atıf yapılan kaynaklar. V2.11'deki IP65 literatür taramasının tam listesi `docs/IP65-LITERATUR.md` §9'dadır; burada yalnızca atıf yapılanlar vardır. Her girdi: anahtar, yayıncı, başlık, bağlantı, Ikra'da ne için kullanıldığı ve doğrulama durumu. Katalogdaki kaynak adlarının bu anahtarlarla eşlemesi sondaki "Katalog anahtarları" tablosundadır; uygulamada her bulgunun "Neden?" bölümü ve DFM rapor paftasının kaynak listesi aynı başlık ve bağlantıları gösterir.
 
 **Doğrulama durumu.** Kurallar kaynaklardan çıkarıldıktan sonra ayrı bir doğrulama adımında kaynağın kendisiyle karşılaştırıldı.
 
@@ -563,6 +563,43 @@ Görülmemiş dört örnek kartın (`web/samples/`, `tools/make-sample-step.ps1`
 - **[B6]** NVIDIA Developer Forums — *Jetson Nano Dev kit mounting holes?* (2023; P3449 PCB çizimi), *Jetson Nano Hole Layout (Developer Kit)*, *Jetson Nano mounting holes pattern schematic*. <https://forums.developer.nvidia.com/t/jetson-nano-dev-kit-mounting-holes/239242>, <https://forums.developer.nvidia.com/t/jetson-nano-hole-layout-developer-kit/73624>, <https://forums.developer.nvidia.com/t/jetson-nano-mounting-holes-pattern-schematic/75437>; çizim: <https://global.discourse-cdn.com/nvidia/original/3X/f/f/ffeda5153dce60b64d4447e915e688e8fbd2033d.jpeg>
   Kullanım: taşıyıcı kartın 4 × Ø2,75 NPTH deliği, 86 × 58 desen, sol kenardan 4, G/Ç kenarından 17 mm (NVIDIA'nın taşıyıcı kart belirtiminde delik konumu yok). Durum: başlıklar ve çizim okundu; ikincil kaynak (V2.11).
 
+## Takma yönü ve kapak açıklığı (V2.18)
+
+Konnektörün takma yönü (`web/js/mating.js`, aile tablosu `web/rules/mating.json`), kapak ve taban açıklığı ve fiş ölçüsü tablosu (`web/rules/plugs.json` sürüm 3) için. Tasarım belgesi: `docs/superpowers/specs/2026-12-07-port-mating-direction-design.md` §7 ve §12. Durum alanında "okundu" sayfanın açılıp okunduğunu, "arama özeti" sayfa açılamadığı için (bot denetimi ya da izin) bilginin arama sonucundan alındığını, "ikincil" birincil kaynağı aktaran başka bir kaynağı anlatır. Bu bölümün kuralları ayrı bir doğrulama adımından geçmedi; eşikler varsayımdır (V).
+
+- **[Y1]** KiCad — *KiCad Library Convention* F3.6, konnektör ayak izi adlandırması. <https://klc.kicad.org/footprint/f3/f3.6.html>
+  Kullanım: ad ipucu; yön alanı `_Vertical` karta dik takılır (üst yüzde kapağa, alt yüzde tabana), `_Horizontal` yandan (PORT-MATE-DIR, PORT-MATE-GUESS). Durum: arama özeti (V2.18).
+- **[Y2]** JST — *XH Connector* veri sayfası (kopya) <https://pcb.mit.edu/labs/lab_01_KiCAD/eXH.pdf>; Future Electronics S2B-XH-A satırı ("Side Entry") <https://www.futureelectronics.com/p/interconnect--connectors-pcb--header-plug-board-mount/s2b-xh-a-lf-sn-jst-2832053>
+  Kullanım: ad ipucu; `B<n>B-` üstten, `S<n>B-` yandan girişli başlık. XH dışındaki serilerin aynı kuralı izlediği varsayımdır (V). Durum: arama özeti ve dağıtıcı sayfası (V2.18).
+- **[Y3]** I-PEX — *Mating Direction of Connectors*. <https://i-pex.com/library/article/mating-direction-of-connectors>
+  Kullanım: dik ve yatay takmalı konnektör ayrımı; erişim açıklığının takma yönündeki yüzde olması (PORT-MATE-DIR). Durum: arama özeti (V2.18).
+- **[Y4]** *Reference designator* (IEEE 315-1975, ASME Y14.44-2008 sınıf harfleri). <https://en.wikipedia.org/wiki/Reference_designator>
+  Kullanım: J, P, X konnektör, S anahtar ve düğme; adı yalnız referans tanımlayıcısı olan parçada da yön aranır (CN, CON, TB, SW, BTN yaygın kullanım, V). Durum: ikincil (V2.18).
+- **[Y5]** mrWheel — *YAPP_Box* <https://github.com/mrWheel/YAPP_Box>; belgeler <https://mrwheel-docs.gitbook.io/yappgenerator_en/>
+  Kullanım: açık kaynak karşılaştırması (altı yüzün hepsine kart koordinatında kesik; kapaktan basılan düğme `buttonSlack` 0,25, `buttonWall` 2,0; ışık borusu); PORT-LID-PRESS tasarım örneği. Durum: okundu (V2.18).
+- **[Y6]** *Ultimate Box Maker* <https://github.com/jbebel/Ultimate-Box-Maker>; *Advanced Ultimate Box Maker* <https://github.com/M-oster/Advanced-Ultimate-Box-Maker>
+  Kullanım: açık kaynak karşılaştırması (kesik yalnız ön ve arka panelde ve tabanda; kapakta ve yanlarda yok; hepsi elle). Durum: okundu (V2.18).
+- **[Y7]** Pimoroni — Raspberry Pi 4 resmî kutusu. <https://shop.pimoroni.com/products/raspberry-pi-4-official-case>
+  Kullanım: yandan takılanlar yan duvarda; GPIO ve kameraya kapak çıkınca erişilir. Üstten takılanın kapak listesinde kapalı başlaması (PORT-MATE-DIR). Durum: okundu (V2.18).
+- **[Y8]** Pimoroni — *Pibow Coupé 4*. <https://shop.pimoroni.com/products/pibow-coupe-4>
+  Kullanım: açık kaynak karşılaştırması (GPIO, kamera ve ekran hep erişilebilir; üstü açık katmanlı kutu, koruma az). Durum: okundu (V2.18).
+- **[Y9]** Printables Raspberry Pi 4 kutuları: 95600 <https://printables.com/model/95600-raspberry-pi4-case-with-camera-ribbon-slot-and-arm>, 161101 <https://printables.com/model/161101-raspberry-pi-4-case-remix>, 60956 <https://printables.com/model/60956-argon-neo-top-with-raspberry-pi-camera-ribbon-cabl>
+  Kullanım: kapakta ya da arka kenarda kamera ve ekran şeridi yarığı, GPIO açıklığı (PORT-MATE-DIR; kenara açık kapak açıklığı; FFC açıklığının şerit yarığı olması). Durum: arama özeti (V2.18).
+- **[Y10]** Arduino UNO kutuları: MakerWorld 2310203 <https://makerworld.com/models/2310203>; KKSB UNO R4 <https://thepihut.com/products/kksb-arduino-uno-r4-case>; Printables 238672 yorumları <https://printables.com/model/238672-arduino-case/comments>
+  Kullanım: kapakta başlık sıraları boyunca jumper açıklığı; açıklıksız kutularda pin erişimi isteyen kullanıcı yorumları (karşılaştırma). Durum: arama özeti ve okundu (V2.18).
+- **[Y11]** Pololu — 0,1" (2,54 mm) kıvırma konnektör gövdesi. <https://pololu.com/product/1901>
+  Kullanım: `plugs.json` `dupont` satırı, gövde kesiti satır sayısı × 2,54 mm (PORT-LID-OPEN, PORT-LID-ZONE); boy ≈ 14 mm varsayımdır (V). Durum: okundu (V2.18).
+- **[Y12]** Raspberry Pi — *RP-008146-DS-1 standart kamera kablosu (200 mm) referans çizimi*. <https://pip-assets.raspberrypi.com/categories/652-raspberry-pi-camera-module-2/documents/RP-008146-DS-1-standard-camera-cable-200mm-reference-drawing.pdf>
+  Kullanım: `plugs.json` `ffc` satırı, kamera kablosu eni 16,0 mm; FFC kapak yarığının uzun kenarı (PORT-LID-OPEN). Durum: arama özeti; PDF açılmadı (V2.18).
+- **[Y13]** Teledyne FLIR — *What is the bend radius of my flex cable*. <https://flir.com/support-center/iis/machine-vision/knowledge-base/what-is-the-bend-radius-of-my-flex-cable>
+  Kullanım: şerit kablonun bükme yarıçapı ≈ 10 × kalınlık; içeride fişli FFC'de kapak altındaki kablo payı (PORT-LID-ZONE). Durum: ikincil (V2.18).
+- **[Y14]** MIL-STD-1472 konnektör aralığı (çıplak parmakla 25 mm, eldivenle 32 mm), eng-tips alıntısı. <https://www.eng-tips.com/threads/circular-connector-spacing.466588>
+  Kullanım: parmakla kavranan fiş için bağlam; kavrama payı 10 mm varsayımdır (`plugs.json` `grip_min`, V; PORT-LID-REACH). Durum: ikincil, standardın revizyonu belirsiz (V2.18).
+- **[Y15]** A. J. Spyridi, A. A. G. Requicha — *Accessibility analysis for the automatic inspection of mechanical parts by coordinate measuring machines*, IEEE ICRA 1990, s. 1284–1289.
+  Kullanım: geometriyle yön bulmanın kavramı: bir yüze hangi yönlerden ulaşılabildiği; Ikra bunu parça kutusunun beş yüzünden çıkarılan derinlik haritasıyla uygular (PORT-MATE-GUESS). Durum: kavram kaynağı; ızgara ve eşikler varsayımdır (V2.18).
+
+Var olan iki kaynak da kullanıldı: [N6] IEC 60529 (kapak ya da tabandaki açık delikte düşey damla ve toz notu, IP-PORT-SEAL) ve [M6] UL'nin IEC 62368-1 açıklık notu (üst açıklık sınırları; kartın gerilim sınıfı bilinmediği için denetlenmez, kapsam dışı).
+
 ## Kullanılmayan ya da erişilemeyen kaynaklar
 
 - GlobalSpec'in Ensinger veri sayfası listesi güvenlik denetimi (403) gösterdi; okunmadı. Yerine Ensinger'in kendi ürün sayfaları okundu ([V1]–[V5]).
@@ -587,8 +624,11 @@ Görülmemiş dört örnek kartın (`web/samples/`, `tools/make-sample-step.ps1`
 | Bağlantı elemanı (V2.1) | T1 `iso7047` (FAS-CSK), T4 `iso10644` (FAS-WASHER) |
 | Malzeme veri sayfaları (V2.3) | D1–D7 `snapTds` (LID-SNAP-STRAIN, LID-SNAP-MATERIAL, MNT-DIN-SNAP) |
 | Malzeme veri sayfaları (V2.4) | D1, D8–D21 `snapModulus` (LID-SNAP-FORCE) |
+| Takma yönü ve kapak açıklığı (V2.18) | Y1 `klcF36`, Y2 `jstXh`, Y3 `ipexMate`, Y4 `refDes`, Y5 `yapp`, Y7 `rpi4Case`, Y9 `prnPi`, Y11 `pololuHousing`, Y12 `rpiCamCable`, Y13 `flirBend`, Y14 `mil1472`, Y15 `spyridi` |
 
 ## Sürüm geçmişi
+
+- **V2.18 (Aralık 2026):** takma yönü ve kapak açıklığı için kaynaklar; yeni "Takma yönü ve kapak açıklığı" bölümü ([Y1]–[Y15]). Açık kaynak kutu tasarımları (YAPP, Ultimate Box Maker, resmî Pi 4 kutusu, Pibow, Printables Pi ve UNO kutuları) artı ve eksi yönleriyle karşılaştırıldı; ortak ders: üstten takılan konnektöre yan duvardan açıklık açan bir tasarım yok. KiCad, JST veri sayfası, I-PEX, Printables ve Pi kamera kablosu çizimi açılamadı (arama özeti); FLIR, MIL-STD-1472 alıntısı ve referans tanımlayıcısı ikincil. Fiş boyu 14 mm, tel payı 5 mm, kavrama payı 10 mm, düğme derinliği 1 mm ve geometri ızgarasıyla oranları varsayımdır (V). Katalogda 12 kaynak anahtarı ve yedi kural eklendi (PORT-MATE-DIR, PORT-MATE-GUESS, PORT-LID-OPEN, PORT-LID-REACH, PORT-LID-WEB, PORT-LID-ZONE, PORT-LID-PRESS): 157 kural.
 
 - **V2.14 (Aralık 2026):** kartın dengeli tutulması ve hazır aralayıcı önerisi için kaynaklar. [M57] MOKO montaj deliği kılavuzu eklendi ve doğrulandı (en az üç delik, kuvvetin eşit dağılımı; eşik vermez, eşikler V). [M28] MacroFab kullanımına FAS-HOLE-SPREAD eklendi (kontrol edilmedi). [T15] Würth WA-SBRII: dişi-dişi aralayıcıya M2 (anahtar ağzı 4 mm) eklendi. Katalogda `moko` kaynağı eklendi; FAS-HOLE-SPREAD ile 150 kural (V2.12'de LID-NOTCH-TAB ile 149).
 
