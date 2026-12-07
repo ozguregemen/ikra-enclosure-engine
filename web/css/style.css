@@ -18,6 +18,7 @@
   --accent-hover: #095c6b;
   --accent-weak: #e3f2f5;
   --on-accent: #ffffff;
+  --brand-tile: #0b7285;  /* logonun karosu (üst çubuk); sekme simgesinde sabit */
   --focus-ring: #0b7285;
   --danger-fg: #b42318;
   --danger-bg: #fdecec;
@@ -98,6 +99,7 @@
     --accent-hover: #66d9e8;
     --accent-weak: #10333a;
     --on-accent: #061316;
+    --brand-tile: #0c8599;
     --focus-ring: #3bc9db;
     --danger-fg: #ff9a9a;
     --danger-bg: #3a1717;
@@ -148,6 +150,7 @@
   --accent-hover: #66d9e8;
   --accent-weak: #10333a;
   --on-accent: #061316;
+  --brand-tile: #0c8599;
   --focus-ring: #3bc9db;
   --danger-fg: #ff9a9a;
   --danger-bg: #3a1717;
@@ -422,9 +425,10 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100v
 .appbar-start, .appbar-end { display: flex; align-items: center; gap: var(--sp-2); flex: 1 1 0; min-width: 0; }
 .appbar-end { justify-content: flex-end; }
 .brand { display: flex; align-items: center; gap: 6px; flex: none; font-size: inherit; font-weight: 400; }
-.brand-mark { width: 24px; height: 24px; }
-.brand-mark rect { fill: var(--accent); }
-.brand-mark path { fill: none; stroke: var(--on-accent); stroke-width: 2; stroke-linejoin: round; }
+/* Logo (js/brand-logo.js, düzey 1): renkler çizimin içinde, yalnız karo temadan gelir. Süs işlevindedir; yüksek
+   karşıtlıkta da kendi renkleriyle kalır (tek renge zorlanırsa okunmaz). */
+.brand-mark { width: 28px; height: 28px; flex: none; forced-color-adjust: none; }
+.brand-tile { fill: var(--brand-tile); }
 .brand-name { font-weight: 600; font-size: var(--fs-lg); }
 .brand-sub { color: var(--text-2); font-size: var(--fs-sm); }
 /* Dosya etiketi: kart dosyası ya da proje adı; menü düğmesi */

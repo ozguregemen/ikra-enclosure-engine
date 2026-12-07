@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Logo testi</title>
+<link rel="stylesheet" href="../css/style.css">
+<style>
+  body { display: block; height: auto; overflow: auto; margin: 16px; font: 14px/1.5 system-ui, sans-serif; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  .sum { margin: 8px 0 16px; font-weight: 600; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { border-bottom: 1px solid var(--border); padding: 4px 6px; text-align: left; vertical-align: top; }
+  .ok { color: var(--ok, #1a7f37); } .bad { color: var(--danger, #c62828); } .muted { color: var(--text-2); }
+  code { font-size: 12px; }
+  #gallery { display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; margin: 0 0 12px; }
+  #gallery figure { margin: 0; display: grid; justify-items: center; gap: 4px; font-size: 12px; color: var(--text-2); }
+</style>
+</head>
+<body>
+<h1>Logo: üreteç ve uygulama</h1>
+<p class="muted">Patlatılmış muhafaza logosu <code>js/brand-logo.js</code> üzerinde sınanır: model ölçüleri, çizim sırası,
+  ayrıntı düzeyleri, karoya sığma ve işaretleme; ardından <code>index.html</code>'in üreteçle eşleşmesi ve CSS.
+  Başsız çalıştırma: <code>tools/testpage.ps1 -Page test/brand.html</code>. Üreteç değişince <code>tools/brand.ps1</code>
+  <code>index.html</code>'i yeniden yazar.</p>
+<div id="gallery"></div>
+<div class="sum" id="sum">Çalışıyor…</div>
+<table><thead><tr><th>Sonuç</th><th>Test</th><th>Ayrıntı</th></tr></thead><tbody id="rows"></tbody></table>
+<script type="module">
+const results = [];
+const check = (name, pass, detail = '') => results.push({ name, pass: !!pass, detail: String(detail).slice(0, 600) });
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const EPS = 1e-9;
+const count = (arr, v) => arr.filter((x) => x === v).length;
+const FAVICON_OPTS = { xmlns: true, tileFill: '#0b7285' };
+
+/** SVG'yi px × px tuvale çizer ve piksel verisini döndürür */
+async function rasterize(svg, px) {
+  const img = new Image();
+  await new Promise((res, rej) => {
+    img.onload = res;
+    img.onerror = () => rej(new Error('SVG görüntüsü yüklenemedi'));
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.replace('<svg ', `<svg width="${px}" height="${px}" `));
+  });
+  const cv = document.createElement('canvas');
+  cv.width = px; cv.height = px;
+  const cx = cv.getContext('2d', { willReadFrequently: true });
+  cx.drawImage(img, 0, 0, px, px);
+  return cx.getImageData(0, 0, px, px);
+}
+
+let L = null;
+try { L = await import('../js/brand-logo.js'); } catch (e) { check('üreteç modülü yüklenir', false, 'modül yüklenemedi: ' + (e && e.message)); }
+
+if (L) {
+  // ---------- 1. Üreteç ----------
+  const M = L.LOGO_MODEL, so = M.socket, ho = M.hole;
+  {
+    const dc = Math.abs((ho.x0 + ho.x1) / 2 - (so.x0 + so.x1) / 2);
+    const dw = Math.abs((ho.x1 - ho.x0) - (so.x1 - so.x0) - 0.3);
+    const dh = Math.abs(2 * ho.h - so.h - 0.3);
+    check('model: soket ve delik aynı x merkezinde; delik her yanda soketten 0,15 büyük (3,7 × 1,55)',
+      dc < EPS && dw < EPS && dh < EPS, `merkez farkı ${dc}, genişlik farkı ${dw}, yükseklik farkı ${dh}`);
+  }
+  check('model: delik yüzün düz kısmında, üst kenarın en az 0,5 altında ve iç zeminin üstünde',
+    ho.x0 >= M.r && ho.x1 <= M.W - M.r && ho.zc + ho.h <= M.hb - 0.5 + EPS && ho.zc - ho.h >= M.f,
+    `x ${ho.x0}–${ho.x1}, z ${(ho.zc - ho.h).toFixed(3)}–${(ho.zc + ho.h).toFixed(3)}, kenar ${M.hb}, zemin ${M.f}`);
+
+  const names = [0, 1, 2].map((lv) => L.logoParts(lv).map((p) => p.part));
+  check('sıra: düzey 0 ve 1\'de üst kenar, deliğin iki ağzından ve dış duvardan sonra çizilir',
+    [0, 1].every((lv) => {
+      const a = names[lv], rim = a.indexOf('rim');
+      return rim >= 0 && ['hole-front', 'hole-back', 'outer-wall'].every((p) => a.lastIndexOf(p) >= 0 && a.lastIndexOf(p) < rim);
+    }), names[1].slice(0, 10).join(', '));
+
+  {
+    const bad = [];
+    let n = 0;
+    for (const lv of [0, 1]) {
+      const V = L.logoView(lv), img = await rasterize(L.logoSvg(lv, FAVICON_OPTS), 320);
+      for (let x = ho.x0; x <= ho.x1 + EPS; x += 0.25) {
+        for (const y of [0.2, 0.35, 0.5, 0.65, 0.8]) {
+          const [sx, sy] = V.S(x, y, M.hb), i = (Math.floor(sy * 10) * 320 + Math.floor(sx * 10)) * 4;
+          const m = Math.min(img.data[i], img.data[i + 1], img.data[i + 2]);
+          n++;
+          if (m < 200) bad.push(`düzey ${lv} (${x.toFixed(2)}; ${y}) en düşük kanal ${m}`);
+        }
+      }
+    }
+    check('piksel: düzey 0 ve 1 on kat büyük çizilince deliğin üstündeki kenar şeridi beyaz', bad.length === 0,
+      bad.length ? `${bad.length} / ${n} örnek koyu: ${bad.slice(0, 4).join('; ')}` : `${n} örnek beyaz`);
+  }
+
+  check('düzeyler: düzey 2\'de yalnız gövde, kart ve kapak',
+    JSON.stringify(names[2]) === JSON.stringify(['floor', 'inner-wall', 'outer-wall', 'rim', 'pcb', 'lid']), names[2].join(', '));
+  check('düzeyler: düzey 1\'de eksen, vida yıldızı ve insert oluğu yok; düzey 0\'da 4 eksen, 4 yıldız, 3 oluk var',
+    ['axis', 'screw-cross', 'insert-groove'].every((p) => !names[1].includes(p))
+      && count(names[0], 'axis') === 4 && count(names[0], 'screw-cross') === 4 && count(names[0], 'insert-groove') === 3,
+    `düzey 0: eksen ${count(names[0], 'axis')}, yıldız ${count(names[0], 'screw-cross')}, oluk ${count(names[0], 'insert-groove')}`);
+  check('düzeyler: düzey 0 ve 1\'de boss ve insert 3, halka, havşa ve vida 4',
+    [0, 1].every((lv) => {
+      const a = names[lv];
+      return count(a, 'boss') === 3 && count(a, 'insert') === 3 && count(a, 'pcb-ring') === 4 && count(a, 'counterbore') === 4
+        && count(a, 'screw') === 4 && count(a, 'socket') === 1 && count(a, 'hole-front') === 1 && count(a, 'hole-back') === 1;
+    }), [0, 1].map((lv) => `düzey ${lv}: ${['boss', 'insert', 'pcb-ring', 'counterbore', 'screw'].map((p) => count(names[lv], p)).join('/')}`).join('; '));
+
+  {
+    const gal = document.getElementById('gallery'), out = [];
+    let ok = true;
+    for (const lv of [0, 1, 2]) {
+      const fig = document.createElement('figure');
+      fig.innerHTML = L.logoSvg(lv, { tileFill: '#0b7285' }).replace('<svg ', '<svg width="96" height="96" ') + `<figcaption>düzey ${lv}</figcaption>`;
+      gal.appendChild(fig);
+      const b = fig.querySelector('svg > g').getBBox(), cx = b.x + b.width / 2, cy = b.y + b.height / 2;
+      const fits = b.x >= 1 && b.y >= 1 && b.x + b.width <= 31 && b.y + b.height <= 31 && Math.abs(cx - 16) <= 1 && Math.abs(cy - 16) <= 1;
+      ok = ok && fits;
+      out.push(`düzey ${lv}: x ${b.x.toFixed(2)}–${(b.x + b.width).toFixed(2)}, y ${b.y.toFixed(2)}–${(b.y + b.height).toFixed(2)}`);
+    }
+    for (const [lv, px] of [[1, 28], [2, 16]]) {
+      const fig = document.createElement('figure');
+      fig.innerHTML = L.logoSvg(lv, { tileFill: '#0b7285' }).replace('<svg ', `<svg width="${px}" height="${px}" `) + `<figcaption>${px} px</figcaption>`;
+      gal.appendChild(fig);
+    }
+    check('sığma: üç düzeyde çizim karoya en az 1 birim payla sığar, merkezi ortadan en çok 1 birim kayar', ok, out.join('; '));
+  }
+
+  {
+    const hdr = L.headerMarkSvg(), fav = L.logoSvg(2, FAVICON_OPTS);
+    const hOk = hdr.startsWith('<svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect class="brand-tile" width="32" height="32" rx="7"/>')
+      && hdr.endsWith('</g></svg>');
+    const fOk = fav.startsWith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0b7285"/>')
+      && fav.endsWith('</g></svg>');
+    check('işaretleme: üst çubuk SVG\'si brand-mark sınıflı ve aria-hidden; karosu brand-tile sınıflı ve dolgusuz. Sekme simgesi xmlns\'li, karosu #0b7285',
+      hOk && fOk, `${hdr.slice(0, 120)} … | ${fav.slice(0, 110)} …`);
+  }
+
+  {
+    const href = L.faviconHref(), pre = 'data:image/svg+xml,', body = href.slice(pre.length);
+    let dec;
+    try { dec = decodeURIComponent(body); } catch (e) { dec = 'çözülemedi: ' + e.message; }
+    const want = L.logoSvg(2, FAVICON_OPTS).replace(/"/g, "'");
+    check('sekme simgesi adresi data:image/svg+xml, ile başlar, çift tırnak, #, < ve > içermez; çözülünce düzey 2 çıktısını verir',
+      href.startsWith(pre) && !/["#<>]/.test(body) && dec === want, `uzunluk ${href.length}`);
+  }
+
+  // ---------- 2. Uygulama: index.html ve CSS ----------
+  const firstDiff = (a, b) => { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i; };
+  const html = await (await fetch('../index.html', { cache: 'no-store' })).text();
+  {
+    const m = html.match(/<svg class="brand-mark"[\s\S]*?<\/svg>/), got = m ? m[0] : '', want = L.headerMarkSvg(), i = firstDiff(got, want);
+    check('index.html: üst çubuktaki logo headerMarkSvg() ile birebir aynı', got === want,
+      got === want ? `${want.length} karakter` : `index.html ${got.length}, üreteç ${want.length} karakter; fark ${i}. karakterde: …${got.slice(i, i + 40)}…`);
+  }
+  {
+    const m = html.match(/<link rel="icon" href="([^"]*)">/), got = m ? m[1] : '', want = L.faviconHref(), i = firstDiff(got, want);
+    check('index.html: sekme simgesi faviconHref() ile birebir aynı', got === want,
+      got === want ? `${want.length} karakter` : `index.html ${got.length}, üreteç ${want.length} karakter; fark ${i}. karakterde`);
+  }
+
+  const fig = document.createElement('figure');
+  fig.innerHTML = L.headerMarkSvg() + '<figcaption>üst çubuk (CSS)</figcaption>';
+  document.getElementById('gallery').appendChild(fig);
+  const mark = fig.querySelector('svg.brand-mark'), tile = mark.querySelector('rect.brand-tile'), root = document.documentElement;
+  {
+    const cs = getComputedStyle(mark);
+    check('CSS: işaret 28 × 28 px ve forced-color-adjust: none', cs.width === '28px' && cs.height === '28px' && cs.forcedColorAdjust === 'none',
+      `${cs.width} × ${cs.height}, forced-color-adjust ${cs.forcedColorAdjust}`);
+  }
+  {
+    const prev = root.getAttribute('data-theme');
+    root.setAttribute('data-theme', 'light');
+    const light = getComputedStyle(tile).fill;
+    root.setAttribute('data-theme', 'dark');
+    const dark = getComputedStyle(tile).fill;
+    if (prev === null) root.removeAttribute('data-theme'); else root.setAttribute('data-theme', prev);
+    check('CSS: karo data-theme="light" ile rgb(11, 114, 133), "dark" ile rgb(12, 133, 153)',
+      light === 'rgb(11, 114, 133)' && dark === 'rgb(12, 133, 153)', `açık ${light}, koyu ${dark}`);
+  }
+  {
+    let val = null;
+    const sheet = [...document.styleSheets].find((s) => s.href && s.href.endsWith('/css/style.css'));
+    for (const rule of sheet ? sheet.cssRules : []) {
+      if (!(rule instanceof CSSMediaRule) || !rule.media.mediaText.includes('prefers-color-scheme: dark')) continue;
+      for (const inner of rule.cssRules) if (inner.selectorText === ':root:not([data-theme="light"])') val = inner.style.getPropertyValue('--brand-tile').trim();
+    }
+    check('CSS: sistem koyu teması kuralında (prefers-color-scheme: dark) --brand-tile #0c8599', val === '#0c8599', `değer ${JSON.stringify(val)}`);
+  }
+  {
+    const floor = mark.querySelector('g > path'), cs = getComputedStyle(floor);
+    check('CSS: çizimin dolgusu ve çizgi kalınlığı ezilmez', cs.fill === 'rgb(11, 88, 102)' && cs.strokeWidth === '0.25px',
+      `zemin dolgusu ${cs.fill}, çizgi ${cs.strokeWidth}`);
+  }
+}
+
+const failed = results.filter((r) => !r.pass);
+document.getElementById('sum').innerHTML = failed.length
+  ? `<span class="bad">${failed.length} / ${results.length} test başarısız</span>`
+  : `<span class="ok">${results.length} testin tümü geçti</span>`;
+document.getElementById('rows').innerHTML = results.map((r) => `<tr><td class="${r.pass ? 'ok' : 'bad'}">${r.pass ? 'geçti' : 'KALDI'}</td><td>${esc(r.name)}</td><td class="muted">${esc(r.detail)}</td></tr>`).join('');
+// emit: tools/brand.ps1 bu işaretlemeyi index.html'e yazar
+const emit = L ? { header: L.headerMarkSvg(), favicon: L.faviconHref() } : null;
+console.log('IKRA-TEST-RESULT ' + JSON.stringify({ total: results.length, failed: failed.length, rules: 0, failures: failed, emit }));
+console.log('IKRA-TEST-DONE');
+</script>
+<script>
+  window.addEventListener('error', (e) => console.log('IKRA-TEST-ERROR ' + (e.message || e.error)));
+  window.addEventListener('unhandledrejection', (e) => console.log('IKRA-TEST-ERROR ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason)));
+</script>
+</body>
+</html>
