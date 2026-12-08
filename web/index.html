@@ -11,7 +11,7 @@
   <!-- Tema ve görünüm düzeyi ilk boyamadan önce uygulanır (açık/koyu ya da Temel/Gelişmiş arasında yanıp sönmesin) -->
   <script>try { var t = localStorage.getItem('ikra.theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); if (localStorage.getItem('ikra.uiMode') === 'advanced') document.documentElement.setAttribute('data-mode', 'advanced'); } catch (e) { /* depolama kapalı */ }</script>
   <!-- CSS adresi sürümlü (APP_VERSION, js/main.js): Pages dosyaları 10 dakika önbellekte tutar; yeni sayfa eski CSS'le açılmasın -->
-  <link rel="stylesheet" href="css/style.css?v=0.40.1">
+  <link rel="stylesheet" href="css/style.css?v=0.40.2">
   <script type="importmap">
     {
       "imports": {
@@ -412,7 +412,7 @@
               <div class="card-body" id="card-panel-body" hidden>
                 <div class="panel-list" id="panel-list"></div>
                 <button type="button" class="btn block" id="panel-add">Toolbox'tan eleman ekle</button>
-                <p class="muted small">Boş bırakılan yüz ve konum, çakışmayan en uygun yere otomatik yerleştirilir. Konum: duvarda kavite merkezinden yatay, gövde alt yüzünden Z; kapakta merkezden X/Y (mm).</p>
+                <p class="muted small">Boş bırakılan yüz ve konum, çakışmayan en uygun yere otomatik yerleştirilir. Konum: duvarda kavite merkezinden yatay, gövde alt yüzünden Z; kapakta merkezden X/Y (mm). RF konnektöründe Kart tarafı, kablonun karttaki ucudur; adından tanınmazsa listeden seçilir ve soket türü onaylanır.</p>
               </div>
             </section>
 

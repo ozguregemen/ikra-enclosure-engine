@@ -509,7 +509,7 @@ export const RULES = {
     'Membranlı eleman su ve kirin membranı kapatmaması için dikey yan duvarın üst kısmına konur.',
     [S.rst, S.gore], 'medium', 90),
   'PNL-RF-CABLE': R('RF pigtail kablosu', 'panel', ALL, 'info',
-    'Dahili anten kablosu Ø1,13 mm mikro koaksiyel, 150 mm\'den kısa ve döngüsüz olmalıdır. Panel RF konnektörünün kablosu kartın uyumlu RF çıkışına takılır: pigtail u.FL ya da I-PEX MHF I konnektörüne (birbirine takılır), kablo takımı kartın SMA ya da RP-SMA soketine. Kartta bu çıkış adından tanınmazsa bağlantı doğrulanmaz, kablo malzeme listesine eklenmez ve uyarı verilir.',
+    'Dahili anten kablosu Ø1,13 mm mikro koaksiyel, 150 mm\'den kısa ve döngüsüz olmalıdır. Panel RF konnektörünün kablosu kartın uyumlu RF çıkışına takılır: pigtail u.FL ya da I-PEX MHF I konnektörüne (birbirine takılır), kablo takımı kartın SMA ya da RP-SMA soketine. Kartta bu çıkış adından tanınmazsa bağlantı doğrulanmaz, kablo malzeme listesine eklenmez ve uyarı verilir. Kart tarafı Gelişmiş görünümde panel satırından elle de seçilir (ör. adı "J5" olan u.FL); parçanın adı soket türünü vermiyorsa kullanıcı onaylar, ad türü veriyorsa onay onu değiştirmez. Elle seçilen bağlantı bulguda "elle seçildi" diye görünür.',
     [S.taoglasFlex, S.uflMhf], 'high', 91),
 
   /* ---------- Kart kenarı tutucu ---------- */
@@ -599,7 +599,7 @@ export const RULES = {
     'Anten çevresi en az 15 mm boş kalmalı (Espressif; Microchip metal parçalar için 31,75 mm); metal vida, insert, aralayıcı ve somun anteni bozar, verimi 3–10 dB düşürür.',
     [S.espressif, S.microchip, S.antenova], 'high', 57),
   'RF-METAL-BODY': R('İletken gövde ve dahili anten', 'rf', ALL, 'error',
-    'Metal ya da iletken dolgulu gövde dahili anteni tamamen perdeler; panel RF konnektörüyle dış anten, RF penceresi, RF geçirgen (katkısız plastik) kapak ya da plastik gövde gerekir. Kapak RF geçirgense anten yalnız kapak yönünde yayın yapar. RF parçası adından tanınır (anten adı ya da kablosuz yonga ve modül ailesi); adından tanınan parça yoksa iletken gövdede bilgi verilir: kartta radyo varsa gövde sinyali keser. Panel RF konnektörü ancak kartın uyumlu RF çıkışına (u.FL / MHF I, SMA, RP-SMA) bağlandığı doğrulanır ve konnektör hatasız yerleşirse kontrolü geçirir; panelde konnektör olması tek başına yetmez.',
+    'Metal ya da iletken dolgulu gövde dahili anteni tamamen perdeler; panel RF konnektörüyle dış anten, RF penceresi, RF geçirgen (katkısız plastik) kapak ya da plastik gövde gerekir. Kapak RF geçirgense anten yalnız kapak yönünde yayın yapar. RF parçası adından tanınır (anten adı ya da kablosuz yonga ve modül ailesi); adından tanınan parça yoksa iletken gövdede bilgi verilir: kartta radyo varsa gövde sinyali keser. Panel RF konnektörü ancak kartın uyumlu RF çıkışına (u.FL / MHF I, SMA, RP-SMA) bağlandığı doğrulanır ve konnektör hatasız yerleşirse kontrolü geçirir; panelde konnektör olması tek başına yetmez. Çıkış adından tanınmıyorsa kart tarafı panel satırından elle seçilip soket türü onaylanır.',
     [S.taoglasFlex, S.antenova, S.digi, S.uflMhf], 'high', 17),
   'RF-LOSSY-MATERIAL': R('Karbon fiber katkılı malzeme ve anten', 'rf', ALL, 'warn',
     'Karbon fiber ve karbon siyahı katkılı plastikler iletken ve kayıplıdır; anten bölgesinde kullanılmamalıdır.',

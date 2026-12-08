@@ -834,6 +834,9 @@ details.port-group > summary:hover .pg-title { text-decoration: underline; text-
 .pp-f select, .pp-f input { font-size: var(--fs-sm); color: var(--text); min-height: var(--h-sm); padding: 0 6px; border: 1px solid var(--border-control); border-radius: var(--r-sm); background: var(--surface); min-width: 0; }
 .pp-f select { max-width: 170px; }
 .pp-f.num input { width: 66px; font-family: var(--mono); }
+/* RF kart tarafı (V2.19.2): parça adları uzun; seçim satırın kalanını kaplar, soket seçimi yanında ya da altında */
+.pp-f.board { flex: 1 1 170px; min-width: 0; }
+.pp-f.board select { max-width: none; width: 100%; }
 /* Yer tutucu metin (ör. freze çapı alanındaki kural değeri) her temada okunur karşıtlıkta (WCAG 1.4.3) */
 input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 1; }
 .pp-f input::placeholder { color: var(--text-2); opacity: 1; font-style: italic; }

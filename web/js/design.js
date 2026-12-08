@@ -42,7 +42,7 @@ export function rfOutputFamily(name) {
 
 import { detectPorts, isConnectorName, isPortName, manualPort, partWallGap, PORT_SIDES } from './ports.js';
 import { compileFamilies, mateFor, applyUserMate, needsMate, mateLabel, dirLabel } from './mating.js';
-import { planPanel, panelData, FACE_LABEL, holeText, rfMatesText } from './panel.js';
+import { planPanel, panelData, FACE_LABEL, holeText, rfUnlinkedWhy } from './panel.js';
 import { planMount } from './mount.js';
 import { planEdgeHold, holdSpreadCheck } from './edgehold.js';
 import { planSnap } from './snap.js';
@@ -2812,6 +2812,12 @@ export function computeDesign(analysis, rules, params, options = {}) {
   // bağlanır. Açılan port (duvardan dışarı veren konnektör) boşta sayılmaz
   const rfOutputs = analysis.parts.filter((pt) => !pt.isBoard && pt.box && !portIds.has(pt.id) && rfOutputFamily(pt.name))
     .map((pt) => ({ id: pt.id, name: pt.name, box: pt.box, family: rfOutputFamily(pt.name) }));
+  // Kart tarafı elle seçildiyse (V2.19.2, panel parçasının rfBoard alanı) seçilebilen bütün parçalar: adından aile tanınmasa
+  // da (ör. "J5") kullanıcı aileyi onaylayabilir. Açılan port işaretlenir (kart tarafı olamaz, panel.js manualRfLink)
+  const rfBoardParts = (options.panelParts || []).some((sp) => sp?.rfBoard)
+    ? analysis.parts.filter((pt) => !pt.isBoard && pt.box)
+      .map((pt) => ({ id: pt.id, name: pt.name, box: pt.box, family: rfOutputFamily(pt.name), port: portIds.has(pt.id) }))
+    : [];
   // IP'de panel ve rakor yolundaki portlar (Spec §4.2): kart konnektörüne açıklık açılmaz; aynı duvara IP67 panel parçası ya
   // da kablo rakoru kendiliğinden eklenir (kullanıcının panel listesine yazılmaz, her hesapta porttan türetilir). Tercih
   // edilen konum konnektörün duvar boyunca orta noktası ve yüksekliğidir (u duvar merkezine, v z0'a göre); orası doluysa en
@@ -2847,7 +2853,7 @@ export function computeDesign(analysis, rules, params, options = {}) {
     specs: [...autoPanel, ...(options.panelParts || [])], types: options.toolbox?.panel || [], analysis, rules, p, cav, center, wall, floorTop, cavTop, zTop, z0,
     lidT, rIn, rOut, outer, fit, lipT, lipBars, standoffs, lidTubes, cornerBosses, lidHoles, screws, ports: wallPorts, groove, seal,
     obstacles, boardObstacles, boardTop: b.top, tol, lidTol, sideRoom, lidOpenings,
-    rfParts: rfAll.filter((pt) => !portIds.has(pt.id)).length ? rfAll.filter((pt) => !portIds.has(pt.id)) : rfAll, rfOutputs,
+    rfParts: rfAll.filter((pt) => !portIds.has(pt.id)).length ? rfAll.filter((pt) => !portIds.has(pt.id)) : rfAll, rfOutputs, rfBoardParts,
   });
   bom.push(...panel.bom);
   parts.push(...panel.parts);
@@ -3278,7 +3284,8 @@ export function computeDesign(analysis, rules, params, options = {}) {
   const rfLinks = panel.rfLinks || [];
   const rfLinked = rfLinks.length > 0;
   const rfItems = panel.items.filter((it) => it.kind === 'rf');
-  const linkText = (lk) => `kartın RF çıkışı (${lk.name}) ${lk.title} (${FACE_LABEL[lk.face]}) üzerinden dış antene bağlanıyor`;
+  // Kart tarafı elle seçildiyse (V2.19.2) bulgu bunu söyler: bağlantı adından değil kullanıcının seçiminden
+  const linkText = (lk) => `kartın RF çıkışı (${lk.name}${lk.manual ? ', elle seçildi' : ''}) ${lk.title} (${FACE_LABEL[lk.face]}) üzerinden dış antene bağlanıyor`;
   const linkFocus = (lk) => (lk.partId != null ? { partId: lk.partId } : null);
   if (antZone.length) {
     if (conductiveBody && rfLinked) {
@@ -3301,12 +3308,21 @@ export function computeDesign(analysis, rules, params, options = {}) {
       if (unplaced) {
         why = ` ${unplaced.title} kartın ${unplaced.rfLink.name} çıkışına bağlanır ama yerleşmedi; Panel elemanları bulgusu giderilmeli.`;
       } else if (unlinked.length) {
-        const mates = [...new Set(unlinked.flatMap((it) => it.pd?.mates || []))];
-        why = ` Kartta uyumlu RF çıkışı doğrulanmadı: ${[...new Set(unlinked.map((it) => it.title))].join(', ')} kartın radyosuna bağlanamaz (adıyla tanınan boşta ${rfMatesText(mates)} yok); kablo malzeme listesine eklenmedi.`;
+        // Neden parça başına (V2.19.2): kart tarafı otomatikse adıyla tanınan boşta çıkış yok; elle seçildiyse seçilen parçanın
+        // durumu (bulunamadı, başka konnektöre bağlı, port, aile onaylanmadı ya da uyumsuz; panel.js rfUnlinkedWhy)
+        const autoU = unlinked.filter((it) => !it.rfFail);
+        const mates = [...new Set(autoU.flatMap((it) => it.pd?.mates || []))];
+        const whys = [...new Set([...(autoU.length ? [rfUnlinkedWhy(null, mates)] : []),
+          ...unlinked.filter((it) => it.rfFail).map((it) => rfUnlinkedWhy(it.rfFail, it.pd?.mates))])];
+        why = ` Kartta uyumlu RF çıkışı doğrulanmadı: ${[...new Set(unlinked.map((it) => it.title))].join(', ')} kartın radyosuna bağlanamaz (${whys.join('; ')}); kablo malzeme listesine eklenmedi.`;
       } else if (!fam) {
         why = ' Kartta u.FL ya da SMA çıkışı adıyla tanınmadı: panel konnektörü ancak kartın radyosu ona bağlanabiliyorsa işe yarar.';
       }
-      const fx = [lidFix, sma].filter(Boolean);
+      // Bağlanmayan elle eklenmiş panel RF konnektörü: kart tarafı Gelişmiş'teki panel satırından seçilir (V2.19.2; porttan
+      // eklenen parçanın kart tarafı portun kendisidir)
+      const boardIt = unplaced ? null : unlinked.find((it) => !it.autoPort);
+      const boardFix = boardIt ? { key: 'panelBoard', value: boardIt.uid, label: 'Kart tarafını seç' } : null;
+      const fx = [lidFix, sma, boardFix].filter(Boolean);
       add('error', `${rules.label} gövde kartın dahili antenini (${antNames}) tamamen perdeler: panel RF konnektörüyle dış anten, plastik kapak ya da RF penceresi gerekir.${why}${lidFix ? ` Kapak ${options.rfLid.label} yapılırsa anten kapak yönünde yayın yapar.` : ''}`,
         fx[0] || null, antFocus, 'RF-METAL-BODY', fx.length > 1 ? { fixes: fx } : null);
     } else if (mixedLid && lidConductive && !rfLinked) {

@@ -5241,6 +5241,149 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     J({ fam: ['D_SMA', 'Diode_SMD:D_SMA_Handsoldering', 'SMAJ5.0A', 'Conn_SMA_Jack'].map((n) => [n, fam(n)]), rf10: rf10 && [rf10.level, rf10.text] }));
 }
 
+// ---------- V2.19.2 RF kart tarafı elle seçilir: adından tanınmayan çıkış (ör. "J5") panel satırından ----------
+// V2.19.1'de kablonun karttaki ucu yalnız parça adından tanınıyordu (rfOutputFamily). Adı "J5" olan u.FL tanınmıyor, metal
+// gövdede RF-METAL-BODY hatası SMA ile giderilemiyordu (yalnız RF geçirgen kapak kalıyordu). Panel parçasının rfBoard alanı
+// ({ id, name, family }) kart tarafını seçer; ad aile vermiyorsa family kullanıcının onayıdır. Elle seçim otomatikten önce gelir
+{
+  const J = (v) => JSON.stringify(v);
+  const fam = (await import('../js/design.js')).rfOutputFamily;
+  const panelMod = await import('../js/panel.js');
+  const al = await rulesFor('cnc/al6061');
+  const pcR = await rulesFor('cnc/pc');
+  const room = { userParams: { pcbClearance: 4, topClearance: 12 } };
+  const sma = (extra = {}) => ({ uid: 'rf1', type: 'sma-bh', size: null, face: null, u: null, v: null, ...extra });
+  // Sentetik karta parça ekler; kimlikler sırayla analysis.parts.length'ten
+  const withParts = (defs) => {
+    const n0 = analysis.parts.length;
+    const extra = defs.map(([name, box], k) => ({ id: n0 + k, name, meshIdx: [n0 + k], box, isBoard: false, edges: [] }));
+    return { an: { ...analysis, parts: [...analysis.parts, ...extra], meshBoxes: [...analysis.meshBoxes, ...extra.map((q) => q.box)] }, ids: extra.map((q) => q.id) };
+  };
+  const NEAR = { min: [8, 1, 1.6], max: [11, 4, 2.85] }; // −X/−Y köşesine yakın (V2.19.1 testindeki u.FL'nin yeri)
+  const FAR = { min: [60, 44, 1.6], max: [63, 47, 2.85] }; // +Y kenarına yakın, karşı köşede
+  const { an: anJ, ids: [idJ] } = withParts([['J5', NEAR]]);
+  const rfOf = (L) => L.findings.find((x) => x.rule === 'RF-METAL-BODY');
+  const pcOf = (L, level = null) => L.findings.filter((x) => x.rule === 'PNL-RF-CABLE' && (!level || x.level === level));
+  const itemOf = (L, uid = 'rf1') => (L.design.panel?.items || []).find((it) => it.uid === uid);
+  const pig = (L) => L.design.bom.filter((l) => /pigtail/i.test(l));
+  const cables = (L) => (L.design.parts || []).filter((q) => q.kind === 'cable');
+  // Düzeltme anahtarları sırayla (fixes varsa fixes[0] === fix)
+  const keys = (fd) => (fd?.fixes?.length ? fd.fixes : [fd?.fix]).filter(Boolean).map((x) => `${x.key}:${x.value}`);
+  const MSG = 'Kartta uyumlu RF çıkışı doğrulanmadı';
+  const J5U = { id: idJ, name: 'J5', family: 'ufl' };
+
+  // 1) Ailesi onaylanan J5'e bağlanır
+  const L1 = runDesignLoop(anJ, al, room, opts({ panelParts: [sma({ rfBoard: J5U })] }));
+  const it1 = itemOf(L1);
+  const rf1 = rfOf(L1);
+  const pc1 = pcOf(L1)[0];
+  check('v2192: adından tanınmayan J5 elle seçilip ailesi u.FL onaylanınca bağlanır: SMA J5\'e yakın duvarda (−X/−Y), RF-METAL-BODY geçer ve "J5, elle seçildi" der; listede 50 mm pigtail; PNL-RF-CABLE bilgi "elle seçildi"',
+    fam('J5') === null && it1?.rfLink?.name === 'J5' && it1.rfLink.manual === true && !it1.autoFail && ['-X', '-Y'].includes(it1.face) &&
+    rf1?.level === 'ok' && rf1.text.includes('J5') && rf1.text.includes('elle seçildi') &&
+    it1.pigtail === 50 && pig(L1).some((l) => l.includes('50 mm')) && cables(L1).length === 1 &&
+    pc1?.level === 'info' && pc1.text.includes('J5') && pc1.text.includes('elle seçildi'),
+    J({ item: it1 && [it1.face, it1.autoFail, it1.pigtail, it1.rfLink], rf: rf1 && [rf1.level, rf1.text], pc: pc1 && [pc1.level, pc1.text] }));
+
+  // 2) Ailesi onaylanmamış J5: bağlantı yok
+  const L2 = runDesignLoop(anJ, al, room, opts({ panelParts: [sma({ rfBoard: { ...J5U, family: null } })] }));
+  const it2 = itemOf(L2);
+  const rf2 = rfOf(L2);
+  const pc2 = pcOf(L2)[0];
+  check('v2192: J5 elle seçildi ama ailesi onaylanmadı: bağlantı yok; RF-METAL-BODY hata ("Kartta uyumlu RF çıkışı doğrulanmadı", J5 adıyla), PNL-RF-CABLE uyarısı J5\'i ve onayı söyler; kablo listede yok',
+    !!it2 && it2.rfLink == null && rf2?.level === 'error' && rf2.text.includes(MSG) && rf2.text.includes('J5') &&
+    pc2?.level === 'warn' && pc2.text.includes('J5') && /onay/.test(pc2.text) && !pig(L2).length && !cables(L2).length,
+    J({ item: it2 && [it2.rfLink, it2.rfFail], rf: rf2 && [rf2.level, rf2.text], pc: pc2 && [pc2.level, pc2.text] }));
+
+  // 3) Adından bağlanamayan SMA: "Kart tarafını seç" düzeltmesi (Gelişmiş'teki panel satırına götürür)
+  const L3 = runDesignLoop(anJ, al, room, opts({ panelParts: [sma()] }));
+  const rf3 = rfOf(L3);
+  const pc3 = pcOf(L3)[0];
+  const rf3b = rfOf(runDesignLoop(anJ, al, room, opts({ rfLid: { id: 'cnc/pc', label: pcR.label }, panelParts: [sma()] })));
+  check('v2192: adından bağlanamayan SMA: RF-METAL-BODY ve PNL-RF-CABLE düzeltmesi kart tarafı seçimi (panelBoard rf1); RF geçirgen kapak önerisi varsa o birinci kalır',
+    rf3?.level === 'error' && J(keys(rf3)) === J(['panelBoard:rf1']) && pc3?.level === 'warn' && J(keys(pc3)) === J(['panelBoard:rf1']) &&
+    J(keys(rf3b)) === J(['lidSel:cnc/pc', 'panelBoard:rf1']),
+    J({ rf3: rf3 && [rf3.level, keys(rf3)], pc3: pc3 && [pc3.level, keys(pc3)], rf3b: keys(rf3b) }));
+
+  // 4) Uyumsuz aile: kullanıcının onayı adın ailesini ezmez
+  const { an: anS, ids: [idS] } = withParts([['SMA_Edge_Mount', { min: [10, 20, 1.6], max: [16, 26, 7.6] }]]);
+  const L4 = runDesignLoop(anS, al, room, opts({ panelParts: [sma({ rfBoard: { id: idS, name: 'SMA_Edge_Mount', family: 'ufl' } })] }));
+  const it4 = itemOf(L4);
+  const pc4 = pcOf(L4)[0];
+  check('v2192: uyumsuz aile: pigtail\'li SMA (u.FL ucu) elle seçilen kenar SMA soketine bağlanmaz, adın ailesi onaydan önce gelir; uyarı parçayı ve "SMA soketi"ni söyler',
+    !!it4 && it4.rfLink == null && pc4?.level === 'warn' && pc4.text.includes('SMA_Edge_Mount') && pc4.text.includes('SMA soketi') && rfOf(L4)?.level === 'error',
+    J({ item: it4 && [it4.rfLink, it4.rfFail], pc: pc4 && [pc4.level, pc4.text] }));
+
+  // 5) İki uyumlu çıkış: otomatikte boştaki ilki, elle seçimde seçilen
+  const { an: an2, ids: [, idB] } = withParts([['U.FL-R-SMT-1', NEAR], ['IPEX_MHF1_Receptacle', FAR]]);
+  const i5a = itemOf(runDesignLoop(an2, al, room, opts({ panelParts: [sma()] })));
+  const L5b = runDesignLoop(an2, al, room, opts({ panelParts: [sma({ rfBoard: { id: idB, name: 'IPEX_MHF1_Receptacle', family: null } })] }));
+  const i5b = itemOf(L5b);
+  const rf5 = rfOf(L5b);
+  check('v2192: iki uyumlu çıkış: otomatikte boştaki ilk (U.FL-R-SMT-1, −X/−Y); elle seçilen IPEX_MHF1_Receptacle\'a bağlanır (adından u.FL, onay gerekmez), SMA ona yakın duvarda (+X/+Y), RF-METAL-BODY geçer',
+    i5a?.rfLink?.name === 'U.FL-R-SMT-1' && i5a.rfLink.manual !== true && ['-X', '-Y'].includes(i5a.face) &&
+    i5b?.rfLink?.name === 'IPEX_MHF1_Receptacle' && i5b.rfLink.manual === true && ['+X', '+Y'].includes(i5b.face) && rf5?.level === 'ok',
+    J({ a: i5a && [i5a.face, i5a.rfLink], b: i5b && [i5b.face, i5b.rfLink], rf: rf5 && [rf5.level, rf5.text] }));
+
+  // 6) Elle seçim otomatikten önce; bir çıkışa tek kablo
+  const { an: anU, ids: [idU] } = withParts([['U.FL-R-SMT-1', NEAR]]);
+  const L6a = runDesignLoop(anU, al, room, opts({ panelParts: [sma(), sma({ uid: 'rf2', rfBoard: { id: idU, name: 'U.FL-R-SMT-1', family: null } })] }));
+  const L6b = runDesignLoop(anJ, al, room, opts({ panelParts: [sma({ rfBoard: J5U }), sma({ uid: 'rf2', rfBoard: J5U })] }));
+  const w6 = pcOf(L6b, 'warn');
+  check('v2192: elle seçim otomatikten önce gelir (tek u.FL elle seçen rf2\'ye bağlanır, otomatik rf1 bağlanmaz); aynı parçayı seçen ikinci SMA bağlanmaz, uyarı J5\'in başka panel konnektörüne bağlı olduğunu söyler',
+    itemOf(L6a, 'rf2')?.rfLink?.name === 'U.FL-R-SMT-1' && !!itemOf(L6a, 'rf1') && itemOf(L6a, 'rf1').rfLink == null &&
+    itemOf(L6b, 'rf1')?.rfLink?.name === 'J5' && !!itemOf(L6b, 'rf2') && itemOf(L6b, 'rf2').rfLink == null &&
+    w6.length === 1 && w6[0].text.includes('J5') && /başka/.test(w6[0].text),
+    J({ a: ['rf1', 'rf2'].map((u) => itemOf(L6a, u)?.rfLink?.name ?? null), b: ['rf1', 'rf2'].map((u) => itemOf(L6b, u)?.rfLink?.name ?? null), w: w6.map((x) => x.text) }));
+
+  // 7) Kartta olmayan parça; kimliği değişen ama adı tek olan parça adından bulunur
+  const L7a = runDesignLoop(anJ, al, room, opts({ panelParts: [sma({ rfBoard: { id: 999, name: 'J99', family: 'ufl' } })] }));
+  const i7b = itemOf(runDesignLoop(anJ, al, room, opts({ panelParts: [sma({ rfBoard: { id: 999, name: 'J5', family: 'ufl' } })] })));
+  const pc7 = pcOf(L7a)[0];
+  check('v2192: elle seçilen parça kartta yoksa bağlantı yok, uyarı "J99 … bulunamadı"; kimliği değişen ama adı kartta tek olan parça adından bulunur (J5)',
+    !!itemOf(L7a) && itemOf(L7a).rfLink == null && pc7?.level === 'warn' && pc7.text.includes('J99') && /bulunamadı/.test(pc7.text) &&
+    i7b?.rfLink?.name === 'J5' && i7b.rfLink.manual === true,
+    J({ a: pc7 && [pc7.level, pc7.text], b: i7b?.rfLink ?? null }));
+
+  // 8) Duvardan açılan port kart tarafı olamaz (konnektör zaten dışarı veriyor). Port, ağ kesitinden bulunur (ports.js
+  // detectPorts): bu düzenekte parçaların kutu ağları da verilir
+  const boxMesh = (bx) => {
+    const [x0, y0, z0] = bx.min; const [x1, y1, z1] = bx.max;
+    return { position: new Float32Array([x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1]),
+      index: new Uint32Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]) };
+  };
+  const { an: anP0, ids: [idP] } = withParts([['SMA_Edge_Mount', { min: [40, -8, 1.6], max: [46, 6, 7.6] }]]);
+  const anP = { ...anP0, meshes: anP0.meshBoxes.map(boxMesh) };
+  const L8 = runDesignLoop(anP, al, room, opts({ panelParts: [sma({ type: 'sma-bh-ip67', rfBoard: { id: idP, name: 'SMA_Edge_Mount', family: null } })] }));
+  const pc8 = pcOf(L8)[0];
+  check('v2192: duvardan açılan port (kenar SMA, açıklığı açık) elle seçilse de bağlanmaz; uyarı parçanın port olduğunu söyler',
+    (L8.design.ports || []).some((p) => p.name === 'SMA_Edge_Mount' && p.enabled) && !!itemOf(L8) && itemOf(L8).rfLink == null &&
+    pc8?.level === 'warn' && pc8.text.includes('SMA_Edge_Mount') && /port/.test(pc8.text),
+    J({ ports: (L8.design.ports || []).map((p) => [p.name, p.side, p.enabled]), pc: pc8 && [pc8.level, pc8.text] }));
+
+  // 9) Proje dosyasındaki kart tarafı doğrulanır
+  const nr = panelMod.normRfBoard;
+  check('v2192: normRfBoard: projedeki kart tarafı kimlik ve ad ister; aile yalnız ufl / sma / rpsma (başkası onaysız sayılır); fazla alan atılır',
+    typeof nr === 'function' && nr(null) === null && nr(undefined) === null && nr('J5') === null && nr({ name: 'J5' }) === null && nr({ id: 3 }) === null &&
+    nr({ id: 3, name: '' }) === null && J(nr({ id: 3, name: 'J5' })) === J({ id: 3, name: 'J5', family: null }) &&
+    J(nr({ id: 3, name: 'J5', family: 'ufl', x: 1 })) === J({ id: 3, name: 'J5', family: 'ufl' }) &&
+    J(nr({ id: 3, name: 'J5', family: 'mhf4' })) === J({ id: 3, name: 'J5', family: null }) && J(nr({ id: '7', name: 'J7', family: 'rpsma' })) === J({ id: '7', name: 'J7', family: 'rpsma' }),
+    typeof nr === 'function' ? J([nr({ id: 3, name: 'J5', family: 'mhf4' }), nr({ name: 'J5' }), nr({ id: 3, name: 'J5', family: 'ufl', x: 1 })]) : 'normRfBoard yok');
+
+  // 10) Kart tarafı listesi (Gelişmiş › Panel elemanları satırı)
+  const ch = panelMod.rfBoardChoices;
+  const parts = [
+    { id: 1, name: 'R12', family: null, port: false }, { id: 2, name: 'J10', family: null, port: false },
+    { id: 3, name: 'J5', family: null, port: false }, { id: 4, name: 'SMA_Edge_Mount', family: 'sma', port: false },
+    { id: 5, name: 'U.FL-R-SMT-1', family: 'ufl', port: false }, { id: 6, name: 'USB_C', family: null, port: true },
+    { id: 7, name: 'Conn_01x02', family: null, port: false }, { id: 8, name: 'C3', family: null, port: false },
+    { id: 9, name: 'IPEX_MHF1', family: 'ufl', port: false }, { id: 10, name: 'SW1_BOOTSEL_button', family: null, port: false },
+  ];
+  const g10 = typeof ch === 'function' ? ch(parts, { mates: ['ufl'], exclude: new Set([9]) }) : null;
+  check('v2192: rfBoardChoices: önce adından RF çıkışı (kablonun ucuna uyan önce), sonra konnektör (adından ya da J/P/X/CN referansı; düğme ve anahtar değil), sonra diğerleri; doğal sıra; açık port ve dışlanan parça (porttan eklenen panel parçasının konnektörü) yok',
+    J((g10 || []).map((x) => [x.id, x.options.map((o) => o.name)])) === J([['rf', ['U.FL-R-SMT-1', 'SMA_Edge_Mount']], ['conn', ['Conn_01x02', 'J5', 'J10']], ['other', ['C3', 'R12', 'SW1_BOOTSEL_button']]]),
+    J(g10));
+}
+
 // ---------- Sonuç ----------
 const failed = results.filter((r) => !r.pass);
 document.getElementById('sum').innerHTML = failed.length

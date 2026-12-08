@@ -30,7 +30,7 @@ import { OPPOSITE_SIDE } from '../insertpath.js';
 import { USAGES, isUserUsage } from '../ipport.js';
 
 /** Aramanın uygulayabildiği düzeltme anahtarları. Ölçü ya da gereksinim isteyenler (portEdit, panelAdd, panelAuto,
- * mountType, material, lidMaterial) ve port sızdırmazlık yolu (portSeal) kullanıcıya kalır. portPlug: açıklık fiş zarfı
+ * panelBoard, mountType, material, lidMaterial) ve port sızdırmazlık yolu (portSeal) kullanıcıya kalır. portPlug: açıklık fiş zarfı
  * tablosuna göre; portEnclose: taşan parça kutunun içine alınır (IP'de kart dik insin diye). insertRoom: duvarı geçen
  * konnektörlü kart kaydırılarak takılsın diye karşı duvar uzatılır (kaydırma payı). portUsage (V2.11, spec §4.5): portun
  * kullanımı yalnız kullanıcı seçmediyse değişir (isUserUsage); sideRoom: port kapağı ya da rakor sığsın diye duvarın dikey

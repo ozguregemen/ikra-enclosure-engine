@@ -14,11 +14,11 @@
  * "Güncel" karşılaştırması geometrinin parmak iziyle yapılır (muafiyet, süzgeç gibi geometri dışı değişiklikler
  * yeniden oluşturma tetiklemez).
  */
-import { defaultParams, paramHint, pickScrew, screwTable, libraryTypes, resolveRecess, LID_MODES, PARAM_FIELDS, rfZoneParts, isRfLossy, isRfConductive, PORT_ADJ_LIMITS, RF_LID_ORDER } from './design.js';
+import { defaultParams, paramHint, pickScrew, screwTable, libraryTypes, resolveRecess, LID_MODES, PARAM_FIELDS, rfZoneParts, isRfLossy, isRfConductive, PORT_ADJ_LIMITS, RF_LID_ORDER, rfOutputFamily } from './design.js';
 import { SNAP_RELEASE, SNAP_COUNTS } from './snap.js';
 import { buildSheets, exportPdf } from './drawing.js';
 import { createToolbox, headIcon, insertIcon, panelIcon } from './toolbox.js';
-import { FACE_LABEL, holeText } from './panel.js';
+import { FACE_LABEL, holeText, normRfBoard, rfBoardChoices, rfUnlinkedWhy, RF_FAMILIES, RF_FAMILY_LABEL } from './panel.js';
 import { loadPreferred, savePreferred, parsePreferredCsv, matchPreferred, bomCsv, preferredTemplateCsv } from './bom.js';
 import { assemblyItems, coverParts } from './assembly.js';
 import { FIT_CLASSES, toleranceOf } from './fits.js';
@@ -247,7 +247,7 @@ export function createDesignUI({ viewer, ui }) {
     inserts: null, // inserts.json
     insertSpec: { type: 'auto', variant: 'auto', nut: 'iso4032', standoff: 'hex-ff', standoffMat: 'auto' },
     panelLib: null, // panel-parts.json
-    panelParts: [], // [{ uid, type, size, face, u, v, custom }] — null = otomatik
+    panelParts: [], // [{ uid, type, size, face, u, v, custom, rfBoard? }] — null = otomatik; rfBoard { id, name, family }: RF kart tarafı (V2.19.2)
     preferred: loadPreferred(), // şirket tercihli parça listesi (yalnızca bu tarayıcıda)
     fits: { lid: 'normal', screw: 'normal' }, // geçme sınıfları
     mount: { type: 'ears', size: 'M4', count: 4, axis: 'auto', hole: 'round' }, // kutunun sabitlenmesi (yeni kartta kulak; proje açılışında importState)
@@ -2758,20 +2758,54 @@ export function createDesignUI({ viewer, ui }) {
         custom = `<div class="pp-custom">${[['d', 'Delik Ø'], ['flat', 'Düzlük'], ['af', 'Somun SW'], ['panelMax', 'En kalın et'], ['inner', 'İç boy']].map(([k, label]) =>
           `<label class="pp-f num"><span>${label}</span><input type="text" inputmode="decimal" data-pp="c-${k}" value="${n2(c[k])}"></label>`).join('')}</div>`;
       }
-      const rfWarn = rfNoLink ? { level: 'warn', text: 'kartta uyumlu RF çıkışı doğrulanmadı; kablo malzeme listesine eklenmedi (Kontrol panelindeki bulguya bakın)' } : null;
+      // Kart tarafı (V2.19.2): kablonun karttaki ucu. Otomatik: adından tanınan boştaki ilk uyumlu çıkış; elle: kartın bir
+      // parçası (önce adından RF çıkışı, sonra konnektörler, sonra diğerleri; açık port yok). Adı soket türü vermiyorsa
+      // kullanıcı onaylar (Soket); onaylanmadan bağlantı sayılmaz
+      let board = '';
+      if (t.kind === 'rf') {
+        const sel = normRfBoard(sp.rfBoard);
+        const openPorts = new Set((d?.ports || []).filter((p) => p.enabled).map((p) => p.partId));
+        const cand = (state.analysis?.parts || []).filter((pt) => !pt.isBoard && pt.box)
+          .map((pt) => ({ id: pt.id, name: pt.name, family: rfOutputFamily(pt.name), port: openPorts.has(pt.id) }));
+        const groups = rfBoardChoices(cand, { mates: t.mates || [], exclude: new Set(autos.map((a) => a.rfLink?.partId).filter((x) => x != null)) });
+        // Kimlik eşleşmezse adı kartta tek olan parça (panel.js manualRfLink ile aynı)
+        const same = sel ? groups.flatMap((g) => g.options).filter((o) => o.name === sel.name) : [];
+        const selOpt = sel ? same.find((o) => String(o.id) === String(sel.id)) || (same.length === 1 ? same[0] : null) : null;
+        const autoLab = sel ? 'adından' : it?.rfLink ? it.rfLink.name : 'adından tanınmadı';
+        const optText = (o) => `${o.name}${o.family ? ` · ${RF_FAMILY_LABEL[o.family]}` : ''}`;
+        board = `<label class="pp-f board"><span>Kart tarafı<span class="vh"> (kablonun karttaki ucu)</span></span><select data-pp="board"><option value="">Otomatik (${esc(autoLab)})</option>` +
+          (sel && !selOpt ? `<option value="${esc(String(sel.id))}" selected>${esc(sel.name)} (listede yok)</option>` : '') +
+          groups.map((g) => `<optgroup label="${esc(g.label)}">${g.options.map((o) =>
+            `<option value="${esc(String(o.id))}" ${selOpt && o.id === selOpt.id ? 'selected' : ''}>${esc(optText(o))}</option>`).join('')}</optgroup>`).join('') +
+          '</select></label>' +
+          (selOpt && !selOpt.family ? `<label class="pp-f"><span>Soket<span class="vh"> (${esc(selOpt.name)} parçasının türü)</span></span><select data-pp="boardFamily"><option value="">Onaylanmadı</option>` +
+            RF_FAMILIES.map((f) => `<option value="${f}" ${sel.family === f ? 'selected' : ''}>${esc(RF_FAMILY_LABEL[f])}</option>`).join('') + '</select></label>' : '');
+      }
+      const rfWarn = rfNoLink ? { level: 'warn', text: `kartta uyumlu RF çıkışı doğrulanmadı (${rfUnlinkedWhy(it.rfFail, it.pd?.mates)}); kablo malzeme listesine eklenmedi` } : null;
       const first = it ? (it.autoFail ? { level: 'error', text: 'çakışmasız yer bulunamadı (Kontrol panelindeki bulguya bakın)' }
         : it.issues.find((q) => q.level === 'error') || rfWarn || it.issues.find((q) => q.level === 'warn')) : null;
       const info = !it ? '' : it.kind === 'lightpipe' ? `${it.positions.length} LED · L ${[...new Set(it.positions.map((q) => n2(q.L)))].join(' / ')} mm`
         : it.kind === 'foot' ? `taban köşeleri · Ø${n2(it.pd.d)} × ${n2(it.pd.h)}`
-          : `${holeText(it.hole)}${it.spot ? ` · lamba Ø${n2(it.spot.d)} × ${n2(it.spot.depth)}` : ''}${it.pigtail ? ` · pigtail ${it.pigtail} mm` : ''}${it.rfLink ? ` · kart tarafı ${it.rfLink.name}` : ''}` +
+          : `${holeText(it.hole)}${it.spot ? ` · lamba Ø${n2(it.spot.d)} × ${n2(it.spot.depth)}` : ''}${it.pigtail ? ` · pigtail ${it.pigtail} mm` : ''}${it.rfLink ? ` · kart tarafı ${it.rfLink.name}${it.rfLink.manual ? ' (elle seçildi)' : ''}` : ''}` +
             `${it.wallNeed ? ` · duvara almak için üst boşluk ${n2(it.wallNeed)} mm` : ''}`;
       return `<div class="pp-row" data-uid="${sp.uid}">
         <div class="pp-head"><span class="tb-pl-dot ${lvl}" aria-hidden="true"></span>${panelIcon(t.kind)}<span class="pp-title">${esc(title)}</span>
           <button type="button" class="icon-btn" data-pp-del aria-label="${esc(title)} kaldır" title="Kaldır">×</button></div>
-        ${fields ? `<div class="pp-fields">${fields}</div>` : ''}${custom}
+        ${fields ? `<div class="pp-fields">${fields}</div>` : ''}${custom}${board ? `<div class="pp-fields pp-board">${board}</div>` : ''}
         <div class="pp-msg small ${first ? 't-' + (first.level === 'error' ? 'err' : 'warn') : 'muted'}">${first ? `${LEVEL_LABEL[first.level]}: ` : ''}${esc(first ? first.text : info)}</div>
       </div>`;
     }).join('') : autos.length ? '' : '<div class="hole-empty">Panel elemanı yok. SMA/RP-SMA, kablo rakoru, basınç dengeleme, ışık borusu, lastik ayak ya da veri sayfasından özel delik eklenebilir.</div>');
+  }
+
+  /** Bulgudaki "Kart tarafını seç" (V2.19.2): Tasarım aşaması ve Panel elemanları kartı açılır, odak satırın kart tarafı seçimine */
+  function openPanelBoard(uid) {
+    ui.selectStage('design');
+    const card = document.querySelector('#side .card[data-cat="panel"]');
+    const tg = card?.querySelector('.card-toggle');
+    if (tg && tg.getAttribute('aria-expanded') !== 'true') tg.click();
+    if (state.design) renderPanelCard(state.design);
+    const sel = document.querySelector(`#panel-list [data-uid="${CSS.escape(String(uid))}"] select[data-pp="board"]`);
+    if (sel) { sel.scrollIntoView({ block: 'nearest' }); sel.focus(); }
   }
 
   $('#panel-list').addEventListener('change', (e) => {
@@ -2787,9 +2821,22 @@ export function createDesignUI({ viewer, ui }) {
     el.setAttribute('aria-invalid', 'false');
     el.title = '';
     if (numeric) el.blur();
+    // Kart tarafı (V2.19.2): boş = otomatik (adından); parça seçilince soket türü adından gelir, gelmiyorsa onay beklenir
+    const boardPart = key === 'board' && raw ? (state.analysis?.parts || []).find((q) => String(q.id) === raw) || null : null;
+    const label = key === 'board' ? (raw ? `Kart tarafı: ${boardPart?.name || raw}` : 'Kart tarafı otomatik')
+      : key === 'boardFamily' ? `Kart tarafı soketi: ${RF_FAMILY_LABEL[raw] || 'onaylanmadı'}` : undefined;
     changePanel(() => {
       state.panelParts = state.panelParts.map((sp) => {
         if (sp.uid !== uid) return sp;
+        if (key === 'board') {
+          const { rfBoard, ...rest } = sp;
+          if (!raw) return rest;
+          return boardPart ? { ...rest, rfBoard: { id: boardPart.id, name: boardPart.name, family: null } } : sp;
+        }
+        if (key === 'boardFamily') {
+          const cur = normRfBoard(sp.rfBoard);
+          return cur ? { ...sp, rfBoard: { ...cur, family: RF_FAMILIES.includes(raw) ? raw : null } } : sp;
+        }
         if (key === 'size') return { ...sp, size: el.value };
         if (key === 'face') return { ...sp, face: el.value || null, u: null, v: null };
         if (key === 'u' || key === 'v') {
@@ -2801,7 +2848,7 @@ export function createDesignUI({ viewer, ui }) {
         if (key.startsWith('c-') && num !== null) return { ...sp, custom: { ...(sp.custom || {}), [key.slice(2)]: num } };
         return sp;
       });
-    });
+    }, label);
   });
   $('#panel-list').addEventListener('click', (e) => {
     const pk = e.target.closest('[data-pp-port]');
@@ -3486,6 +3533,8 @@ export function createDesignUI({ viewer, ui }) {
     if (!fix) return;
     // Ayar değiştirmeyen yönlendirme: portun düzeltme alanları açılır, değer kullanıcıdan (alanlar Gelişmiş görünümdedir)
     if (fix.key === 'portEdit') { if (ui.uiMode() !== 'advanced') ui.setUiMode('advanced'); openPortEditor(fix.value, { field: fix.field || null }); return; }
+    // RF kart tarafı (V2.19.2): seçim kullanıcıdan, Gelişmiş'teki panel satırında
+    if (fix.key === 'panelBoard') { if (ui.uiMode() !== 'advanced') ui.setUiMode('advanced'); openPanelBoard(fix.value); return; }
     const before = numericFixText(fix);
     state.actionLabel = `Düzeltme: ${fd.title}`;
     // Geri alma kaydı düzeltmenin adını taşır (alt işlevler kendi genel etiketlerini yazsa da)
@@ -4652,7 +4701,8 @@ export function createDesignUI({ viewer, ui }) {
     state.insertSpec = { ...state.insertSpec, variant: 'auto' };
     if (state.cornerSpec) state.cornerSpec = { ...state.cornerSpec, length: 'auto' };
     state.cornerAxis = 'auto';
-    state.panelParts = state.panelParts.map((sp) => ({ ...sp, u: null, v: null })); // panel elemanları korunur, konumları yeni karta göre
+    // Panel elemanları korunur, konumları yeni karta göre. RF kart tarafı (V2.19.2) önceki kartın parçasıdır: otomatiğe döner
+    state.panelParts = state.panelParts.map(({ rfBoard, ...sp }) => ({ ...sp, u: null, v: null }));
     state.portOverrides = new Map();
     state.mateOverrides = new Map();
     state.portGroupOpen = new Map();
@@ -4826,7 +4876,11 @@ export function createDesignUI({ viewer, ui }) {
     if (s.screwSpec) state.screwSpec = normalizeSpec(s.screwSpec) || state.screwSpec;
     if (s.insertSpec) state.insertSpec = { ...state.insertSpec, ...s.insertSpec };
     const ptypes = panelTypes();
-    state.panelParts = (s.panelParts || []).filter((p) => ptypes.some((t) => t.id === p.type));
+    // RF kart tarafı (V2.19.2) doğrulanır: kimlik ve ad yoksa alan düşer (otomatik), bilinmeyen soket türü onaysız sayılır
+    state.panelParts = (s.panelParts || []).filter((p) => ptypes.some((t) => t.id === p.type)).map(({ rfBoard, ...p }) => {
+      const rb = normRfBoard(rfBoard);
+      return rb ? { ...p, rfBoard: rb } : p;
+    });
     if (project && (s.panelParts || []).length !== state.panelParts.length) warnings.push('Bazı panel elemanı tipleri bu sürümde yok; atlandı.');
     state.fits = { lid: 'normal', screw: 'normal', ...(s.fits || {}) };
     state.mount = { type: 'none', size: 'M4', count: 4, axis: 'auto', hole: 'round', ...(s.mount || {}) };
