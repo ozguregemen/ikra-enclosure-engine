@@ -2044,6 +2044,83 @@ for (const [rid, extra] of cases) {
       ['En yüksek parça', 'üstte 10 mm, altta 2 mm'], ['Kenar bağlantıları', 'Module_PCB_Antenna']]),
     `${chipsA.join(' · ')} | ${chipsB.join(' · ')} | ${JSON.stringify(facts)}`);
 
+  // ---------- V2.19: Temel görünümde bağlantılar (steps.js connectionGroups) ----------
+  {
+    const stepsMod = await import('../js/steps.js');
+    const cg = (d) => (typeof stepsMod.connectionGroups === 'function' ? stepsMod.connectionGroups(d) : []);
+    check('v219: connectionGroups dışa aktarılır', typeof stepsMod.connectionGroups === 'function', typeof stepsMod.connectionGroups);
+    const dW = {
+      ports: [
+        { key: '1|-Y', partId: 1, name: 'USB_B', side: '-Y', enabled: true },
+        { key: '2|-Y', partId: 2, name: 'DC_Jack', side: '-Y', enabled: false },
+      ],
+      facePorts: [
+        { key: '3|+Z', partId: 3, name: 'Header_D0', part: 'lid', face: '+Z', role: 'connector', access: 'open', blocked: null },
+        { key: '4|+Z', partId: 4, name: 'SW_Reset', part: 'lid', face: '+Z', role: 'button', access: 'closed', blocked: null },
+        { key: '5|+Z', partId: 5, name: 'Header_D8', part: 'lid', face: '+Z', role: 'connector', access: 'plugged', blocked: null },
+        { key: '6|-Z', partId: 6, name: 'J_Alt', part: 'base', face: '-Z', role: 'connector', access: 'open', blocked: { by: 'standoff' } },
+      ],
+    };
+    const g = cg(dW);
+    const row = (G, gid, k) => G.find((x) => x.id === gid)?.rows.find((r) => r.key === k);
+    const opts = (r) => (r?.options || []).map(([v, l]) => `${v}:${l}`).join(',');
+    const heads = (G) => G.map((x) => `${x.id}:${x.title}:${x.count}`).join('|');
+    check('v219: bağlantı öbekleri sırayla yan duvar, kapak, taban; başlık ve sayı Gelişmiş biçiminde',
+      heads(g) === 'wall:Yan duvarlar:2|lid:Kapak:3, 1 açık, 1 içeride fişli|base:Taban:1, 1 açık', heads(g));
+    check('v219: yan duvar satırı: onay durumu, duvar, IP yok',
+      row(g, 'wall', '1|-Y')?.on === true && row(g, 'wall', '2|-Y')?.on === false && row(g, 'wall', '1|-Y')?.side === '-Y' &&
+      row(g, 'wall', '1|-Y')?.kind === 'wall' && row(g, 'wall', '1|-Y')?.ip === false && row(g, 'wall', '1|-Y')?.partId === 1,
+      JSON.stringify(g[0]?.rows));
+    check('v219: kapak ve taban satırı: İçeride fişli yalnız kapaktaki konnektörde; tabanda Tabandan aç; çakışma notu',
+      opts(row(g, 'lid', '3|+Z')) === 'closed:Kapalı,plugged:İçeride fişli,open:Kapaktan aç' && row(g, 'lid', '3|+Z')?.value === 'open' &&
+      opts(row(g, 'lid', '4|+Z')) === 'closed:Kapalı,open:Kapaktan aç' && row(g, 'lid', '4|+Z')?.value === 'closed' &&
+      row(g, 'lid', '5|+Z')?.value === 'plugged' && row(g, 'lid', '3|+Z')?.note === '' && row(g, 'lid', '3|+Z')?.part === 'lid' &&
+      opts(row(g, 'base', '6|-Z')) === 'closed:Kapalı,open:Tabandan aç' && row(g, 'base', '6|-Z')?.note === 'Açılamadı: standoff ile çakışıyor.',
+      JSON.stringify(g.slice(1)));
+    const dI = {
+      ports: [{ key: '1|-Y', partId: 1, name: 'USB_B', side: '-Y', enabled: true, usage: 'access', usageDefault: 'access' }],
+      facePorts: [
+        { key: '3|+Z', partId: 3, name: 'Header_D0', part: 'lid', face: '+Z', role: 'connector', access: 'closed', usage: 'service', blocked: null },
+        { key: '6|-Z', partId: 6, name: 'J_Alt', part: 'base', face: '-Z', role: 'connector', access: 'closed', usage: 'none', blocked: null },
+      ],
+    };
+    const gi = cg(dI);
+    check('v219: IP: kapak ve tabanda kullanım seçimi, Servis yalnız kapaktaki konnektörde; yan duvarda IP işareti',
+      opts(row(gi, 'lid', '3|+Z')) === 'none:Kullanılmıyor,service:Servis (kapak açılarak),open:Açık (IP yok)' &&
+      row(gi, 'lid', '3|+Z')?.value === 'service' && row(gi, 'lid', '3|+Z')?.ip === true &&
+      opts(row(gi, 'base', '6|-Z')) === 'none:Kullanılmıyor,open:Açık (IP yok)' && row(gi, 'base', '6|-Z')?.value === 'none' &&
+      row(gi, 'wall', '1|-Y')?.ip === true && heads(gi) === 'wall:Yan duvarlar:1|lid:Kapak:1, 1 servis|base:Taban:1', heads(gi));
+    check('v219: bağlantı yoksa öbek yok; yalnız yan duvar varsa tek öbek',
+      cg({ ports: [], facePorts: [] }).length === 0 && cg(null).length === 0 && cg({ ports: dW.ports }).map((x) => x.id).join() === 'wall',
+      heads(cg({ ports: dW.ports })));
+    const chipsL = summaryChips({ process: 'fdm', materialLabel: 'PETG', lidLabel: 'PC', lidProcess: 'fdm', mount: { type: 'ears', size: 'M4' }, mountCount: 4, sealing: 'none' });
+    const chipsM = summaryChips({ process: 'fdm', materialLabel: 'PETG', lidLabel: 'PMMA', lidProcess: 'cnc', mount: { type: 'none' }, mountCount: 0, sealing: 'none' });
+    check('v219: özet çipleri: kapak farklıysa "<malzeme> gövde" ve "<kapak> kapak"; kapağın süreci farklıysa kısa adı ayraçta',
+      chipsL.join(' · ') === '3B baskı · PETG gövde · PC kapak · 4 kulak, M4 · İç mekân' &&
+      chipsM.join(' | ') === '3B baskı | PETG gövde | PMMA kapak (CNC işleme) | Serbest | İç mekân',
+      `${chipsL.join(' · ')} | ${chipsM.join(' | ')}`);
+    const html219 = await (await fetch('../index.html', { cache: 'no-store' })).text();
+    const doc219 = new DOMParser().parseFromString(html219, 'text/html');
+    const inAdv = (sel) => !!doc219.querySelector(sel)?.closest('.adv-only');
+    const inBasic = (sel) => !!doc219.querySelector(sel)?.closest('.basic-only');
+    const after = (a, b) => !!(doc219.querySelector(a) && doc219.querySelector(b) &&
+      (doc219.querySelector(a).compareDocumentPosition(doc219.querySelector(b)) & Node.DOCUMENT_POSITION_FOLLOWING));
+    check('v219: kapak malzemesi iki görünümde: başlık, seçim ve blok Gelişmiş dışında, Malzeme grubunda ayrıntılardan sonra; ' +
+      'yaygın çipler ve "Diğer" Temel, tam liste ve özellikler Gelişmiş',
+      !!doc219.querySelector('#lid-mat-mode') && !inAdv('#lid-mat-lbl') && !inAdv('#lid-mat-mode') && !inAdv('#lid-mat') &&
+      doc219.querySelector('#lid-mat-mode').closest('section.req-group')?.getAttribute('aria-labelledby') === 'material-lbl' &&
+      after('#mat-props', '#lid-mat-lbl') && inBasic('#lid-mat-common') && inBasic('#lid-mat-more') && !!doc219.querySelector('#lid-mat-more-body') &&
+      inAdv('#lid-material-chips') && inAdv('#lid-mat-props'), '');
+    const kp219 = doc219.querySelector('#kutu-ports');
+    check('v219: Bağlantılar bölümü 3. adımda, yalnız Temel, kontrol listesinden sonra; liste, not ve Gelişmiş bağlantısı; 1. adım listesi Gelişmiş',
+      !!kp219 && kp219.classList.contains('basic-only') && !!kp219.closest('#panel-design') && after('#checklist', '#kutu-ports') &&
+      !!kp219.querySelector('#kutu-ports-list') && !!kp219.querySelector('button#kutu-ports-adv') &&
+      kp219.querySelector('h3')?.textContent.trim() === 'Bağlantılar' &&
+      doc219.querySelector('#kart-ports')?.classList.contains('adv-only') &&
+      doc219.querySelector('#kart-ports p')?.textContent.trim() ===
+        'Kapatılan bağlantıya açıklık açılmaz. Açıklığın ölçüsü ve tipi Kutu adımındaki Port açıklıkları kartındadır.', '');
+  }
+
   // "Kutuyu tasarla": yeni kartın kuralları inerken (soğuk yükleme) basış kaybolmaz; bekletilir ve tasarım hazır olunca çalışır
   const { instantButton } = await import('../js/steps.js');
   const ib = (flags) => (instantButton ? JSON.stringify(instantButton(flags)) : 'instantButton yok');
@@ -2127,6 +2204,11 @@ for (const [rid, extra] of cases) {
 
   const clPetg = cl(Lp, petg, Lp.findings);
   const clPom = cl(Lpom, pom, Lpom.findings);
+  // V2.19: kapak malzemesi farklıysa tolerans başlığı ikisini de söyler (spec 2026-12-08 §4.1)
+  const clLid = cl(Lp, petg, Lp.findings, { lidMaterialLabel: 'PC' });
+  check('v219: tolerans satırı: kapak farklıysa başlıkta gövde ve kapak; kapaksız başlık değişmez',
+    ans(clLid, 'tol').title === 'Toleranslar PETG gövde ve PC kapak için ayarlandı' &&
+    ans(clPetg, 'tol').title === 'Toleranslar PETG için ayarlandı', ans(clLid, 'tol').title);
   const LpO = { ...Lp, design: { ...Lp.design, tolerance: { ...Lp.design.tolerance, overridden: true } } };
   check('v27: tolerans cevabı: malzeme adı, kapak boşluğu, FDM delik telafisi, elle değişiklik',
     ans(clPetg, 'tol').title === 'Toleranslar PETG için ayarlandı' && ans(clPetg, 'tol').level === 'ok' && ans(clPetg, 'tol').action === null &&

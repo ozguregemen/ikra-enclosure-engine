@@ -617,6 +617,15 @@ html[data-step="kart"] .box-only { display: none; }
 .kp-row:hover, .kp-row:focus-within { border-color: var(--accent); }
 .kp-row.off { background: var(--surface-2); color: var(--text-2); }
 .kp-row .port-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Bağlantı öbekleri (V2.19): 1. adım (Gelişmiş) ve 3. adım (Temel); öbekler hep açık, başlıkta sayı; kapak/taban satırında seçim */
+.kp-group { display: grid; gap: 4px; }
+.kp-group + .kp-group { margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--border-subtle); }
+.kp-group-h { padding-top: 2px; font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+.kp-group .pg-count { font-weight: 400; color: var(--text-2); }
+.kp-row.face { flex-wrap: wrap; cursor: default; }
+.kp-row.face select { margin-left: auto; width: 12.5em; max-width: 60%; }
+.kp-note { flex-basis: 100%; font-size: var(--fs-xs); color: var(--warn-fg); }
+.kp-foot { margin: 0; }
 /* 3. adım (Kutu): durum başlığı, özet çipleri, varsayılan kararlar şeridi, kontrol listesi (Temel), alt çubuk */
 .kutu-head { display: flex; flex-direction: column; gap: 4px; }
 .kutu-title { display: flex; align-items: center; gap: 8px; font-size: var(--fs-lg); line-height: 1.3; }

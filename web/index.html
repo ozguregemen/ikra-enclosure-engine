@@ -11,7 +11,7 @@
   <!-- Tema ve görünüm düzeyi ilk boyamadan önce uygulanır (açık/koyu ya da Temel/Gelişmiş arasında yanıp sönmesin) -->
   <script>try { var t = localStorage.getItem('ikra.theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); if (localStorage.getItem('ikra.uiMode') === 'advanced') document.documentElement.setAttribute('data-mode', 'advanced'); } catch (e) { /* depolama kapalı */ }</script>
   <!-- CSS adresi sürümlü (APP_VERSION, js/main.js): Pages dosyaları 10 dakika önbellekte tutar; yeni sayfa eski CSS'le açılmasın -->
-  <link rel="stylesheet" href="css/style.css?v=0.39.0">
+  <link rel="stylesheet" href="css/style.css?v=0.40.0">
   <script type="importmap">
     {
       "imports": {
@@ -189,7 +189,7 @@
           </div>
           <section class="panel adv-only" id="kart-ports" aria-labelledby="kart-ports-title">
             <h3 class="panel-title" id="kart-ports-title">Açılacak bağlantılar</h3>
-            <p class="muted small">Kapatılan bağlantının duvarda açıklığı açılmaz. Açıklık tipi ve ölçüsü Kutu adımındaki Port açıklıkları kartındadır.</p>
+            <p class="muted small">Kapatılan bağlantıya açıklık açılmaz. Açıklığın ölçüsü ve tipi Kutu adımındaki Port açıklıkları kartındadır.</p>
             <div class="kp-list" id="kart-ports-list"></div>
           </section>
           <div class="panel adv-only" id="summary-panel"></div>
@@ -246,13 +246,19 @@
                   <p class="field-msg" id="req-heat-msg"></p>
                 </div>
                 <ul class="rule-notes muted small" id="rule-notes"></ul>
-                <h4 class="sub-title" id="lid-mat-lbl">Kapak malzemesi</h4>
-                <div class="seg-full two" id="lid-mat-mode" role="radiogroup" aria-labelledby="lid-mat-lbl"></div>
-                <div class="lid-mat hidden" id="lid-mat">
-                  <div class="seg-full" id="lid-process-seg" role="radiogroup" aria-label="Kapak üretim yöntemi"></div>
-                  <div class="chips" id="lid-material-chips" role="radiogroup" aria-label="Kapak malzemesi"></div>
-                  <p class="mat-props" id="lid-mat-props"></p>
+              </div>
+              <!-- Kapak malzemesi iki görünümde (V2.19): Temel'de yaygın çipler ve "Diğer", Gelişmiş'te tam liste ve özellikler -->
+              <h4 class="sub-title" id="lid-mat-lbl">Kapak malzemesi</h4>
+              <div class="seg-full two" id="lid-mat-mode" role="radiogroup" aria-labelledby="lid-mat-lbl"></div>
+              <div class="lid-mat hidden" id="lid-mat">
+                <div class="seg-full" id="lid-process-seg" role="radiogroup" aria-label="Kapak üretim yöntemi"></div>
+                <div class="chips basic-only" id="lid-mat-common" role="radiogroup" aria-label="Kapak malzemesi"></div>
+                <div class="mat-more basic-only" id="lid-mat-more">
+                  <button type="button" class="disc-btn mat-more-btn" data-disclosure aria-expanded="false" aria-controls="lid-mat-more-body"><span class="disc-chev" aria-hidden="true"></span><span id="lid-mat-more-label">Diğer malzemeler</span></button>
+                  <div class="chips" id="lid-mat-more-body" role="radiogroup" aria-labelledby="lid-mat-more-label" hidden></div>
                 </div>
+                <div class="chips adv-only" id="lid-material-chips" role="radiogroup" aria-label="Kapak malzemesi"></div>
+                <p class="mat-props adv-only" id="lid-mat-props"></p>
               </div>
             </section>
 
@@ -310,6 +316,12 @@
             <button type="button" class="btn sm" data-instant data-label="Kutuyu tasarla" disabled><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z"/></svg><span class="btn-label">Kutuyu tasarla</span></button>
           </div>
           <ul class="checklist basic-only" id="checklist" aria-label="Kontrol listesi"></ul>
+          <!-- Bağlantılar (V2.19, yalnız Temel): duvar, kapak ve taban açıklıklarının aç/kapa seçimi; ölçü ve tip Gelişmiş'te -->
+          <section class="panel basic-only kutu-ports" id="kutu-ports" aria-labelledby="kutu-ports-title" hidden>
+            <h3 class="panel-title" id="kutu-ports-title">Bağlantılar</h3>
+            <div class="kp-list" id="kutu-ports-list"></div>
+            <p class="muted small kp-foot">Açıklığın ölçüsü, tipi ve takma yönü Gelişmiş'te. <button type="button" class="link-btn" id="kutu-ports-adv">Gelişmiş'te düzenle</button></p>
+          </section>
           <p class="lead adv-only">Ölçüler kurallardan üretilir. <b>Otomatik</b> alanları inceleme döngüsü ayarlar; yazılan değer <b>Kilitli</b> olur ve döngü onu değiştirmez.</p>
           <section class="instant-report adv-only" id="instant-report" hidden aria-labelledby="instant-title">
             <div class="ir-head">
@@ -717,8 +729,8 @@
         <h3 class="sub-title">Temel ve Gelişmiş</h3>
         <p>Üst çubuktaki <b>Temel | Gelişmiş</b> seçimi yalnızca neyin gösterildiğini değiştirir; tasarım, geri alma geçmişi ve seçili adım aynı kalır. Seçim bu tarayıcıda hatırlanır; ilk açılışta Temel gelir.</p>
         <ul class="plain">
-          <li><b>Temel</b>: her adımda temel kararlar; 3. adımda durum başlığı, kontrol listesi ve indirme. Görünüm çubuğunda Şeffaflaştır, Montaj yerleri ve Patlat bulunur.</li>
-          <li><b>Gelişmiş</b>: ek olarak kartın ayrıntılı özeti ve bileşen tablosu; malzeme özellikleri, tam malzeme listesi, sıcaklık gereksinimi, kapak malzemesi, tüm IP sınıfları ve sabitleme ayrıntıları; 3. adımda Anında tasarım raporu ve ayrıntı kartları (ölçüler, kartın tutulması, kapak bağlantısı, port açıklıkları, panel elemanları, toleranslar, dosyalar ve rapor); sağda bulguları, inceleme döngüsünü, katı modeli ve son incelemeyi gösteren <b>Kontrol</b> paneli; Toolbox; görünüm çubuğunda kılavuz, gövde, kapak ve PCB düğmeleri.</li>
+          <li><b>Temel</b>: her adımda temel kararlar (2. adımda kapak malzemesi dahil); 3. adımda durum başlığı, kontrol listesi, <b>Bağlantılar</b> (yan duvar, kapak ve taban açıklıklarının aç/kapa seçimi) ve indirme. Görünüm çubuğunda Şeffaflaştır, Montaj yerleri ve Patlat bulunur.</li>
+          <li><b>Gelişmiş</b>: ek olarak kartın ayrıntılı özeti ve bileşen tablosu; malzeme özellikleri, tam malzeme listesi, sıcaklık gereksinimi, kapak malzemesinin tam listesi ve özellikleri, tüm IP sınıfları ve sabitleme ayrıntıları; 3. adımda Anında tasarım raporu ve ayrıntı kartları (ölçüler, kartın tutulması, kapak bağlantısı, port açıklıkları, panel elemanları, toleranslar, dosyalar ve rapor); sağda bulguları, inceleme döngüsünü, katı modeli ve son incelemeyi gösteren <b>Kontrol</b> paneli; Toolbox; görünüm çubuğunda kılavuz, gövde, kapak ve PCB düğmeleri.</li>
         </ul>
         <p>Temel'de düzeltmesi olmayan bir bulgunun satırındaki <b>Gelişmiş'te düzenle</b>, Gelişmiş'e geçip ilgili kartı açar ve odaklar. 3B görünümün sağ üstündeki durum etiketi Temel'de kontrol listesine, Gelişmiş'te Kontrol paneline götürür.</p>
       </section>

@@ -1,6 +1,7 @@
 // Üç adımlı akış: 1 Kart, 2 Üretim ve sabitleme, 3 Kutu. Adım modeli, adım durumları, 2. adımın seçim
 // kartları ve özet metinleri. Saf modül: DOM'a dokunmaz; design-ui.js ve main.js kullanır, web/test/catalog.html sınar.
 import { isPortName } from './ports.js';
+import { USAGE_LABEL, FACE_USAGES } from './ipport.js';
 
 export const STEPS = ['kart', 'uretim', 'kutu'];
 export const STEP_LABELS = { kart: 'Kart', uretim: 'Üretim ve sabitleme', kutu: 'Kutu' };
@@ -108,8 +109,11 @@ export function materialSummary(title) {
   return i < 0 ? '' : s.slice(i + 3).trim();
 }
 
-/** 3. adım özet çipleri: süreç, malzeme, sabitleme, ortam */
-export function summaryChips({ process, materialLabel, mount, mountCount, sealing }) {
+/**
+ * 3. adım özet çipleri: süreç, malzeme, sabitleme, ortam. Kapak ayrı malzemedeyse (V2.19, lidLabel) malzeme çipi
+ * "<malzeme> gövde" olur ve ardından "<kapak> kapak" gelir; kapağın süreci farklıysa kısa adı ayraçta.
+ */
+export function summaryChips({ process, materialLabel, mount, mountCount, sealing, lidLabel = null, lidProcess = null }) {
   const size = mount?.size;
   const fix = {
     ears: `${mountCount} kulak, ${size}`,
@@ -117,7 +121,49 @@ export function summaryChips({ process, materialLabel, mount, mountCount, sealin
     din: 'DIN ray',
   }[mount?.type] || 'Serbest';
   const env = envCards(sealing).find((c) => c.checked);
-  return [PROCESS_CARDS.find((c) => c.id === process)?.name || process, materialLabel, fix, env.name];
+  const procName = (id) => PROCESS_CARDS.find((c) => c.id === id)?.name || id;
+  const mat = lidLabel
+    ? [`${materialLabel} gövde`, `${lidLabel} kapak${lidProcess && lidProcess !== process ? ` (${procName(lidProcess)})` : ''}`]
+    : [materialLabel];
+  return [procName(process), ...mat, fix, env.name];
+}
+
+/**
+ * Bağlantı listesi (V2.19, spec 2026-12-08 §4.2, §4.4): Temel'de 3. adımın "Bağlantılar" bölümü ve Gelişmiş'te 1. adımın
+ * "Açılacak bağlantılar" listesi bu modelden çizilir. design.ports (yan duvar) ve design.facePorts (kapak, taban) →
+ * öbekler sırayla yan duvarlar, kapak, taban; boş öbek yok. Kapak ve taban seçenekleri port listesindeki satırla aynı
+ * kuraldadır (design-ui.js facePortRow): İçeride fişli ve Servis yalnız kapaktaki (+Z) konnektörde. Sayı Gelişmiş'teki
+ * öbek başlığının biçimindedir ("5, 2 açık, 1 içeride fişli").
+ */
+export function connectionGroups(design) {
+  const ports = design?.ports || [];
+  const faces = design?.facePorts || [];
+  const groups = [];
+  if (ports.length) {
+    groups.push({
+      id: 'wall', title: 'Yan duvarlar', count: String(ports.length),
+      rows: ports.map((p) => ({ key: p.key, partId: p.partId, name: p.name, kind: 'wall', side: p.side, on: !!p.enabled, ip: p.usage != null })),
+    });
+  }
+  for (const [part, title] of [['lid', 'Kapak'], ['base', 'Taban']]) {
+    const rows = faces.filter((fp) => fp.part === part).map((fp) => {
+      const ip = fp.usage != null;
+      const plugOk = fp.face === '+Z' && fp.role === 'connector';
+      const options = ip
+        ? FACE_USAGES.filter((u) => u !== 'service' || plugOk).map((u) => [u, USAGE_LABEL[u]])
+        : [['closed', 'Kapalı'], ...(plugOk ? [['plugged', 'İçeride fişli']] : []), ['open', part === 'lid' ? 'Kapaktan aç' : 'Tabandan aç']];
+      return {
+        key: fp.key, partId: fp.partId, name: fp.name, kind: 'face', part, ip, value: ip ? fp.usage : fp.access, options,
+        note: fp.blocked ? `Açılamadı: ${fp.blocked.by} ile çakışıyor.` : '',
+      };
+    });
+    if (!rows.length) continue;
+    const ipG = rows.some((r) => r.ip);
+    const nOpen = rows.filter((r) => r.value === 'open').length;
+    const nIn = rows.filter((r) => r.value === 'plugged' || r.value === 'service').length;
+    groups.push({ id: part, title, count: `${rows.length}${nOpen ? `, ${nOpen} açık` : ''}${nIn ? `, ${nIn} ${ipG ? 'servis' : 'içeride fişli'}` : ''}`, rows });
+  }
+  return groups;
 }
 
 /**

@@ -78,7 +78,7 @@ const f = (v) => nf.format(v);
 const levelOf = (w) => (w === 'error' || w === 'warn' ? w : 'ok');
 
 /** İlk üç sorunun cevap satırları (kart, tol, montaj) ve IP seçiliyken port başına sızdırmazlık satırları */
-function answerRows(findings, design, mount, materialLabel) {
+function answerRows(findings, design, mount, materialLabel, lidMaterialLabel = null) {
   const open = findings.filter((fd) => !fd.waived);
   const fit = new Set(FIT_RULES);
   const kartLevel = levelOf(worstOf(open.filter((fd) => fit.has(fd.rule))));
@@ -91,7 +91,8 @@ function answerRows(findings, design, mount, materialLabel) {
   };
   const t = design.tolerance || {};
   const tol = {
-    kind: 'answer', id: 'tol', level: 'ok', title: `Toleranslar ${materialLabel} için ayarlandı`,
+    // Kapak ayrı malzemedeyse (V2.19) başlık ikisini de söyler
+    kind: 'answer', id: 'tol', level: 'ok', title: `Toleranslar ${materialLabel}${lidMaterialLabel ? ` gövde ve ${lidMaterialLabel} kapak` : ''} için ayarlandı`,
     text: `Kapak boşluğu ${f(t.lidGap)} mm${t.hole_comp > 0 ? `, delik telafisi +${f(t.hole_comp)} mm` : ''}.${t.overridden ? ' (elle değiştirildi)' : ''}`,
     action: null,
   };
@@ -154,7 +155,7 @@ function portRows(open, design) {
  * items: önce sorun satırları (hatalar, sonra uyarılar; aynı kural ve düzey tek satır, sıra ilk bulgunun incelemedeki sırası),
  * sonra cevap satırları (tasarım yoksa ya da hatalıysa yok).
  */
-export function buildChecklist({ review = null, phase = 'idle', design = null, mount = null, materialLabel = '', hasResult = false } = {}) {
+export function buildChecklist({ review = null, phase = 'idle', design = null, mount = null, materialLabel = '', lidMaterialLabel = null, hasResult = false } = {}) {
   const findings = review?.findings || [];
   const counts = review?.counts || {};
   const head = { ...boxStatus({ design, phase, review }), errors: counts.error || 0, warns: counts.warn || 0 };
@@ -175,6 +176,6 @@ export function buildChecklist({ review = null, phase = 'idle', design = null, m
       });
     }
   }
-  if (design && !design.error) items.push(...answerRows(findings, design, mount, materialLabel));
+  if (design && !design.error) items.push(...answerRows(findings, design, mount, materialLabel, lidMaterialLabel));
   return { head, items };
 }
