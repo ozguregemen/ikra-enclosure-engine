@@ -26,10 +26,23 @@ const RF_FAMILY = /(esp32|esp8266|wroom|wrover|cyw43|bcm43|nrf(24|5\d|7\d|91)|cc
 export const isAntennaName = (name) => /(anten|antenna|chip_?ant|pcb_?ant)/i.test(name) || String(name).toLowerCase().split(/[^a-z0-9]+/).includes('ant');
 export const isRfName = (name) => RF_SUBSTR.test(name) || RF_FAMILY.test(name) ||
   String(name).toLowerCase().split(/[^a-z0-9]+/).some((t) => RF_TOKENS.has(t));
+/**
+ * Kartın RF çıkışı ailesi (V2.19.1): panel RF konnektörünün kablosunun karttaki ucu adından tanınır; ufl, sma, rpsma ya da null.
+ * u.FL ile I-PEX MHF I birbirine takılır [GCT, R25]; daha küçük kuşaklar (W.FL, MHF II/III/4) u.FL fişine uymaz (V). Kenar
+ * SMA ve RP-SMA soketi kablo takımıyla panele taşınır. SMA kılıflı diyot (D_SMA, DO-214AC) RF çıkışı değildir (V). Adıyla
+ * tanınmayan çıkış bağlantı sayılmaz: metal gövdede RF-METAL-BODY geçmez
+ */
+export function rfOutputFamily(name) {
+  const s = String(name || '').toLowerCase();
+  if (/(^|[^a-z0-9])rp[-_ ]?sma($|[^a-z])/.test(s)) return 'rpsma';
+  if (/(^|[^a-z0-9])sma($|[^a-z])/.test(s)) return /diode|tvs|do-?214|(^|[^a-z0-9])d[-_ ]?sma($|[^a-z])/.test(s) ? null : 'sma';
+  if (/mhf[-_ ]?(ii|iv|[2-9])|(^|[^a-z0-9])w\.?fl($|[^a-z])/.test(s)) return null;
+  return /(^|[^a-z0-9])(u\.?fl|i-?pex|mhf([-_ ]?(1|i))?)($|[^a-z])/.test(s) ? 'ufl' : null;
+}
 
 import { detectPorts, isConnectorName, isPortName, manualPort, partWallGap, PORT_SIDES } from './ports.js';
 import { compileFamilies, mateFor, applyUserMate, needsMate, mateLabel, dirLabel } from './mating.js';
-import { planPanel, panelData, FACE_LABEL, holeText } from './panel.js';
+import { planPanel, panelData, FACE_LABEL, holeText, rfMatesText } from './panel.js';
 import { planMount } from './mount.js';
 import { planEdgeHold, holdSpreadCheck } from './edgehold.js';
 import { planSnap } from './snap.js';
@@ -2795,6 +2808,10 @@ export function computeDesign(analysis, rules, params, options = {}) {
   // Anten adlı parçalar önce (panel RF konnektörü yayın noktasına, yani antene yakın konur; radyo yongası da RF sayılır)
   const rfAll = analysis.parts.filter((pt) => !pt.isBoard && isRfName(pt.name)).sort((a, b) => isAntennaName(b.name) - isAntennaName(a.name));
   const portIds = new Set(ports.filter((pt) => pt.enabled).map((pt) => pt.partId));
+  // Kartın boştaki RF çıkışları (V2.19.1, rfOutputFamily): elle eklenen panel RF konnektörünün kablosu bunlardan uyumlu olana
+  // bağlanır. Açılan port (duvardan dışarı veren konnektör) boşta sayılmaz
+  const rfOutputs = analysis.parts.filter((pt) => !pt.isBoard && pt.box && !portIds.has(pt.id) && rfOutputFamily(pt.name))
+    .map((pt) => ({ id: pt.id, name: pt.name, box: pt.box, family: rfOutputFamily(pt.name) }));
   // IP'de panel ve rakor yolundaki portlar (Spec §4.2): kart konnektörüne açıklık açılmaz; aynı duvara IP67 panel parçası ya
   // da kablo rakoru kendiliğinden eklenir (kullanıcının panel listesine yazılmaz, her hesapta porttan türetilir). Tercih
   // edilen konum konnektörün duvar boyunca orta noktası ve yüksekliğidir (u duvar merkezine, v z0'a göre); orası doluysa en
@@ -2823,13 +2840,14 @@ export function computeDesign(analysis, rules, params, options = {}) {
     const gOrder = (s) => glandSizes(glandType).findIndex(([q]) => q === s);
     const glandMin = gMin && gOrder(ov.glandSize) > gOrder(gMin) ? gMin : null;
     autoPanel.push({ uid: `port:${sp.key}`, ...ty, ...(sp.seal === 'gland' && ov.glandSize ? { size: ov.glandSize } : {}),
-      face: sp.side, u: ov.panelU ?? null, v: ov.panelV ?? null, pref, target: box, key: sp.key, autoPort: true, ...(glandMin ? { glandMin } : {}) });
+      face: sp.side, u: ov.panelU ?? null, v: ov.panelV ?? null, pref, target: box, targetId: sp.partId, targetName: sp.name, key: sp.key, autoPort: true,
+      ...(glandMin ? { glandMin } : {}) });
   }
   const panel = planPanel({
     specs: [...autoPanel, ...(options.panelParts || [])], types: options.toolbox?.panel || [], analysis, rules, p, cav, center, wall, floorTop, cavTop, zTop, z0,
     lidT, rIn, rOut, outer, fit, lipT, lipBars, standoffs, lidTubes, cornerBosses, lidHoles, screws, ports: wallPorts, groove, seal,
     obstacles, boardObstacles, boardTop: b.top, tol, lidTol, sideRoom, lidOpenings,
-    rfParts: rfAll.filter((pt) => !portIds.has(pt.id)).length ? rfAll.filter((pt) => !portIds.has(pt.id)) : rfAll,
+    rfParts: rfAll.filter((pt) => !portIds.has(pt.id)).length ? rfAll.filter((pt) => !portIds.has(pt.id)) : rfAll, rfOutputs,
   });
   bom.push(...panel.bom);
   parts.push(...panel.parts);
@@ -3255,25 +3273,48 @@ export function computeDesign(analysis, rules, params, options = {}) {
     add('info', `${rules.label} muhafaza iletkendir: PCB ile duvar, vida ve aralayıcılar arasındaki boşluk ve topraklama yolu kontrol edilmeli.`, null, null, 'GEN-CONDUCTIVE');
   }
   cat = 'rf';
+  // Dış antene bağlantı (V2.19.1): panel RF konnektörü kartın uyumlu RF çıkışına bağlı (panel.js rfLinks; u.FL'ye pigtail, kenar
+  // SMA'ya kablo takımı) ve hatasız yerleşmiş olmalı. Panelde RF konnektörü olması tek başına yetmez: sığma ve bağlantı ayrı
+  const rfLinks = panel.rfLinks || [];
+  const rfLinked = rfLinks.length > 0;
+  const rfItems = panel.items.filter((it) => it.kind === 'rf');
+  const linkText = (lk) => `kartın RF çıkışı (${lk.name}) ${lk.title} (${FACE_LABEL[lk.face]}) üzerinden dış antene bağlanıyor`;
+  const linkFocus = (lk) => (lk.partId != null ? { partId: lk.partId } : null);
   if (antZone.length) {
-    if (conductiveBody && panel.hasRf) {
-      add('ok', `Metal muhafaza RF sinyalini keser; kartın RF bileşeni (${antNames}) panel RF konnektörü üzerinden dış antene bağlanıyor.`, null, antFocus, 'RF-METAL-BODY');
+    if (conductiveBody && rfLinked) {
+      add('ok', `Metal muhafaza RF sinyalini keser; ${linkText(rfLinks[0])}. Kartta anten seçimi varsa (0 Ω köprü, anten anahtarı) radyo bu çıkışa alınmalı.`,
+        null, linkFocus(rfLinks[0]) || antFocus, 'RF-METAL-BODY');
     } else if (conductiveBody && mixedLid && !lidConductive) {
       add('info', `Metal gövde RF sinyalini keser, ${lr.label} kapak geçirir: kartın RF bileşeni (${antNames}) yalnızca kapak yönünde yayın yapar; anten kapağa yakın tutulmalı.`, null, antFocus, 'RF-METAL-BODY');
     } else if (conductiveBody) {
       // Kullanıcı kapak malzemesi seçmediyse çağıranın önerdiği RF geçirgen kapak (options.rfLid: { id, label }, aynı süreçten
-      // RF_LID_ORDER ile) birinci düzeltmedir: anten kapak yönünde yayın yapar (yukarıdaki bilgi dalı). SMA panel konnektörü
-      // kartta RF çıkışı (u.FL) gerektirir; seçenek olarak kalır
-      const sma = { key: 'panelAdd', value: 'sma-bh', label: 'SMA panel konnektörü ekle' };
+      // RF_LID_ORDER ile) birinci düzeltmedir: anten kapak yönünde yayın yapar (yukarıdaki bilgi dalı). Panel RF konnektörü yoksa
+      // SMA seçenek olarak kalır (V2.11); tipi kartın RF çıkışından (u.FL → pigtail'li SMA, kenar SMA / RP-SMA → kablo takımı, V).
+      // Panelde RF konnektörü varsa yeniden önerilmez: hata kart tarafı ya da yerleşim giderilince kalkar
+      const fam = ['ufl', 'sma', 'rpsma'].find((fm) => rfOutputs.some((q) => q.family === fm)) || null;
+      const smaType = { ufl: 'sma-bh', sma: 'sma-bh-ip67', rpsma: 'rpsma-bh-ip67' }[fam] || 'sma-bh';
+      const sma = rfItems.length ? null : { key: 'panelAdd', value: smaType, label: `${fam === 'rpsma' ? 'RP-SMA' : 'SMA'} panel konnektörü ekle` };
       const lidFix = !mixedLid && options.rfLid?.id ? { key: 'lidSel', value: options.rfLid.id, label: `${options.rfLid.label} kapak seç`, auto: false } : null;
-      add('error', `${rules.label} gövde kartın dahili antenini (${antNames}) tamamen perdeler: panel RF konnektörüyle dış anten, plastik kapak ya da RF penceresi gerekir.${lidFix ? ` Kapak ${options.rfLid.label} yapılırsa anten kapak yönünde yayın yapar.` : ''}`,
-        lidFix || sma, antFocus, 'RF-METAL-BODY', lidFix ? { fixes: [lidFix, sma] } : null);
-    } else if (mixedLid && lidConductive && !panel.hasRf) {
+      let why = '';
+      const unplaced = rfItems.find((it) => it.rfLink);
+      const unlinked = rfItems.filter((it) => !it.rfLink);
+      if (unplaced) {
+        why = ` ${unplaced.title} kartın ${unplaced.rfLink.name} çıkışına bağlanır ama yerleşmedi; Panel elemanları bulgusu giderilmeli.`;
+      } else if (unlinked.length) {
+        const mates = [...new Set(unlinked.flatMap((it) => it.pd?.mates || []))];
+        why = ` Kartta uyumlu RF çıkışı doğrulanmadı: ${[...new Set(unlinked.map((it) => it.title))].join(', ')} kartın radyosuna bağlanamaz (adıyla tanınan boşta ${rfMatesText(mates)} yok); kablo malzeme listesine eklenmedi.`;
+      } else if (!fam) {
+        why = ' Kartta u.FL ya da SMA çıkışı adıyla tanınmadı: panel konnektörü ancak kartın radyosu ona bağlanabiliyorsa işe yarar.';
+      }
+      const fx = [lidFix, sma].filter(Boolean);
+      add('error', `${rules.label} gövde kartın dahili antenini (${antNames}) tamamen perdeler: panel RF konnektörüyle dış anten, plastik kapak ya da RF penceresi gerekir.${why}${lidFix ? ` Kapak ${options.rfLid.label} yapılırsa anten kapak yönünde yayın yapar.` : ''}`,
+        fx[0] || null, antFocus, 'RF-METAL-BODY', fx.length > 1 ? { fixes: fx } : null);
+    } else if (mixedLid && lidConductive && !rfLinked) {
       add('warn', `${lr.label} kapak kartın dahili antenini (${antNames}) üstten perdeler; anten yalnızca yan duvarlardan yayın yapar.`, null, antFocus, 'RF-METAL-BODY', { part: 'lid' });
     }
     const lossyBody = !conductiveBody && isRfLossy(rules);
     const lossyLid = mixedLid && !lidConductive && isRfLossy(lr);
-    if ((lossyBody || lossyLid) && !panel.hasRf) {
+    if ((lossyBody || lossyLid) && !rfLinked) {
       add('warn', `${lossyBody ? rules.label : lr.label} karbon fiber katkılıdır (iletken, kayıplı): dahili anten (${antNames}) zayıflar ve detune olur. Anten bölgesinde katkısız plastik (PETG, ASA, PC) ya da panel konnektörüyle dış anten önerilir.`,
         null, antFocus, 'RF-LOSSY-MATERIAL', { part: lossyBody ? 'base' : 'lid' });
     }
@@ -3361,9 +3402,11 @@ export function computeDesign(analysis, rules, params, options = {}) {
     if (!conductiveBody) {
       add('info', `Plastik duvar ve kapak ${antNames} antenini detune eder (rezonans düşer): eşleştirme son muhafaza içinde ölçülüp ayarlanmalı (S11 ≤ −10 dB).`, null, antFocus, 'RF-DETUNE');
     }
+  } else if (conductiveBody && rfLinked) {
+    add('ok', `Metal muhafaza RF sinyalini keser; ${linkText(rfLinks[0])}.`, null, linkFocus(rfLinks[0]), 'RF-METAL-BODY');
   } else if (conductiveBody && rfConnectors.length) {
     add('ok', `Kartın RF çıkışı (${rfConnectors.slice(0, 2).map((pt) => pt.name).join(', ')}) konnektörle dışarı veriliyor; metal gövde dış anteni etkilemez.`, null, { partId: rfConnectors[0].id }, 'RF-METAL-BODY');
-  } else if (conductiveBody && !panel.hasRf) {
+  } else if (conductiveBody) {
     // RF tanıma parça adına dayanır (V2.11, görülmemiş kartlar: radyo yongası yalnız parça numarasıyla adlandırılabilir); adıyla
     // tanınan parça yoksa metal gövdede addan bağımsız bilgi verilir
     add('info', `${rules.label} gövde iletken; kartta adından tanınan anten ya da kablosuz modül yok. Kartta radyo (Wi-Fi, Bluetooth, LoRa, hücresel, GNSS) varsa gövde sinyali keser: RF geçirgen kapak ya da panel RF konnektörüyle dış anten gerekir.`,

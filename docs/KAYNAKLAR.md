@@ -398,6 +398,8 @@ Bu kaynaklar yalnızca 3B önizlemedeki varsayılan renkler için kullanıldı (
   Kullanım: FDM dolgu oranına göre dielektrik sabiti. Durum: kontrol edilmedi.
 - **[R24]** Kablosuz yonga ve modül aile adları (üreticilerin ürün hatları; iç mühendislik notu).
   Kullanım: RF parçasının adından tanınması (`design.js` `RF_FAMILY`): Espressif ESP32/ESP8266 ve WROOM/WROVER, Infineon CYW43, Broadcom BCM43, Nordic nRF24/51–54/70/91, TI CC1101/CC13xx/CC25xx/CC26xx/CC32xx ve WL18xx, Semtech SX126x/SX127x ve LLCC68, HopeRF RFM, Digi XBee, ST STM32WB/WL, Silicon Labs EFR32, Realtek RTL87xx, Microchip ATWINC; genel sözcükler WLAN, wireless, Zigbee (RF-METAL-BODY, RF-KEEPOUT-METAL, RF-LOSSY-MATERIAL). Örnekler: Pico W veri sayfası kablosuz yongayı "CYW43439" diye [B1], Olimex ESP32-EVB kart dosyası modülü "ESP32-WROOM-32E" diye adlandırır [B3]. Durum: **varsayım (V)**; liste eksik kalabilir (adından tanınmayan radyo için iletken gövdede bilgi verilir) ya da radyosuz bir aile üyesini RF sayabilir (ör. ESP32-P4).
+- **[R25]** GCT — *Demystifying Coaxial Micro Connector Intermatability – Hirose U.FL and I-PEX MHF*. <https://gct.co/rf-products/demystifying-coaxial-micro-connector-intermatability-hirose-ufl-ipex-mhf>
+  Kullanım: panel RF konnektörünün pigtail ucunun karttaki konnektöre takılması: u.FL ile I-PEX MHF I birbirine takılır (GCT ve I-PEX'in sekiz testlik karşılaştırması) (PNL-RF-CABLE, RF-METAL-BODY; `design.js` `rfOutputFamily`). Daha küçük kuşakların (W.FL, MHF II/III/4) u.FL fişine uymaması, SMA kılıflı diyotun (D_SMA) ayrılması ve birden çok uyumlu çıkışta boştaki ilkinin seçilmesi **varsayım (V)**. Durum: doğrulandı (sayfa metni okundu).
 
 ## Algoritma ve raporlama
 
@@ -618,7 +620,7 @@ Var olan iki kaynak da kullanıldı: [N6] IEC 60529 (kapak ya da tabandaki açı
 | CNC | C1 `hubsCnc`, C2 `hubsCncCost`, C4 `xometryCnc`, C5 `xometryCorner`, C7 `xometryChamfer`, C8 `ensinger`, C11 `protolabsMill`, C12 `protolabsComplex`, C16 `protolabsFillet`, C18 `fictivCnc`, C19 `fictivGlossary`, C20 `nasa`, C21 `bossard`, C22 `mcam`, C23 `boedeker`, C24 `iso13715`, C25 `boedekerDrill` |
 | Enjeksiyon | K1 `protolabsWall`, K2 `protolabsStronger`, K3 `protolabsBasics`, K4 `protolabsBoss`, K5 `protolabsDraft`, K6 `protolabsDfm1`, K7 `protolabsCorners`, K8 `dupont`, K9 `ticona`, K10 `avient`, K11 `boellhoff`, K12 `bonenberger`, K14 `fathom`, K17 `fictivEnclosure`, K18 `fictivImSpec`, K19 `bayerSnap`, K21 `bayerAti` |
 | Muhafaza | M1 `parker`, M2 `element`, M3 `rogers`, M4 `rst`, M5 `gore`, M15 `automationDirect`, M20 `pcbway`, M21 `obo`, M22 `lapp`, M23 `sevilla`, M24 `mitDfa`, M25 `standoffBlog`, M26 `iso7089`, M27 `rsMount`, M28 `macrofab`, M29 `ulRti`, M30 `ensingerTemp`, M31 `parkerFace`, M32 `parkerMat`, M33 `oringTol`, M35 `sma67`, M36 `usbif`, M44 `hammondSlide`, M46 `lindley`, M47 `gent`, M48 `appleRubber`, M50 `wevolver`, M51 `icotek`, M52 `phoenixCes`, M53 `polycase`, M54 `aim`, M55 `bud`, M57 `moko` |
-| RF | R1 `espressif`, R3 `microchip`, R4 `digi`, R7 `tiMatch`, R8 `taoglasFlex`, R14 `antenova`, R16 `johanson`, R18 `pasternack` |
+| RF | R1 `espressif`, R3 `microchip`, R4 `digi`, R7 `tiMatch`, R8 `taoglasFlex`, R14 `antenova`, R16 `johanson`, R18 `pasternack`, R25 `uflMhf` (V2.19.1) |
 | Algoritma | A1 `kicad`, A22 `autodeskDfm`, A23 `altiumDfma` |
 | Standartlar | N1 `vdi2230`, N2 `iso273`, N3 `en60715`, N4 `isoScrews`, N5 `din974`, N6 `iec60529`, N7 `galvanic`, N8 `materialTds` |
 | Bağlantı elemanı (V2.1) | T1 `iso7047` (FAS-CSK), T4 `iso10644` (FAS-WASHER) |
@@ -627,6 +629,8 @@ Var olan iki kaynak da kullanıldı: [N6] IEC 60529 (kapak ya da tabandaki açı
 | Takma yönü ve kapak açıklığı (V2.18) | Y1 `klcF36`, Y2 `jstXh`, Y3 `ipexMate`, Y4 `refDes`, Y5 `yapp`, Y7 `rpi4Case`, Y9 `prnPi`, Y11 `pololuHousing`, Y12 `rpiCamCable`, Y13 `flirBend`, Y14 `mil1472`, Y15 `spyridi` |
 
 ## Sürüm geçmişi
+
+- **V2.19.1 (Aralık 2026):** panel RF konnektörünün kart tarafı için kaynak. [R25] GCT u.FL / I-PEX MHF I takılabilirlik karşılaştırması eklendi ve okundu; katalogda `uflMhf` anahtarı (PNL-RF-CABLE, RF-METAL-BODY). Kural sayısı değişmedi (157).
 
 - **V2.18 (Aralık 2026):** takma yönü ve kapak açıklığı için kaynaklar; yeni "Takma yönü ve kapak açıklığı" bölümü ([Y1]–[Y15]). Açık kaynak kutu tasarımları (YAPP, Ultimate Box Maker, resmî Pi 4 kutusu, Pibow, Printables Pi ve UNO kutuları) artı ve eksi yönleriyle karşılaştırıldı; ortak ders: üstten takılan konnektöre yan duvardan açıklık açan bir tasarım yok. KiCad, JST veri sayfası, I-PEX, Printables ve Pi kamera kablosu çizimi açılamadı (arama özeti); FLIR, MIL-STD-1472 alıntısı ve referans tanımlayıcısı ikincil. Fiş boyu 14 mm, tel payı 5 mm, kavrama payı 10 mm, düğme derinliği 1 mm ve geometri ızgarasıyla oranları varsayımdır (V). Katalogda 12 kaynak anahtarı ve yedi kural eklendi (PORT-MATE-DIR, PORT-MATE-GUESS, PORT-LID-OPEN, PORT-LID-REACH, PORT-LID-WEB, PORT-LID-ZONE, PORT-LID-PRESS): 157 kural.
 

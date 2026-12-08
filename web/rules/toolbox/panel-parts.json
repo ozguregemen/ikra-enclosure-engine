@@ -1,5 +1,5 @@
 {
-  "aciklama": "Toolbox · panel elemanları (mm). Üreticiye özel parçalardır; değerler tipik başlangıç değerleridir, seçtiğiniz parçanın veri sayfasıyla doğrulayın. hole: duvar/kapak deliği (D: çap d + düzlüğe kadar ölçü flat; yuvarlak: d). af: somun/gövde anahtar ağzı (köşeden köşeye ≈ 1,155·af). panelMax: parçanın oturabildiği en kalın et (fazlası lamba ile yerel inceltilir). inner: içeride kalan boy (gövde + kablo payı). outer: dışarıda kalan boy. SMA/RP-SMA: 1/4\"-36 UNS diş, 5/16\" somun; yaygın önerilen kesim Ø6,5 mm ve 0,235\" (5,97) düzlük; panelMax 2,7 mm Würth WR-SMA arkadan somunlu tipten (uzun dişli tiplerde daha fazla). Rakor sıkma aralıkları Lapp SKINTOP ST-M listesinden; geçiş deliği = diş çapı + 0,5; anahtar ağzı ve panelMax yaklaşık.",
+  "aciklama": "Toolbox · panel elemanları (mm). Üreticiye özel parçalardır; değerler tipik başlangıç değerleridir, seçtiğiniz parçanın veri sayfasıyla doğrulayın. hole: duvar/kapak deliği (D: çap d + düzlüğe kadar ölçü flat; yuvarlak: d). af: somun/gövde anahtar ağzı (köşeden köşeye ≈ 1,155·af). panelMax: parçanın oturabildiği en kalın et (fazlası lamba ile yerel inceltilir). inner: içeride kalan boy (gövde + kablo payı). outer: dışarıda kalan boy. mates (RF, V2.19.1): kablonun karttaki ucunun takıldığı konnektör ailesi; ufl: u.FL ve I-PEX MHF I (birbirine takılır, GCT/I-PEX testi), sma: kartın SMA dişi soketi, rpsma: kartın RP-SMA soketi. Kartta bu aileden adıyla tanınan konnektör yoksa bağlantı doğrulanmaz, kablo listeye girmez. SMA/RP-SMA: 1/4\"-36 UNS diş, 5/16\" somun; yaygın önerilen kesim Ø6,5 mm ve 0,235\" (5,97) düzlük; panelMax 2,7 mm Würth WR-SMA arkadan somunlu tipten (uzun dişli tiplerde daha fazla). Rakor sıkma aralıkları Lapp SKINTOP ST-M listesinden; geçiş deliği = diş çapı + 0,5; anahtar ağzı ve panelMax yaklaşık.",
   "standard": "Panel elemanları",
   "categories": [
     {
@@ -10,18 +10,18 @@
           "id": "rf",
           "label": "RF konnektörler",
           "types": [
-            { "id": "sma-bh", "kind": "rf", "code": "SMA panel", "name": "SMA dişi panel konnektörü (arkadan somunlu, pigtail)", "short": "SMA dişi, panel",
+            { "id": "sma-bh", "kind": "rf", "code": "SMA panel", "name": "SMA dişi panel konnektörü (arkadan somunlu, pigtail)", "short": "SMA dişi, panel", "mates": ["ufl"],
               "faces": ["wall"], "hole": { "shape": "D", "d": 6.5, "flat": 6.1 }, "af": 7.94, "panelMax": 2.7, "inner": 12, "outer": 9,
               "note": "Kart tarafına u.FL/IPEX–SMA pigtail kablo ile bağlanır; içeride kablo bükme payı bırakılır. IP için O-ringli (IP67) panel tipi seçin." },
-            { "id": "rpsma-bh", "kind": "rf", "code": "RP-SMA panel", "name": "RP-SMA dişi panel konnektörü (arkadan somunlu, pigtail)", "short": "RP-SMA dişi, panel",
+            { "id": "rpsma-bh", "kind": "rf", "code": "RP-SMA panel", "name": "RP-SMA dişi panel konnektörü (arkadan somunlu, pigtail)", "short": "RP-SMA dişi, panel", "mates": ["ufl"],
               "faces": ["wall"], "hole": { "shape": "D", "d": 6.5, "flat": 6.1 }, "af": 7.94, "panelMax": 2.7, "inner": 12, "outer": 9,
               "note": "Wi-Fi antenleri genelde RP-SMA'dır; SMA ile karıştırmayın (merkez pin ters). Delik ve somun SMA ile aynıdır." },
             { "id": "sma-bh-ip67", "kind": "rf", "code": "SMA panel IP67", "name": "IP67 SMA dişi panel konnektörü (O-ring'li, içten takılır)", "short": "SMA dişi, panel, IP67", "ip": 67,
-              "assembly": "SMA erkek – IP67 SMA dişi panel kablosu (O-ring'li)",
+              "assembly": "SMA erkek – IP67 SMA dişi panel kablosu (O-ring'li)", "mates": ["sma"],
               "faces": ["wall"], "hole": { "shape": "D", "d": 6.5, "flat": 6.1 }, "af": 7.94, "panelMax": 2.7, "inner": 12, "outer": 9,
               "note": "IP sınıfında kartın kenar SMA'sı için: kablo takımının panel ucudur (ör. Amphenol RF 095-902-569, RG-316, takılı ve boşta IP67). SMA erkek fiş deliğinden geçmediği için panel ucu içten takılır, somunu dıştan sıkılır; O-ring iç yüze oturur. Kesim ve en kalın panel ölçüsü takımın müşteri çiziminden doğrulanmadı; değerler SMA panel tipinden (fazla et lamba ile inceltilir)." },
             { "id": "rpsma-bh-ip67", "kind": "rf", "code": "RP-SMA panel IP67", "name": "IP67 RP-SMA dişi panel konnektörü (O-ring'li, içten takılır)", "short": "RP-SMA dişi, panel, IP67", "ip": 67,
-              "assembly": "RP-SMA erkek – IP67 RP-SMA dişi panel kablosu (O-ring'li)",
+              "assembly": "RP-SMA erkek – IP67 RP-SMA dişi panel kablosu (O-ring'li)", "mates": ["rpsma"],
               "faces": ["wall"], "hole": { "shape": "D", "d": 6.5, "flat": 6.1 }, "af": 7.94, "panelMax": 2.7, "inner": 12, "outer": 9,
               "note": "IP sınıfında kartın kenar RP-SMA'sı için: kablo takımının panel ucudur; SMA ile karıştırmayın (merkez pin ters). Panel ucu içten takılır, somunu dıştan sıkılır. Kesim ve en kalın panel ölçüsü takımın müşteri çiziminden doğrulanmalı; değerler SMA panel tipinden." }
           ]

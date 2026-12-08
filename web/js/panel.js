@@ -44,8 +44,14 @@ export function panelData(t, spec = {}) {
     clamp: src.clamp || null, d: src.d ?? null, h: src.h ?? null, faces: t.faces || ['wall'], custom: c,
     // assembly: parça bir kablo takımının panel ucuysa takımın adı (malzeme listesinde tek satır); ip: parçanın IP sınıfı
     assembly: t.assembly || null, ip: t.ip ?? null,
+    // mates (RF, V2.19.1): kablonun karttaki ucunun takıldığı konnektör aileleri (ufl, sma, rpsma; design.js rfOutputFamily)
+    mates: Array.isArray(t.mates) ? [...t.mates] : null,
   };
 }
+
+/** RF konnektör ailesinin okunur adı (V2.19.1): "u.FL/IPEX MHF I konnektörü ya da SMA soketi" */
+const MATE_TEXT = { ufl: 'u.FL/IPEX MHF I konnektörü', sma: 'SMA soketi', rpsma: 'RP-SMA soketi' };
+export const rfMatesText = (mates) => (mates || []).map((m) => MATE_TEXT[m] || m).join(' ya da ') || 'RF konnektörü';
 
 /** Kısa ad: "M16×1,5 kablo rakoru", "SMA panel"… */
 export function panelTitle(pd) {
@@ -109,7 +115,9 @@ function steps(lo, hi, n, pref) {
 
 /**
  * ctx: computeDesign ara sonuçları (kavite, z seviyeleri, dil, standoff, kapak delikleri, portlar, engeller...)
- * Dönüş: { items, holes, spots, visuals, bom, checks: [{ level, text, fix, focus, rule, measured?, limit?, op?, unit? }], hasRf }
+ * Dönüş: { items, holes, spots, visuals, bom, checks: [{ level, text, fix, focus, rule, measured?, limit?, op?, unit? }], hasRf, rfLinks }
+ * hasRf: panelde RF parçası var; rfLinks (V2.19.1): kartın uyumlu RF çıkışına bağlı ve hatasız yerleşmiş RF parçaları
+ * ({ title, face, partId, name, port }). ctx.rfOutputs: kartın RF çıkışları [{ id, name, box, family }]
  * rule: dfm/catalog.js kural kimliği (PNL-*, IP-*, INJ-SIDE-ACTION, CNC-SETUPS, FDM-HOLE-HORIZ)
  */
 export function planPanel(ctx) {
@@ -117,6 +125,7 @@ export function planPanel(ctx) {
     specs = [], types = [], analysis, rules, p, cav, center, wall, floorTop, cavTop, zTop, z0, lidT, rIn, rOut, outer, fit, lipT,
     lipBars = [], standoffs = [], lidTubes = [], cornerBosses = [], lidHoles = [], screws = [], ports = [], groove, seal,
     obstacles = [], boardObstacles = [], rfParts = [], boardTop, tol = null, lidTol = null, sideRoom = {}, lidOpenings = [],
+    rfOutputs = [],
   } = ctx;
   // Kapak açıklıkları (V2.18, design.js; { min: [x, y], max: [x, y], name }): kapaktaki eleman ve ışık borusu bunlardan kaçar
   const openingAt = (x0, y0, x1, y1, g = GAP) => lidOpenings.find((o) => x0 < o.max[0] + g && x1 > o.min[0] - g && y0 < o.max[1] + g && y1 > o.min[1] - g) || null;
@@ -346,13 +355,29 @@ export function planPanel(ctx) {
 
   const target = rfParts.length ? rfParts.map((pt) => pt.box).find(Boolean) : null;
   const targetC = target ? [0, 1, 2].map((k) => (target.min[k] + target.max[k]) / 2) : null;
+  const centerOf = (bx) => [0, 1, 2].map((k) => (bx.min[k] + bx.max[k]) / 2);
+
+  // Kart tarafı RF bağlantısı (V2.19.1): panel RF parçasının kablosu karttaki uyumlu konnektöre takılır (pd.mates). Porttan
+  // eklenen parça kendi kart konnektörüne bağlıdır; elle eklenene uyumlu aileden boştaki ilk çıkış verilir (V). Uyumlu çıkış
+  // yoksa bağlantı yok: kablo malzeme listesine girmez, design.js RF-METAL-BODY geçmez. Sığma (yerleşim) ayrıca denetlenir
+  const rfUsed = new Set(specs.filter((sp) => sp.autoPort && sp.targetId != null).map((sp) => sp.targetId));
+  function rfLinkFor(sp, pd) {
+    if (pd.kind !== 'rf') return null;
+    if (sp.autoPort) return sp.target ? { id: sp.targetId ?? null, name: sp.targetName || 'kart konnektörü', box: sp.target, family: pd.mates?.[0] ?? null, port: true } : null;
+    const o = rfOutputs.find((q) => q.box && (pd.mates || []).includes(q.family) && !rfUsed.has(q.id));
+    if (!o) return null;
+    rfUsed.add(o.id);
+    return { id: o.id, name: o.name, box: o.box, family: o.family, port: false };
+  }
   const faceLoad = (face) => portRects(face).length + placed.filter((x) => x.face === face).length;
 
   /**
-   * Otomatik yerleşim: geçerli konumlar arasında en iyi puanlı (RF: u.FL'ye en yakın; diğerleri: boş duvarın ortası).
-   * sp.pref { u, v }: tercih edilen konum (IP port yolunda kart konnektörünün izdüşümü); en yakın boş yer seçilir.
+   * Otomatik yerleşim: geçerli konumlar arasında en iyi puanlı (RF: bağlı kart konnektörüne, bağlantı yoksa RF bileşenine en
+   * yakın; diğerleri: boş duvarın ortası). sp.pref { u, v }: tercih edilen konum (IP port yolunda kart konnektörünün
+   * izdüşümü); en yakın boş yer seçilir. sp.rfC: RF hedefinin merkezi (verilmezse RF bileşeni)
    */
   function search(pd, sp) {
+    const rfC = sp.rfC !== undefined ? sp.rfC : targetC;
     const allowed = pd.faces.flatMap((fc) => (fc === 'wall' ? WALL_FACES : fc === 'lid' ? ['lid'] : []));
     const faces = sp.face && sp.face !== 'auto' ? [sp.face] : allowed.filter((fc) => fc !== 'lid');
     let best = null;
@@ -390,17 +415,17 @@ export function planPanel(ctx) {
         let sc;
         if (pref) {
           sc = Math.hypot(u - pref.u, v - pref.v) + load * 3;
-        } else if (pd.kind === 'rf' && targetC) {
+        } else if (pd.kind === 'rf' && rfC) {
           const pt = [0, 0, z0 + v];
           pt[fr.axis] = fr.inner; pt[fr.along] = fr.aC + u;
-          sc = Math.hypot(pt[0] - targetC[0], pt[1] - targetC[1], pt[2] - targetC[2]) + load * 3;
+          sc = Math.hypot(pt[0] - rfC[0], pt[1] - rfC[1], pt[2] - rfC[2]) + load * 3;
         } else {
           sc = load * 30 + Math.abs(u) * 0.4 + Math.abs(v - zPref) * 0.6;
         }
         if (!best || sc < best.score) best = { face, u, v, score: sc };
       }
     }
-    if (!best && !sp.face && allowed.includes('lid')) return search(pd, { ...sp, face: 'lid' });
+    if (!best && !sp.face && allowed.includes('lid')) return search(pd, { ...sp, face: 'lid', rfC });
     return best;
   }
 
@@ -444,8 +469,11 @@ export function planPanel(ctx) {
     let v = sp.v ?? null;
     let autoFail = false;
     let best = null;
+    // RF: kablonun karttaki ucu (bağlantı) ve yerleşim hedefi; bağlantı yoksa eski davranış (RF bileşenine yakın)
+    const link = rfLinkFor(sp, pd);
+    const rfC = link ? centerOf(link.box) : targetC;
     if (it.auto) {
-      best = search(pd, { face, u, v, pref: sp.pref || null });
+      best = search(pd, { face, u, v, pref: sp.pref || null, rfC });
       if (best) { face = best.face; u = best.u; v = best.v; } else autoFail = true;
     }
     // Sığmadıysa varsayılan: izinli ilk duvarın ortası
@@ -472,12 +500,13 @@ export function planPanel(ctx) {
     const item = baseItem(sp, pd, face, issues);
     Object.assign(item, { u, v, uAuto: sp.u == null || sp.face == null, vAuto: sp.v == null || sp.face == null, faceAuto: !sp.face, x, y, z, spot, E, autoFail });
     if (!onLid) item.uAxis = frames[face].along === 0 ? 'X' : 'Y';
+    if (pd.kind === 'rf') item.rfLink = link ? { partId: link.id, name: link.name, family: link.family, port: link.port } : null;
     // Elle konumda hata varsa: otomatik konum öner (porttan eklenen parçanın konumu port ayarındadır)
     if (!it.auto && issues.some((q) => q.level === 'error') && sp.autoPort) {
       item.fix = { key: 'portEdit', value: sp.key, label: 'Konumu düzenle' };
     } else if (!it.auto && issues.some((q) => q.level === 'error')) {
-      const same = search(pd, { face: sp.face });
-      const alt = same || search(pd, {});
+      const same = search(pd, { face: sp.face, rfC });
+      const alt = same || search(pd, { rfC });
       if (alt) item.fix = { key: 'panelAuto', value: `${sp.uid}:${same ? 'uv' : 'all'}`, label: same ? 'bu duvarda otomatik konuma al' : 'otomatik konuma al' };
     }
     if (autoFail && !onLid) {
@@ -559,8 +588,9 @@ export function planPanel(ctx) {
     const where = `${FACE_LABEL[face]}, delik ${holeText(pd.hole)}${spot ? `, ${spot.side === 'inner' ? 'içten' : 'dıştan'} lamba Ø${f(spot.d)} × ${f(spot.depth)}` : ''}`;
     if (pd.kind === 'rf') {
       out.hasRf = true;
-      // Kablo boyu: karttaki hedefe (porttan eklenen parçada kart konnektörü, yoksa RF bileşeni) uzaklık + 25 mm bükme payı
-      const tgC = sp.target ? [0, 1, 2].map((k) => (sp.target.min[k] + sp.target.max[k]) / 2) : targetC;
+      // Kablo boyu (V2.19.1): bağlı kart konnektörüne uzaklık + 25 mm bükme payı. Bağlantı yoksa kablo listeye girmez:
+      // panelde SMA olması kartın radyosunun ona bağlanabildiğini göstermez
+      const tgC = link ? centerOf(link.box) : null;
       let pig = '';
       if (tgC) {
         const dist = Math.hypot(x - tgC[0], y - tgC[1], z - tgC[2]) + 25;
@@ -633,7 +663,13 @@ export function planPanel(ctx) {
         { key: 'setParam', value: `topClearance:${it.wallNeed}`, label: `${f(it.wallNeed)} mm yap` }, null, 'PNL-WALL-NEED');
     }
     // Kablo takımında boy IP-PORT-PANEL bulgusunda yazılır (u.FL pigtail değildir)
-    if (it.kind === 'rf' && it.pigtail && !it.pd.assembly) add('info', `${label(it)}: karttaki RF bileşenine yaklaşık ${it.pigtail} mm u.FL pigtail kablo yeter.`, null, null, 'PNL-RF-CABLE', { measured: it.pigtail, limit: 150, op: '<=', unit: 'mm' });
+    if (it.kind === 'rf' && it.rfLink && it.pigtail && !it.pd.assembly) {
+      add('info', `${label(it)}: kartın ${it.rfLink.name} çıkışına yaklaşık ${it.pigtail} mm u.FL pigtail kablo yeter.`, null, it.rfLink.partId != null ? { partId: it.rfLink.partId } : null, 'PNL-RF-CABLE', { measured: it.pigtail, limit: 150, op: '<=', unit: 'mm' });
+    }
+    // Bağlantı yok (V2.19.1): panel konnektörü sığsa da kartın radyosuna bağlanamaz
+    if (it.kind === 'rf' && !it.rfLink) {
+      add('warn', `${label(it)}: kartta uyumlu RF çıkışı doğrulanmadı (adıyla tanınan boşta ${rfMatesText(it.pd.mates)} yok); kablo malzeme listesine eklenmedi, konnektör kartın radyosuna bağlanamaz.`, null, null, 'PNL-RF-CABLE');
+    }
     if (it.kind === 'vent' && it.face === 'lid') add('info', `${label(it)}: membran yukarı bakıyor; yağmur ve su birikintisi alan yerde duvara (yana) alınmalı.`, null, null, 'PNL-VENT');
     if (it.kind === 'gland') add('info', `${label(it)}: kablo dış çapı Ø${f(it.pd.clamp[0])}–${f(it.pd.clamp[1])} mm olmalı; kontra somun içten ${f(it.pd.af)} mm anahtarla sıkılır.`, null, null, 'PNL-GLAND');
     if (it.face !== 'lid' && it.face !== 'bottom' && it.kind !== 'foot' && rules.process === 'fdm' && it.pd.hole && it.pd.hole.d >= 8 && it.pd.hole.shape !== 'D') {
@@ -641,6 +677,9 @@ export function planPanel(ctx) {
         { measured: it.pd.hole.d, unit: 'mm' });
     }
   }
+  // Kartın RF çıkışına bağlı ve hatasız yerleşmiş RF parçaları (V2.19.1): RF-METAL-BODY yalnız bunlarla geçer
+  out.rfLinks = out.items.filter((it) => it.kind === 'rf' && it.rfLink && !it.autoFail && !it.issues.some((q) => q.level === 'error'))
+    .map((it) => ({ title: it.title, face: it.face, partId: it.rfLink.partId, name: it.rfLink.name, port: it.rfLink.port }));
   const wallParts = out.items.filter((it) => it.face && WALL_FACES.includes(it.face));
   if (wallParts.length && rules.process === 'injection' && !wallParts.some((it) => it.spot)) add('warn', 'Yan duvardaki panel delikleri kalıpta yan maça ister; ya da kalıptan sonra delinir.', null, null, 'INJ-SIDE-ACTION');
   if (wallParts.length && rules.process === 'cnc') add('info', 'Yan duvar panel delikleri ikinci bağlama ya da 4. eksen ister.', null, null, 'CNC-SETUPS');

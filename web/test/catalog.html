@@ -5135,6 +5135,112 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     `${x10} ${y10} ${s10} · A1 ${nA(base10)} · ${tx10.slice(tx10.indexOf('AÇIKLIK TABLOSU (TABAN)'), tx10.indexOf('AÇIKLIK TABLOSU (TABAN)') + 200)}`);
 }
 
+// ---------- V2.19.1 RF bağlantısı: panel RF konnektörü kartın uyumlu RF çıkışına bağlanınca RF-METAL-BODY geçer ----------
+// Hata: Pico W (dahili anten, RF çıkışı yok) CNC Al gövde ve aynı kapakta "SMA panel konnektörü ekle" uygulanınca RF hatası
+// kalkıyor, STEP indirme açılıyor, malzeme listesine u.FL–SMA pigtail giriyordu: panel.hasRf yalnız "panelde RF konnektörü
+// var" demekti; ne kartın tarafı ne konnektörün yerleşmesi denetleniyordu. Sığma (yerleşim) ile bağlantı ayrı değerlendirilir
+{
+  const J = (v) => JSON.stringify(v);
+  const fam = (await import('../js/design.js')).rfOutputFamily;
+  const al = await rulesFor('cnc/al6061');
+  const pcR = await rulesFor('cnc/pc');
+  // SMA'nın duvara sığdığı boşluklar (yeniden üretimdeki gibi: PCB–duvar 4 mm, bileşen üstü 12 mm)
+  const room = { userParams: { pcbClearance: 4, topClearance: 12 } };
+  const sma = (extra = {}) => ({ uid: 'rf1', type: 'sma-bh', size: null, face: null, u: null, v: null, ...extra });
+  // u.FL çıkışlı kart: aynı sentetik kart + −Y kenarına yakın U.FL konnektörü (dahili anten +X kenarında, uzakta)
+  const ufl = { id: analysis.parts.length, name: 'U.FL-R-SMT-1', meshIdx: [analysis.parts.length], box: { min: [8, 1, 1.6], max: [11, 4, 2.85] }, isBoard: false, edges: [] };
+  const anU = { ...analysis, parts: [...analysis.parts, ufl], meshBoxes: [...analysis.meshBoxes, ufl.box] };
+  const rfOf = (L) => L.findings.find((x) => x.rule === 'RF-METAL-BODY');
+  const rfItem = (L) => (L.design.panel?.items || []).find((it) => it.kind === 'rf');
+  const pig = (L) => L.design.bom.filter((l) => /pigtail/i.test(l));
+  const cables = (L) => (L.design.parts || []).filter((q) => q.kind === 'cable');
+  const MSG = 'Kartta uyumlu RF çıkışı doğrulanmadı';
+
+  check('v2191: rfOutputFamily: U.FL, IPEX, MHF I → ufl; MHF4, W.FL, IPX7 → yok; kenar SMA → sma; RP-SMA → rpsma; anten, modül ve başka ad → yok',
+    typeof fam === 'function' && fam('U.FL-R-SMT-1') === 'ufl' && fam('Hirose_U.FL_Vertical') === 'ufl' && fam('IPEX_MHF1_Receptacle') === 'ufl' && fam('MHF I') === 'ufl' &&
+    fam('IPEX_MHF4') === null && fam('W.FL-R-SMT') === null && fam('Button_IPX7') === null && fam('SMA_Edge_Mount') === 'sma' && fam('RP-SMA_Jack') === 'rpsma' &&
+    fam('Module_PCB_Antenna') === null && fam('SH1_U19_CYW43439') === null && fam('Small_Cap') === null,
+    typeof fam === 'function' ? J(['U.FL-R-SMT-1', 'IPEX_MHF1_Receptacle', 'IPEX_MHF4', 'W.FL-R-SMT', 'Button_IPX7', 'SMA_Edge_Mount', 'RP-SMA_Jack', 'Small_Cap'].map((n) => [n, fam(n)])) : 'rfOutputFamily yok');
+
+  // 1) Dahili antenli, RF çıkışı olmayan kart + SMA: SMA yerleşir, RF hatası kalır, kablo eklenmez
+  const L1 = runDesignLoop(analysis, al, room, opts({ panelParts: [sma()] }));
+  const rf1 = rfOf(L1);
+  const it1 = rfItem(L1);
+  const pc1 = L1.findings.find((x) => x.rule === 'PNL-RF-CABLE');
+  check('v2191: dahili antenli, RF çıkışı olmayan kart + SMA (Al gövde ve kapak): SMA yerleşir ama RF-METAL-BODY hata kalır ("Kartta uyumlu RF çıkışı doğrulanmadı"), SMA yeniden önerilmez; pigtail ve kablo listede yok',
+    !!it1 && !it1.autoFail && !it1.issues.some((q) => q.level === 'error') && rf1?.level === 'error' && rf1.text.includes(MSG) &&
+    ![rf1.fix, ...(rf1.fixes || [])].some((x) => x?.key === 'panelAdd') && !pig(L1).length && !cables(L1).length && !it1.pigtail && it1.rfLink == null,
+    J({ item: it1 && [it1.face, it1.autoFail, it1.pigtail, it1.rfLink], rf: rf1 && [rf1.level, rf1.text, rf1.fix, rf1.fixes], pig: pig(L1) }));
+  check('v2191: bağlanmamış SMA: PNL-RF-CABLE uyarı (kartta uyumlu RF çıkışı doğrulanmadı, kablo eklenmedi)',
+    pc1?.level === 'warn' && pc1.text.toLowerCase().includes('kartta uyumlu rf çıkışı doğrulanmadı') && /eklenmedi/.test(pc1.text), J(pc1 && [pc1.level, pc1.text]));
+
+  // 2) u.FL çıkışlı kart + SMA: bağlantı u.FL'ye, konnektör u.FL'ye yakın duvara, RF-METAL-BODY geçer, pigtail listede
+  const L2 = runDesignLoop(anU, al, room, opts({ panelParts: [sma()] }));
+  const rf2 = rfOf(L2);
+  const it2 = rfItem(L2);
+  const pc2 = L2.findings.find((x) => x.rule === 'PNL-RF-CABLE');
+  check('v2191: u.FL çıkışlı kart + SMA: bağlantı kartın U.FL-R-SMT-1 çıkışına, SMA ona yakın duvarda (−X/−Y), RF-METAL-BODY geçer; listede 50 mm u.FL (IPEX) – SMA pigtail ve kablo satırı; PNL-RF-CABLE bilgi',
+    it2?.rfLink?.name === 'U.FL-R-SMT-1' && !it2.autoFail && ['-X', '-Y'].includes(it2.face) && rf2?.level === 'ok' && rf2.text.includes('U.FL-R-SMT-1') &&
+    it2.pigtail === 50 && pig(L2).some((l) => l.includes('u.FL (IPEX) – SMA pigtail kablo') && l.includes('50 mm')) && cables(L2).length === 1 &&
+    pc2?.level === 'info' && pc2.text.includes('U.FL-R-SMT-1') && pc2.text.includes('50 mm'),
+    J({ item: it2 && [it2.face, it2.pigtail, it2.rfLink?.name], rf: rf2 && [rf2.level, rf2.text], pig: pig(L2), pc: pc2 && [pc2.level, pc2.text] }));
+
+  // 3) Bağlantı var ama SMA yerleşmedi (elle hatalı konum, tabana çok yakın): RF hatası kalır
+  const L3 = runDesignLoop(anU, al, room, opts({ panelParts: [sma({ face: '-Y', u: 0, v: -40 })] }));
+  const rf3 = rfOf(L3);
+  const it3 = rfItem(L3);
+  check('v2191: u.FL çıkışlı kart, SMA elle hatalı konumda: bağlantı u.FL\'ye ama konnektör yerleşmediği için RF-METAL-BODY hata kalır (sığma ve bağlantı ayrı)',
+    it3?.rfLink?.name === 'U.FL-R-SMT-1' && it3.issues.some((q) => q.level === 'error') && rf3?.level === 'error' && /yerleşmedi/.test(rf3.text),
+    J({ item: it3 && [it3.face, it3.v, it3.issues.map((q) => `${q.level}:${q.text}`)], rf: rf3 && [rf3.level, rf3.text] }));
+
+  // 4) RF geçirgen kapak akışı: PC kapakla bilgi (kapak yönünde yayın), bağlanmamış SMA bunu değiştirmez; kapak seçilmediyse
+  // birinci düzeltme PC kapak, eklenmiş SMA yeniden önerilmez
+  const RFL = { id: 'cnc/pc', label: pcR.label };
+  const L4 = runDesignLoop(analysis, al, room, opts({ rfLid: RFL, lidRules: pcR, panelParts: [sma()] }));
+  const rf4 = rfOf(L4);
+  const L5 = runDesignLoop(analysis, al, room, opts({ rfLid: RFL, panelParts: [sma()] }));
+  const rf5 = rfOf(L5);
+  check('v2191: RF geçirgen kapak: Al gövde + PC kapak, bağlanmamış SMA → RF-METAL-BODY bilgi, pigtail yok; kapak seçilmediyse hata ("Kartta uyumlu RF çıkışı doğrulanmadı"), birinci düzeltme PC kapak, SMA yeniden önerilmez',
+    rf4?.level === 'info' && !pig(L4).length && rf5?.level === 'error' && rf5.text.includes(MSG) && rf5.fix?.key === 'lidSel' && rf5.fix.value === 'cnc/pc' &&
+    ![rf5.fix, ...(rf5.fixes || [])].some((x) => x?.key === 'panelAdd'),
+    J({ rf4: rf4 && [rf4.level, rf4.text], rf5: rf5 && [rf5.level, rf5.text, rf5.fix, rf5.fixes] }));
+
+  // 5) u.FL çıkışlı kart, panel RF konnektörü yok: SMA önerisi sürer (bağlanabilir); RF çıkışı olmayan kartta da (V2.11 davranışı)
+  const L6 = runDesignLoop(anU, al, room, opts());
+  const rf6 = rfOf(L6);
+  check('v2191: panel RF konnektörü yokken RF-METAL-BODY hata ve SMA panel konnektörü önerisi (panelAdd sma-bh) sürer',
+    rf6?.level === 'error' && [rf6.fix, ...(rf6.fixes || [])].some((x) => x?.key === 'panelAdd' && x.value === 'sma-bh') && !rf6.text.includes(MSG),
+    J(rf6 && [rf6.level, rf6.text, rf6.fix, rf6.fixes]));
+
+  // 6) Kenar SMA soketli kart: öneri SMA kablo takımı (sma-bh-ip67); takım kartın SMA soketine bağlanınca geçer. Pigtail'li SMA'nın
+  // karttaki ucu u.FL'dir: bu karta bağlanamaz, hata kalır
+  const withPart = (name, box) => {
+    const pt = { id: analysis.parts.length, name, meshIdx: [analysis.parts.length], box, isBoard: false, edges: [] };
+    return { ...analysis, parts: [...analysis.parts, pt], meshBoxes: [...analysis.meshBoxes, box] };
+  };
+  const anS = withPart('SMA_Edge_Mount', { min: [10, 20, 1.6], max: [16, 26, 7.6] });
+  const rf7 = rfOf(runDesignLoop(anS, al, room, opts()));
+  const L8 = runDesignLoop(anS, al, room, opts({ panelParts: [sma({ type: 'sma-bh-ip67' })] }));
+  const rf8 = rfOf(L8);
+  const it8 = rfItem(L8);
+  const L9 = runDesignLoop(anS, al, room, opts({ panelParts: [sma()] }));
+  const rf9 = rfOf(L9);
+  check('v2191: kenar SMA soketli kart: öneri SMA kablo takımı (sma-bh-ip67); takım SMA_Edge_Mount soketine bağlanır, RF-METAL-BODY geçer, takım listede; pigtail\'li SMA (u.FL ucu) bağlanamaz, hata kalır',
+    rf7?.level === 'error' && rf7.fix?.key === 'panelAdd' && rf7.fix.value === 'sma-bh-ip67' &&
+    it8?.rfLink?.name === 'SMA_Edge_Mount' && !it8.autoFail && rf8?.level === 'ok' && rf8.text.includes('SMA_Edge_Mount') &&
+    L8.design.bom.some((l) => l.includes('SMA erkek – IP67 SMA dişi panel kablosu')) && cables(L8).length === 1 &&
+    rf9?.level === 'error' && rf9.text.includes(MSG) && !pig(L9).length && !cables(L9).length,
+    J({ rf7: rf7 && [rf7.level, rf7.fix], it8: it8 && [it8.face, it8.autoFail, it8.rfLink], rf8: rf8 && [rf8.level, rf8.text], rf9: rf9 && [rf9.level, rf9.text] }));
+
+  // 7) SMA kılıflı diyot (DO-214AC) RF çıkışı değildir: SMA kablo takımı ona bağlanmaz
+  const L10 = runDesignLoop(withPart('D_SMA', { min: [10, 20, 1.6], max: [14.3, 22.6, 3.9] }), al, room, opts({ panelParts: [sma({ type: 'sma-bh-ip67' })] }));
+  const rf10 = rfOf(L10);
+  check('v2191: SMA kılıflı diyot (D_SMA, Diode_SMD:D_SMA, SMAJ5.0A) RF çıkışı sayılmaz: SMA kablo takımı bağlanmaz, RF-METAL-BODY hata kalır',
+    fam('D_SMA') === null && fam('Diode_SMD:D_SMA_Handsoldering') === null && fam('SMAJ5.0A') === null && fam('Conn_SMA_Jack') === 'sma' &&
+    rfItem(L10)?.rfLink == null && rf10?.level === 'error' && rf10.text.includes(MSG),
+    J({ fam: ['D_SMA', 'Diode_SMD:D_SMA_Handsoldering', 'SMAJ5.0A', 'Conn_SMA_Jack'].map((n) => [n, fam(n)]), rf10: rf10 && [rf10.level, rf10.text] }));
+}
+
 // ---------- Sonuç ----------
 const failed = results.filter((r) => !r.pass);
 document.getElementById('sum').innerHTML = failed.length

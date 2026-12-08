@@ -109,6 +109,7 @@ const S = {
   antenova: { title: 'Techniques to integrate an antenna on a metal surface, Antenova', url: 'https://www.antenova.com/techniques-to-integrate-an-antenna-on-a-metal-surface' },
   johanson: { title: 'Understanding Chip Antennas Handbook, Johanson Technology', url: 'https://johansontechnology.com/docs/4565/johanson-antenna-handbook.pdf' },
   tiMatch: { title: 'SWRA726 Antenna Impedance Measurement and Matching, Texas Instruments', url: 'https://ti.com/lit/swra726' },
+  uflMhf: { title: 'Demystifying Coaxial Micro Connector Intermatability – Hirose U.FL and I-PEX MHF, GCT', url: 'https://gct.co/rf-products/demystifying-coaxial-micro-connector-intermatability-hirose-ufl-ipex-mhf' },
   // Algoritma / inceleme
   kicad: { title: 'KiCad 8.0 PCB Editor manual: Design Rule Checker, KiCad project', url: 'https://docs.kicad.org/8.0/en/pcbnew/pcbnew.html' },
   autodeskDfm: { title: 'Autodesk DFM help: Wall thickness (gerçekleşen geometrinin doğrulanması), Autodesk', url: 'https://help.autodesk.com/cloudhelp/2015/ENU/DFM/files/GUID-CFC1BEF6-FD8D-4A66-9D16-5A6BBFEA7BBA.htm' },
@@ -508,8 +509,8 @@ export const RULES = {
     'Membranlı eleman su ve kirin membranı kapatmaması için dikey yan duvarın üst kısmına konur.',
     [S.rst, S.gore], 'medium', 90),
   'PNL-RF-CABLE': R('RF pigtail kablosu', 'panel', ALL, 'info',
-    'Dahili anten kablosu Ø1,13 mm mikro koaksiyel, 150 mm\'den kısa ve döngüsüz olmalıdır.',
-    [S.taoglasFlex], 'high', 91),
+    'Dahili anten kablosu Ø1,13 mm mikro koaksiyel, 150 mm\'den kısa ve döngüsüz olmalıdır. Panel RF konnektörünün kablosu kartın uyumlu RF çıkışına takılır: pigtail u.FL ya da I-PEX MHF I konnektörüne (birbirine takılır), kablo takımı kartın SMA ya da RP-SMA soketine. Kartta bu çıkış adından tanınmazsa bağlantı doğrulanmaz, kablo malzeme listesine eklenmez ve uyarı verilir.',
+    [S.taoglasFlex, S.uflMhf], 'high', 91),
 
   /* ---------- Kart kenarı tutucu ---------- */
   'EDGE-SUPPORT': R('Kart kenarı alt destekleri', 'baglanti', ALL, 'error',
@@ -598,8 +599,8 @@ export const RULES = {
     'Anten çevresi en az 15 mm boş kalmalı (Espressif; Microchip metal parçalar için 31,75 mm); metal vida, insert, aralayıcı ve somun anteni bozar, verimi 3–10 dB düşürür.',
     [S.espressif, S.microchip, S.antenova], 'high', 57),
   'RF-METAL-BODY': R('İletken gövde ve dahili anten', 'rf', ALL, 'error',
-    'Metal ya da iletken dolgulu gövde dahili anteni tamamen perdeler; panel RF konnektörüyle dış anten, RF penceresi, RF geçirgen (katkısız plastik) kapak ya da plastik gövde gerekir. Kapak RF geçirgense anten yalnız kapak yönünde yayın yapar. RF parçası adından tanınır (anten adı ya da kablosuz yonga ve modül ailesi); adından tanınan parça yoksa iletken gövdede bilgi verilir: kartta radyo varsa gövde sinyali keser.',
-    [S.taoglasFlex, S.antenova, S.digi], 'high', 17),
+    'Metal ya da iletken dolgulu gövde dahili anteni tamamen perdeler; panel RF konnektörüyle dış anten, RF penceresi, RF geçirgen (katkısız plastik) kapak ya da plastik gövde gerekir. Kapak RF geçirgense anten yalnız kapak yönünde yayın yapar. RF parçası adından tanınır (anten adı ya da kablosuz yonga ve modül ailesi); adından tanınan parça yoksa iletken gövdede bilgi verilir: kartta radyo varsa gövde sinyali keser. Panel RF konnektörü ancak kartın uyumlu RF çıkışına (u.FL / MHF I, SMA, RP-SMA) bağlandığı doğrulanır ve konnektör hatasız yerleşirse kontrolü geçirir; panelde konnektör olması tek başına yetmez.',
+    [S.taoglasFlex, S.antenova, S.digi, S.uflMhf], 'high', 17),
   'RF-LOSSY-MATERIAL': R('Karbon fiber katkılı malzeme ve anten', 'rf', ALL, 'warn',
     'Karbon fiber ve karbon siyahı katkılı plastikler iletken ve kayıplıdır; anten bölgesinde kullanılmamalıdır.',
     [S.johanson, S.taoglasFlex], 'high', 58),

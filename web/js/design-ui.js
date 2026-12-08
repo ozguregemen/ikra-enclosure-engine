@@ -2732,7 +2732,10 @@ export function createDesignUI({ viewer, ui }) {
       const t = types.find((x) => x.id === sp.type);
       if (!t) return '';
       const it = items.get(sp.uid);
-      const lvl = it ? (it.autoFail ? 'error' : it.issues.reduce((m, q) => (LEVEL_RANK[q.level] < LEVEL_RANK[m] ? q.level : m), 'ok')) : 'ok';
+      // RF (V2.19.1): kablonun karttaki ucu doğrulanmadıysa satırda uyarı (yerleşim hatası önce gelir); bağlıysa kart tarafı bilgide
+      const rfNoLink = !!it && it.kind === 'rf' && !it.rfLink;
+      const lvl0 = it ? (it.autoFail ? 'error' : it.issues.reduce((m, q) => (LEVEL_RANK[q.level] < LEVEL_RANK[m] ? q.level : m), 'ok')) : 'ok';
+      const lvl = rfNoLink && LEVEL_RANK.warn < LEVEL_RANK[lvl0] ? 'warn' : lvl0;
       const single = ['lightpipe', 'foot'].includes(t.kind);
       const sizes = t.sizes ? Object.keys(t.sizes) : [];
       const faces = (t.faces || []).flatMap((fc) => (fc === 'wall' ? PANEL_FACES : fc === 'lid' ? ['lid'] : []));
@@ -2755,10 +2758,12 @@ export function createDesignUI({ viewer, ui }) {
         custom = `<div class="pp-custom">${[['d', 'Delik Ø'], ['flat', 'Düzlük'], ['af', 'Somun SW'], ['panelMax', 'En kalın et'], ['inner', 'İç boy']].map(([k, label]) =>
           `<label class="pp-f num"><span>${label}</span><input type="text" inputmode="decimal" data-pp="c-${k}" value="${n2(c[k])}"></label>`).join('')}</div>`;
       }
-      const first = it ? (it.autoFail ? { level: 'error', text: 'çakışmasız yer bulunamadı (Kontrol panelindeki bulguya bakın)' } : it.issues.find((q) => q.level === 'error') || it.issues.find((q) => q.level === 'warn')) : null;
+      const rfWarn = rfNoLink ? { level: 'warn', text: 'kartta uyumlu RF çıkışı doğrulanmadı; kablo malzeme listesine eklenmedi (Kontrol panelindeki bulguya bakın)' } : null;
+      const first = it ? (it.autoFail ? { level: 'error', text: 'çakışmasız yer bulunamadı (Kontrol panelindeki bulguya bakın)' }
+        : it.issues.find((q) => q.level === 'error') || rfWarn || it.issues.find((q) => q.level === 'warn')) : null;
       const info = !it ? '' : it.kind === 'lightpipe' ? `${it.positions.length} LED · L ${[...new Set(it.positions.map((q) => n2(q.L)))].join(' / ')} mm`
         : it.kind === 'foot' ? `taban köşeleri · Ø${n2(it.pd.d)} × ${n2(it.pd.h)}`
-          : `${holeText(it.hole)}${it.spot ? ` · lamba Ø${n2(it.spot.d)} × ${n2(it.spot.depth)}` : ''}${it.pigtail ? ` · pigtail ${it.pigtail} mm` : ''}` +
+          : `${holeText(it.hole)}${it.spot ? ` · lamba Ø${n2(it.spot.d)} × ${n2(it.spot.depth)}` : ''}${it.pigtail ? ` · pigtail ${it.pigtail} mm` : ''}${it.rfLink ? ` · kart tarafı ${it.rfLink.name}` : ''}` +
             `${it.wallNeed ? ` · duvara almak için üst boşluk ${n2(it.wallNeed)} mm` : ''}`;
       return `<div class="pp-row" data-uid="${sp.uid}">
         <div class="pp-head"><span class="tb-pl-dot ${lvl}" aria-hidden="true"></span>${panelIcon(t.kind)}<span class="pp-title">${esc(title)}</span>
