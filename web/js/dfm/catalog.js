@@ -125,6 +125,8 @@ const S = {
   iec60529: { title: 'IEC 60529: Muhafazaların koruma dereceleri (IP kodu)', url: '' },
   usbif: { title: 'USB Type-C Connectors and Cable Assemblies Compliance Document rev 1.2, USB-IF (fiş gövdesi zarfı en çok 12,35 × 6,5 mm)', url: 'https://www.usb.org/sites/default/files/USB_Type-C_Compliance_Document_rev_1_2.pdf' },
   sma67: { title: 'SMA Straight Plug to SMA Straight Bulkhead Jack IP67 RG-316 (095-902-569), Amphenol RF (kablo takımı; panel ucu takılı ve boşta IP67)', url: 'https://www.amphenolrf.com/en-us/part/095-902-569m025/9310' },
+  bivarPltr2: { title: 'Light Pipe, 3.5mm, IP67: PLTR2-XXX-PRX müşteri çizimi rev. F, Bivar (panel deliği Ø3,30 +0,05/−0,03 mm, panel 1,19–2,36 mm, conta + pul + M3 naylon somun)', url: 'https://www.bivar.com/parts_content/Datasheets/PLTR2-XXX-PRX.pdf' },
+  seIpJet: { title: 'IP rating: second characteristic numeral 7 or 8 and water jets (IEC 60529), Schneider Electric SSS FAQ000208326', url: 'https://www.se.com/za/en/faqs/FAQ000208326/' },
   galvanic: { title: 'Galvanik seri ve metal çiftleri (DIN EN ISO 8044 terimleri; iç mühendislik notu)', url: '' },
   materialTds: { title: 'Malzeme teknik veri sayfası (kural dosyası notlarındaki kaynak: HDT, yoğunluk, çekme dayanımı)', url: '' },
   // Sıcaklık gereksinimi
@@ -144,6 +146,11 @@ const S = {
   mil1472: { title: 'MIL-STD-1472 konnektör aralığı: çıplak parmakla 25 mm, eldivenle 32 mm (eng-tips alıntısı, ikincil; revizyon belirsiz)', url: 'https://www.eng-tips.com/threads/circular-connector-spacing.466588' },
   yapp: { title: 'YAPP_Box: altı yüzün hepsine kesik, kapaktan basılan düğme (pushButtons) ve ışık borusu, mrWheel', url: 'https://github.com/mrWheel/YAPP_Box' },
   flirBend: { title: 'What is the bend radius of my flex cable: şerit kablo bükme yarıçapı ≈ 10 × kalınlık, Teledyne FLIR (ikincil)', url: 'https://flir.com/support-center/iis/machine-vision/knowledge-base/what-is-the-bend-radius-of-my-flex-cable' },
+  // Tolerans zinciri ve kurulum ölçüleri (V2.20)
+  iso1: { title: 'ISO 1:2022 Geometrical product specifications (GPS): standard reference temperature (20 °C) for the specification of geometrical and dimensional properties, ISO', url: 'https://www.iso.org/standard/80702.html' },
+  tolAnalysis: { title: 'Tolerance analysis: worst-case (aritmetik) ve istatistiksel (RSS) tolerans yığma, Wikipedia', url: 'https://en.wikipedia.org/wiki/Tolerance_analysis' },
+  ptcStack: { title: 'Types of Tolerance Stackup Analyses (worst case, RSS), PTC Creo', url: 'https://support.ptc.com/help/creo/creo_pma/usascii/model_analysis/eztol/types_of_tol_stackup.html' },
+  fixedFastener: { title: 'GD&T Fixed Fastener Condition Tolerance Calculator: ASME Y14.5 Ek B sabit bağlantı elemanı, H = F + T1 + T2, Engineers Edge', url: 'https://engineersedge.com/fixed_fastener.htm' },
 };
 
 /** Kural tanımı yardımcısı */
@@ -319,6 +326,9 @@ export const RULES = {
   'LID-MIXED': R('Farklı malzemeden kapak', 'kapak', ALL, 'info',
     'Gövde ve kapak farklı malzemedeyse tolerans, delik telafisi ve ısıl genleşme farkı kapak geçmesine eklenir.',
     [S.boedeker], 'medium', 90),
+  'LID-FIT-STACK': R('Dil–ağız tolerans zinciri', 'kapak', ALL, 'warn',
+    'Kapak dili ile gövde ağzı arasındaki boşluk iki parçanın toleranslarıyla ve farklı malzemede ısıl genleşme farkıyla değişir; ölçüler ISO 1\'e göre 20 °C\'de tanımlıdır, fark çalışma aralığının uçlarında alınır. En kötü durum (aritmetik toplam) iki parçanın birden tolerans sınırında olduğunu, RSS (karelerin toplamının kökü) bağımsız ve merkezli dağılımı varsayar. En küçük boşluk eksiye düşerse kapak sıkışabilir. Aynı malzeme ve süreçte boy payının dörtte biri ilişkisiz sayılır (V).',
+    [S.iso1, S.tolAnalysis, S.ptcStack, S.boedeker], 'medium', 58),
   'LID-NOTCH-TAB': R('Çentik dolgu dili', 'kapak', ALL, 'info',
     'Üstten açık port çentiğinin açıklık üstünde kalan kısmını kapaktan inen dolgu dili doldurur; kutuda boşluk kalmaz. Dil çentik yanlarında kapak boşluğu kadar pay bırakır, dış yüzü duvarla aynı düzlemdedir; kalan boşluk ya da dil genişliği 1 mm\'den azsa eklenmez (V). Enjeksiyonda kapak dili dolgu dilinin arkasında kesilir: birleşim, komşu etin %40–60\'ı sınırını aşan kalın kesit olur. CNC kapakta kapak dili dolgu dilinin iki yanında freze çapı + 0,2 mm açılır: dil ile dolgu dili arasındaki dikey iç köşe freze yarıçapıyla kalır ve gövdedeki çentik kenarına çarpar.',
     [S.protolabsWall, S.xometryCorner], 'medium', 85),
@@ -446,6 +456,12 @@ export const RULES = {
   'MNT-DATA': R('Montaj vidası ölçü verisi', 'montaj', ALL, 'error',
     'Montaj vidasının geçiş deliği ve baş ölçüleri bilinmeden kulak/taban deliği boyutlanamaz (ISO 273).',
     [S.iso273], 'high', 35),
+  'REQ-ENVELOPE': R('Kilitli dış ölçüler (kurulum yeri)', 'montaj', ALL, 'error',
+    'Kutunun kurulacağı yer en çok dış ölçüyü sınırlar (kulaklar, lastik ayak ve DIN klipsi dahil). Kilitli ölçü aşılırsa kutu yerine sığmaz; bulgu ölçüyü oluşturan katkıları yazar ve otomatik düzeltme kilitli ölçüyü sınırın üstüne büyütmez. Dışa taşan panel elemanları (rakor, konnektör, fiş) dış ölçüye katılmaz (V).',
+    [S.iso1, S.mitDfa], 'high', 8),
+  'REQ-MOUNT-HOLES': R('Kilitli montaj deliği koordinatları', 'montaj', ALL, 'error',
+    'Mevcut kurulum delikleri (ör. önceki kutunun delikleri) kilitlenirse yeni kutunun montaj delikleri aynı yerlere gelmelidir. Delik başına izin ASME Y14.5 Ek B sabit bağlantı elemanı formülünden: H = F + T1 + T2, mevcut delikler tam yerinde (T2 = 0) sayılınca konum sapması kenar başına (H − F)/2 (H geçiş deliği, F vida anma çapı); uzun delikte uzun eksende uzamanın yarısı eklenir (V).',
+    [S.fixedFastener, S.iso273], 'medium', 8),
   'MNT-EARS': R('Montaj kulakları', 'montaj', ALL, 'warn',
     'Kulak taban hizasında olmalı, vida başı ve pul için yer ve tornavida payı bırakmalıdır (ISO 7089 pul).',
     [S.iso7089, S.mitDfa], 'medium', 75),
@@ -584,6 +600,9 @@ export const RULES = {
   'IP-PANEL': R('IP sınıflı panel elemanları', 'ip', ALL, 'info',
     'IP muhafazada panel konnektörü ve özel delikler contalı (IP sınıflı) olmalıdır; rakor yüzeyi düz ve temiz olmalıdır.',
     [S.element, S.lapp], 'medium', 89),
+  'IP-PANEL-PASS': R('Kapaktan geçen ışık borusunun sızdırmazlığı', 'ip', ALL, 'error',
+    'IP sınıfında kapaktan geçen her eleman contalı olmalı ve sınıfı kutunun seviyesini kapsamalıdır. Kapağa sıkı geçen akrilik/PC çubuk conta değildir: su ve toz deliğin çevresinden girer, IP testi geçilemez (açık bırakılan port gibi). Contalı ışık borusu üreticinin delik ölçüsüyle açılır; ör. Bivar PLTR2: Ø3,30 delik, 1,19–2,36 mm panel, conta dışta başın altında, içte pul ve naylon somun, veri sayfasına göre IP67. IEC 60529\'da ikinci rakam 6\'ya kadar birikimlidir; 7 ve 8 (daldırma) su jetini (5, 6) kapsamaz, parça çift kodlu (ör. IPX6/IPX7) değilse. Parçanın sınıfı veri sayfasındandır; kutunun IP seviyesi ancak tamamlanmış kutunun IEC 60529 testiyle kanıtlanır.',
+    [S.iec60529, S.bivarPltr2, S.seIpJet, S.element], 'high', 13),
   'IP-VENT': R('Basınç dengeleme (IP65 ve üstü)', 'ip', ALL, 'info',
     'Sıcaklık ve basınç değişimi kapalı kutuda basınç farkı yapar, contayı zorlar ve yoğuşma getirir; IP65 ve üstünde membranlı basınç dengeleme elemanı dikey yan duvarın üst kısmına konmalıdır. IP68 iddiasıyla nefes alan eleman birlikte kullanılmaz (RST).',
     [S.rst, S.gore], 'medium', 88),

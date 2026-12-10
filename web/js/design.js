@@ -177,6 +177,61 @@ export function paramHint(key, rules, analysis, defaults = null, toolDiameter = 
 }
 
 const round2 = (v) => Math.round(v * 100) / 100;
+const round3 = (v) => Math.round(v * 1000) / 1000;
+
+/**
+ * Çalışma sıcaklığı aralığı (V2.20). Ölçüler ISO 1 referans sıcaklığında (20 °C) tanımlıdır; ısıl genleşme farkı bu sıcaklığa
+ * göre alınır. Girilmeyen uç 20 ± 40 °C'dir (önceki sabit ΔT = 40 K, V); yalnız en düşük girildiyse ve 60 °C'yi aşıyorsa en
+ * yüksek ona eşitlenir. Ters girilen aralıkta en düşük en yükseğe eşitlenir.
+ */
+export const T_REF = 20;
+export function tempRangeOf(options = {}) {
+  const gMin = Number.isFinite(options.tempMin) ? options.tempMin : null;
+  const gMax = Number.isFinite(options.tempMax) ? options.tempMax : null;
+  const hi = gMax !== null ? gMax : Math.max(T_REF + 40, gMin ?? -Infinity);
+  const lo = gMin !== null ? Math.min(gMin, hi) : Math.min(T_REF - 40, hi);
+  return { ref: T_REF, lo, hi, given: { lo: gMin !== null, hi: gMax !== null } };
+}
+
+/**
+ * Dil–ağız tolerans zinciri (V2.20, LID-FIT-STACK): son geometriden eksen başına gövde ağzı (kavite iç ölçüsü) ve kapak dilinin
+ * dış ölçüsü (iki karşı kenarda dil varsa). Gövde ve kapak toleransları ayrıdır (toleranceOf: genel + boy payı). Aynı malzeme ve
+ * süreçte iki parça aynı yönde çeker: boy payının yalnız dörtte biri ilişkisiz sayılır (lidGap ile aynı varsayım, V); farklı
+ * malzemede tamamı. Isıl: çap farkı (αgövde − αkapak)·ağız·(T − 20) değişir, aralığın uçlarında. En kötü durum (aritmetik toplam,
+ * her iki parça birden sınırda) ve RSS (karelerin toplamının kökü; bağımsız, merkezli, normal dağılım varsayımı). Değerler kenar
+ * başına mm (çap farkının yarısı); nomWorst: en kötü sıcaklıkta anma boşluk, tWorst o sıcaklık.
+ */
+export function lidFitStack({ cav, lipBars, tol, lidTol, mixed, cteBody, cteLid, range }) {
+  const share = mixed ? 1 : 0.25;
+  const dAlpha = mixed && cteBody && cteLid ? (cteBody - cteLid) * 1e-6 : 0;
+  const axisOf = (mouth, lip) => {
+    const tolBody = tol.general + (share * tol.per_100mm * mouth) / 100;
+    const tolLid = lidTol.general + (share * lidTol.per_100mm * lip) / 100;
+    const c0 = mouth - lip;
+    const cLo = c0 + dAlpha * mouth * (range.lo - range.ref);
+    const cHi = c0 + dAlpha * mouth * (range.hi - range.ref);
+    const cMin = Math.min(cLo, cHi);
+    const cMax = Math.max(cLo, cHi);
+    return {
+      mouth: round3(mouth), lip: round3(lip), tolBody: round3(tolBody), tolLid: round3(tolLid), nom: round3(c0 / 2),
+      min: round3((cMin - tolBody - tolLid) / 2), max: round3((cMax + tolBody + tolLid) / 2), rss: round3((cMin - Math.hypot(tolBody, tolLid)) / 2),
+      nomWorst: round3(cMin / 2), thermal: round3((cMin - c0) / 2), tWorst: dAlpha === 0 ? range.ref : cLo <= cHi ? range.lo : range.hi,
+    };
+  };
+  const axes = [];
+  for (const [k, axis] of [[0, 'X'], [1, 'Y']]) {
+    const lo = lipBars.filter((l) => l.side === `-${axis}`);
+    const hi = lipBars.filter((l) => l.side === `+${axis}`);
+    if (!lo.length || !hi.length) continue;
+    const mouth = cav.max[k] - cav.min[k];
+    const lip = Math.max(...hi.map((l) => l.max[k])) - Math.min(...lo.map((l) => l.min[k]));
+    axes.push({ axis, ...axisOf(mouth, lip) });
+  }
+  const worst = axes.length ? axes.reduce((a, b) => (b.min < a.min ? b : a)) : null;
+  // Başka bir model boşluğuyla (ör. bol geçme) aynı zincir: dil her kenarda dGap kadar içeri çekilir
+  const withGap = (dGap) => axes.map((a) => ({ axis: a.axis, ...axisOf(a.mouth, a.lip - 2 * dGap) }));
+  return { axes, worst, share, dAlpha, withGap };
+}
 
 /**
  * Varsayılan parametreler: kural dosyasının değerleriyle başlayıp tasarım inceleme döngüsünün
@@ -652,8 +707,12 @@ export function computeDesign(analysis, rules, params, options = {}) {
   const lidTol = mixedLid ? toleranceOf(lr, options.lidTolerance) : tol;
   const fitSel = { lid: 'normal', screw: 'normal', ...(options.fits || {}) };
   const fitL = Math.max(b.box.max[0] - b.box.min[0], b.box.max[1] - b.box.min[1]) + 2 * p.pcbClearance;
-  // Farklı malzemede: iki malzemenin kapak boşluğu ortalaması + ısıl genleşme farkı (ΔT = 40 K, her yan yarısı)
-  const cteMismatch = mixedLid && rules.cte_um_mk && lr.cte_um_mk ? (Math.abs(rules.cte_um_mk - lr.cte_um_mk) * 1e-6 * fitL * 40) / 2 : 0;
+  // Farklı malzemede: iki malzemenin kapak boşluğu ortalaması + ısıl genleşme farkı payı (her yan yarısı). V2.20: ağız ile dilin
+  // çap farkı T sıcaklığında (αgövde − αkapak)·L·(T − 20) kadar değişir; çalışma aralığının iki ucundan boşluğu kapatanı alınır
+  // (aralık girilmezse −20…60 °C: eski ΔT = 40 K ile birebir)
+  const tempRange = tempRangeOf(options);
+  const dCte = mixedLid && rules.cte_um_mk && lr.cte_um_mk ? rules.cte_um_mk - lr.cte_um_mk : 0;
+  const cteMismatch = dCte ? Math.max(0, ...[tempRange.lo, tempRange.hi].map((T) => -dCte * 1e-6 * fitL * (T - T_REF))) / 2 : 0;
   const fit = mixedLid
     ? Math.round(((lidGap(tol, fitSel.lid, fitL) + lidGap(lidTol, fitSel.lid, fitL)) / 2 + cteMismatch) * 100) / 100
     : lidGap(tol, fitSel.lid, fitL);
@@ -681,7 +740,7 @@ export function computeDesign(analysis, rules, params, options = {}) {
   // anma ve en az sıkışmasından ve O-ring sertliğinden (seçilecek malzemenin Shore A'sı, yoksa 70) hesaplanır
   const lidE = lidModulus(lr);
   const sealShore = seal
-    ? selectOringMaterial({ outdoor: true, tempMax: options.tempMax ?? null, materials: options.orings?.materials })?.shore ?? 70 : 70;
+    ? selectOringMaterial({ outdoor: true, tempMax: options.tempMax ?? null, tempMin: options.tempMin ?? null, materials: options.orings?.materials })?.shore ?? 70 : 70;
   const sealEpsMin = seal ? seal.squeeze_min ?? 0.1 : 0.1;
   const lidTOf = (wl) => (mixedLid ? Math.max(wl, lr.min_wall) : wl);
   const pitchMaxOf = (b0, t0, E = lidE.E) => (seal
@@ -703,6 +762,18 @@ export function computeDesign(analysis, rules, params, options = {}) {
     min: [b.box.min[0] - clr, b.box.min[1] - clr],
     max: [b.box.max[0] + clr, b.box.max[1] + clr],
   };
+  // Dış ölçü katkıları (V2.20, REQ-ENVELOPE): kaviteyi büyüten her adım eksen başına kaydedilir (eksen → [{ what, mm }]);
+  // et ve kulaklar sonda eklenir, toplam dış ölçüye eşittir
+  const envParts = { 0: [], 1: [] };
+  const envAdd = (k, what, mm) => { if (mm > 1e-6) envParts[k].push({ what, mm }); };
+  const envGrow = (what, before) => {
+    for (const k of [0, 1]) envAdd(k, what, before.min[k] - cav.min[k] + cav.max[k] - before.max[k]);
+  };
+  const cavCopy = () => ({ min: [...cav.min], max: [...cav.max] });
+  for (const k of [0, 1]) {
+    envAdd(k, 'Kart', b.box.max[k] - b.box.min[k]);
+    envAdd(k, 'PCB–duvar boşluğu (2 ×)', 2 * clr);
+  }
   // Port ayarları ("partId|kenar" → { enabled, style, add, pad, plug…, usage, panelU, panelV, glandSize, panelHole }). IP'de
   // her portun kullanımı (V2.11, ipport.js usageOf: kullanıcının seçimi, eski seal/enabled alanı, senaryo ya da varsayılan)
   // ve ondan sızdırmazlık yolu: none → yok (duvar tam), service → lid, cable → gland, field → panel, access → cover,
@@ -821,10 +892,12 @@ export function computeDesign(analysis, rules, params, options = {}) {
     const auto = byUsage ? 'usage' : isAntennaName(pt.name) && !isConnectorName(pt.name);
     const want = byUsage ? true : encOv.has(pt.id) ? encOv.get(pt.id) : auto;
     if (!want) continue;
+    const encBefore = cavCopy();
     for (const k of [0, 1]) {
       cav.min[k] = Math.min(cav.min[k], pt.box.min[k] - clr);
       cav.max[k] = Math.max(cav.max[k], pt.box.max[k] + clr);
     }
+    envGrow(`İçeri alınan parça (${pt.name})`, encBefore);
     enclosed.push({ partId: pt.id, name: pt.name, auto, ...(byUsage ? { usage: usages.find((u) => u !== 'none') || 'none' } : {}) });
     enclosedSides.push({ part: pt, sides });
   }
@@ -896,6 +969,8 @@ export function computeDesign(analysis, rules, params, options = {}) {
       const k = SIDE_GEO[side][0];
       if (side[0] === '-') cav.min[k] -= mm;
       else cav.max[k] += mm;
+      const who = [...new Set(plugZones.filter((z) => z.side === side && z.grow >= mm - 1e-6).map((z) => z.name))];
+      envAdd(k, `Fiş bölgesi ${side}${who.length ? ` (${who.join(', ')})` : ''}`, mm);
     }
   }
   // --- Köşe kapak vidaları (Paket C): boss'lar PCB köşesine çarpmasın diye kavite bir eksende uzatılır ---
@@ -921,6 +996,7 @@ export function computeDesign(analysis, rules, params, options = {}) {
     if (extra > 0) {
       cav.min[axis] -= extra;
       cav.max[axis] += extra;
+      envAdd(axis, 'Köşe vidası payı (2 ×)', 2 * extra);
     }
     cornerPad = { axis, extra, need, occupied: axis === 0 ? cost.X : cost.Y };
   }
@@ -934,6 +1010,7 @@ export function computeDesign(analysis, rules, params, options = {}) {
     const k = side[1] === 'X' ? 0 : 1;
     if (side[0] === '-') cav.min[k] -= mm;
     else cav.max[k] += mm;
+    envAdd(k, `Kaydırma payı ${side}`, mm);
   }
   // --- Kenar payı (V2.11, spec §4.5): port kapağı ya da porttan eklenen rakor duvarın dikey kenarına sığmayınca o kenar
   // uzatılır (IP-COVER-FIT, PNL-AUTO-FAIL düzeltmesi "Kenar payı aç"). options.sideRoom: { kenar: mm } (toplam uzama),
@@ -946,6 +1023,7 @@ export function computeDesign(analysis, rules, params, options = {}) {
     const k = side[1] === 'X' ? 0 : 1;
     if (side[0] === '-') cav.min[k] -= mm;
     else cav.max[k] += mm;
+    envAdd(k, `Kenar payı ${side}`, mm);
   }
   // --- Kenar boss'u payı (V2.11, spec §4.6): IP köşe kapağında köşe payı eksenine paralel bir duvarda iki köşe vidası
   // arasındaki conta yolu p_max'ı aşarsa o duvara kenar boss'u gelir; boss karta çarpmasın diye o kenar köşe payı kadar
@@ -960,6 +1038,7 @@ export function computeDesign(analysis, rules, params, options = {}) {
       edgeRoom[side] = cornerPad.extra;
       if (side[0] === '-') cav.min[ws.k] -= cornerPad.extra;
       else cav.max[ws.k] += cornerPad.extra;
+      envAdd(ws.k, `Kenar boss'u payı ${side}`, cornerPad.extra);
     }
   }
   const cavL = cav.max[0] - cav.min[0];
@@ -2571,7 +2650,7 @@ export function computeDesign(analysis, rules, params, options = {}) {
     seat = { L: gL + 2 * seatShift, W: gW + 2 * seatShift, r: gr + seatShift, width: groove.width, depth: groove.depth };
     innerPerimeter = grooveInnerPerimeter(seat);
     oring = selectOring({ cs: seal.cord_d, innerPerimeter, table: options.orings || null });
-    oringMat = oring ? selectOringMaterial({ outdoor: true, tempMax: options.tempMax ?? null, materials: options.orings?.materials }) : null;
+    oringMat = oring ? selectOringMaterial({ outdoor: true, tempMax: options.tempMax ?? null, tempMin: options.tempMin ?? null, materials: options.orings?.materials }) : null;
     const sealAt = [center[0] + gL / 2, center[1], cavTop - groove.depth / 2];
     if (oring) {
       const spec = `${f(oring.id)} × ${f(oring.cs)}`;
@@ -2671,7 +2750,7 @@ export function computeDesign(analysis, rules, params, options = {}) {
   }
   const covers = coverPlan.covers;
   // Kapak başına O-ring: kanalın iç duvar çevresinden (kutuyla aynı kural); malzeme kutu O-ring'inin malzemesi
-  const coverMat = covers.length ? (oringMat || selectOringMaterial({ outdoor: true, tempMax: options.tempMax ?? null, materials: options.orings?.materials })) : null;
+  const coverMat = covers.length ? (oringMat || selectOringMaterial({ outdoor: true, tempMax: options.tempMax ?? null, tempMin: options.tempMin ?? null, materials: options.orings?.materials })) : null;
   const coverSeals = covers.map((cv) => {
     const P = grooveInnerPerimeter({ L: cv.center.L, W: cv.center.W, r: cv.center.r, width: groove.width });
     const cord = 2 * (cv.center.L + cv.center.W) - 8 * cv.center.r + 2 * Math.PI * cv.center.r;
@@ -2858,7 +2937,7 @@ export function computeDesign(analysis, rules, params, options = {}) {
   const panel = planPanel({
     specs: [...autoPanel, ...(options.panelParts || [])], types: options.toolbox?.panel || [], analysis, rules, p, cav, center, wall, floorTop, cavTop, zTop, z0,
     lidT, rIn, rOut, outer, fit, lipT, lipBars, standoffs, lidTubes, cornerBosses, lidHoles, screws, ports: wallPorts, groove, seal,
-    obstacles, boardObstacles, boardTop: b.top, tol, lidTol, sideRoom, lidOpenings,
+    obstacles, boardObstacles, boardTop: b.top, tol, lidTol, sideRoom, lidOpenings, clr,
     rfParts: rfAll.filter((pt) => !portIds.has(pt.id)).length ? rfAll.filter((pt) => !portIds.has(pt.id)) : rfAll, rfOutputs, rfBoardParts,
   });
   bom.push(...panel.bom);
@@ -2911,7 +2990,15 @@ export function computeDesign(analysis, rules, params, options = {}) {
   const lidItems = [];
   for (const it of panel.items) {
     if (it.face === 'lid' && Number.isFinite(it.x) && it.E) lidItems.push({ box: { min: [it.x - it.E / 2, it.y - it.E / 2, cavTop - (it.pd?.inner || 5)], max: [it.x + it.E / 2, it.y + it.E / 2, cavTop] }, name: it.title });
-    for (const q of it.positions || []) if (it.kind === 'lightpipe' && Number.isFinite(q.top)) lidItems.push({ box: { min: [q.x - 2, q.y - 2, q.top], max: [q.x + 2, q.y + 2, cavTop] }, name: 'ışık borusu' });
+    for (const q of it.positions || []) {
+      if (it.kind !== 'lightpipe' || !Number.isFinite(q.top)) continue;
+      lidItems.push({ box: { min: [q.x - 2, q.y - 2, q.top], max: [q.x + 2, q.y + 2, cavTop] }, name: 'ışık borusu' });
+      // Contalı borunun somun tarafı (V2.20): pul ve somun kapağın altında (panel.js NUT_H)
+      if (it.pd?.seal === 'gasket') {
+        const r = (it.pd.e || 7) / 2;
+        lidItems.push({ box: { min: [q.x - r, q.y - r, cavTop - 3], max: [q.x + r, q.y + r, cavTop] }, name: 'ışık borusu somunu' });
+      }
+    }
   }
   // V2.18: açılan kapak açıklığı kart baskısına ve geçme koluna engeldir (kapak plakası orada yok)
   for (const o of lidOpenings) lidItems.push({ box: { min: [o.min[0], o.min[1], cavTop - 0.5], max: [o.max[0], o.max[1], zTop + 1] }, name: o.name });
@@ -2991,8 +3078,50 @@ export function computeDesign(analysis, rules, params, options = {}) {
 
   // Kapak ayrı malzemeden
   if (mixedLid) {
-    add('info', `Kapak ${lr.label} (${{ fdm: 'FDM', cnc: 'CNC', injection: 'enjeksiyon' }[lr.process] || lr.process}), gövde ${rules.label}: kapak kalınlığı ${f(lidT)} mm${lidT > wall + 1e-6 ? ` (kapak malzemesinin en az et kalınlığı)` : ''}; kapak dili boşluğu iki malzemenin ortalaması${cteMismatch > 0.005 ? ` + ısıl genleşme farkı payı ${f(cteMismatch)} mm (ΔT 40 K)` : ''} = ${f(fit)} mm/kenar.`,
+    add('info', `Kapak ${lr.label} (${{ fdm: 'FDM', cnc: 'CNC', injection: 'enjeksiyon' }[lr.process] || lr.process}), gövde ${rules.label}: kapak kalınlığı ${f(lidT)} mm${lidT > wall + 1e-6 ? ` (kapak malzemesinin en az et kalınlığı)` : ''}; kapak dili boşluğu iki malzemenin ortalaması${cteMismatch > 0.005 ? ` + ısıl genleşme farkı payı ${f(cteMismatch)} mm (çalışma aralığı ${tc(tempRange.lo)}…${tc(tempRange.hi)} °C, 20 °C'ye göre)` : ''} = ${f(fit)} mm/kenar.`,
       null, null, 'LID-MIXED', { part: 'lid' });
+  }
+
+  // --- Dil–ağız tolerans zinciri (V2.20, LID-FIT-STACK): son geometriden; gövde ve kapak toleransları ayrı; farklı malzemede
+  // ısıl genleşme farkı çalışma aralığının uçlarında. Düzey: en kötü sıcaklıkta anma boşluk < 0 hata (kesin sıkışır), RSS < 0
+  // uyarı, yalnız en kötü durum (iki parça birden sınırda) < 0 bilgi, değilse tamam. Bol geçme yalnız bütün eksenlerde RSS'te ve
+  // anmada boşluk bırakıyorsa önerilir ---
+  cat = 'kapak';
+  const fitStack = lidFitStack({ cav, lipBars, tol, lidTol, mixed: mixedLid, cteBody: rules.cte_um_mk, cteLid: lr.cte_um_mk, range: tempRange });
+  const stackData = { axes: fitStack.axes, worst: fitStack.worst, share: fitStack.share, dAlpha: fitStack.dAlpha };
+  if (fitStack.worst) {
+    const w = fitStack.worst;
+    const thermalOn = fitStack.dAlpha !== 0;
+    const tolTxt = `gövde ağzı ${f(w.mouth)} ±${f(w.tolBody)} mm, kapak dili ${f(w.lip)} ±${f(w.tolLid)} mm` +
+      (mixedLid ? ' (iki malzemenin toleransı ayrı ve bağımsız)' : ' (aynı malzeme: boy payının dörtte biri)') +
+      (thermalOn && w.thermal < -0.005 ? `; ${tc(w.tWorst)} °C'de ısıl genleşme farkı boşluğu ${f(-w.thermal)} mm daraltır` : '');
+    const fm = (v) => tc(f(v)); // eksi boşlukta eksi işareti
+    const head = `Dil–ağız boşluğu (kenar başına, ${w.axis} ekseninde${thermalOn ? `, ${tc(tempRange.lo)}…${tc(tempRange.hi)} °C` : ''}): ` +
+      `en az ${fm(w.min)} / anma ${fm(w.nom)} / en çok ${fm(w.max)} mm; ${tolTxt}.`;
+    const meta = { measured: num(w.min), limit: 0, op: '>=', unit: 'mm' };
+    if (fitSel.lid === 'press') {
+      add('info', `Sıkı geçme: dil–ağız boşluğu kenar başına en az ${fm(w.min)} / anma ${fm(w.nom)} / en çok ${fm(w.max)} mm (eksi değer sıkılıktır); ${tolTxt}. İlk parçada takılıp çıkarılarak denenmeli.`,
+        null, null, 'LID-FIT-STACK', meta);
+    } else {
+      const level = w.nomWorst < 0 ? 'error' : w.rss < 0 ? 'warn' : w.min < 0 ? 'info' : 'ok';
+      let fix = null;
+      if ((level === 'error' || level === 'warn') && fitSel.lid !== 'loose') {
+        const fitLoose = mixedLid
+          ? Math.round(((lidGap(tol, 'loose', fitL) + lidGap(lidTol, 'loose', fitL)) / 2 + cteMismatch) * 100) / 100
+          : lidGap(tol, 'loose', fitL);
+        if (fitLoose > fit && fitStack.withGap(fitLoose - fit).every((a) => a.rss >= 0 && a.nomWorst >= 0)) fix = { key: 'fitLid', value: 'loose', label: 'Bol geçme' };
+      }
+      const tail = {
+        ok: ' En kötü durumda da boşluk kalır.',
+        info: ` En kötü durumda sıkışma riski: iki parça birden tolerans sınırındaysa en küçük boşluk ${fm(w.min)} mm; istatistiksel (RSS) en küçük boşluk ${fm(w.rss)} mm. İlk parçada geçme denenmeli.`,
+        warn: ` Toleranslarla sıkışma riski: istatistiksel (RSS) toplamda da boşluk kalmıyor (${fm(w.rss)} mm).`,
+        error: ` Kesin sıkışma riski: ${tc(w.tWorst)} °C'de anma ölçülerde bile dil ağza sıkışır (boşluk ${fm(w.nomWorst)} mm).`,
+      }[level];
+      const cure = level === 'error' || level === 'warn'
+        ? (fix ? ' Bol geçme boşluğu artırır.' : ' Bol geçme de yetmiyor: kapak boşluğu (tolerans düzeltmesi) büyütülmeli, daha dar toleranslı süreç ya da genleşmesi gövdeye yakın kapak malzemesi seçilmeli.')
+        : '';
+      add(level, `${head}${tail}${cure}`, fix, null, 'LID-FIT-STACK', meta);
+    }
   }
 
   // --- Sürece özgü kontroller: gövde kendi kurallarıyla (rules); kapak ayrı malzeme/süreçten ise kapak kurallarıyla (lr),
@@ -3999,6 +4128,110 @@ export function computeDesign(analysis, rules, params, options = {}) {
   cat = 'panel';
   for (const c of panel.checks) addC(c);
 
+  // --- Kurulum ölçüleri (V2.20): dış ölçü (kulaklar, lastik ayak ve DIN klipsi dahil; dışa taşan panel elemanları — rakor,
+  // konnektör — dahil değil) ve katkıları; kilitli sınırlar (REQ-ENVELOPE) ve kilitli montaj deliği koordinatları
+  // (REQ-MOUNT-HOLES) ---
+  cat = 'montaj';
+  const earsAxis = mount.footprint ? (mount.footprint.L > outer.L + 1e-6 ? 0 : mount.footprint.W > outer.W + 1e-6 ? 1 : null) : null;
+  for (const k of [0, 1]) envAdd(k, 'Et kalınlığı (2 ×)', 2 * wall);
+  if (earsAxis !== null) envAdd(earsAxis, 'Montaj kulakları (2 ×)', earsAxis === 0 ? mount.footprint.L - outer.L : mount.footprint.W - outer.W);
+  const feetH = Math.max(0, ...(panel.visuals || []).filter((v) => v.kind === 'foot').map((v) => Number(v.h) || 0));
+  const dinT = mount.din ? Number(mount.din.tp) || 0 : 0;
+  const vParts = [
+    ['Taban', floor], ['PCB altı yükseklik', p.standoffHeight], ['Kart kalınlığı', b.top - b.bottom],
+    [`Kart üstündeki en yüksek parça${analysis.maxAbove?.name ? ` (${analysis.maxAbove.name})` : ''}`, above],
+    ['Bileşen üstü boşluk', p.topClearance], ['Kapak fiş bölgesi', cavTop - cavBase], ['Kapak', lidT], ['Lastik ayak', feetH], ['DIN klipsi', dinT],
+  ].map(([what, mm]) => ({ what, mm })).filter((q) => q.mm > 1e-6);
+  const envLock = options.envelope && typeof options.envelope === 'object' ? options.envelope : null;
+  const envelope = { locked: false };
+  const envVal = [mount.footprint ? mount.footprint.L : outer.L, mount.footprint ? mount.footprint.W : outer.W, outer.H + feetH + dinT];
+  [['L', 'Uzunluk (X'], ['W', 'Genişlik (Y'], ['H', 'Yükseklik (Z']].forEach(([k, lab], ax) => {
+    const incl = ax < 2 ? (mount.type === 'ears' ? ', kulaklar dahil' : '') : [feetH > 0 ? ', lastik ayak dahil' : '', dinT > 0 ? ', DIN klipsi dahil' : ''].join('');
+    const lim = Number(envLock?.[k]);
+    const limit = Number.isFinite(lim) && lim > 0 ? round2(lim) : null;
+    if (limit !== null) envelope.locked = true;
+    const value = round2(envVal[ax]);
+    const parts = (ax < 2 ? envParts[ax] : vParts).map((q) => ({ what: q.what, mm: q.mm })).sort((a, c) => c.mm - a.mm);
+    envelope[k] = { label: `${lab}${incl})`, value, limit, over: limit !== null ? round2(value - limit) : null, parts };
+  });
+  if (envelope.locked) {
+    const bad = ['L', 'W', 'H'].filter((k) => envelope[k].limit !== null && envelope[k].value > envelope[k].limit + 0.005);
+    for (const k of bad) {
+      const e = envelope[k];
+      add('error', `${e.label} ${f(e.value)} mm, kilitli sınır ${f(e.limit)} mm: ${f(e.value - e.limit)} mm fazla. Ölçüyü oluşturanlar (büyükten küçüğe): ` +
+        `${e.parts.map((q) => `${q.what} ${f(q.mm)} mm`).join(', ')}. Kilit kullanıcı kararıdır: döngü bu ölçüyü büyüten düzeltmeyi uygulamaz.`,
+      null, null, 'REQ-ENVELOPE', { measured: e.value, limit: e.limit, op: '<=', unit: 'mm' });
+    }
+    if (!bad.length) {
+      const rows = ['L', 'W', 'H'].filter((k) => envelope[k].limit !== null).map((k) => `${envelope[k].label.split(' (')[0].toLocaleLowerCase('tr')} ${f(envelope[k].value)} ≤ ${f(envelope[k].limit)} mm`);
+      add('ok', `Dış ölçüler kilitli sınırlar içinde${mount.type === 'ears' ? ' (kulaklar dahil)' : ''}: ${rows.join(', ')}.`, null, null, 'REQ-ENVELOPE');
+    }
+  }
+  // Kilitli montaj deliği koordinatları (kart eksenlerinde). Delik başına izin ASME Y14.5 Ek B sabit bağlantı elemanı
+  // formülünden: mevcut delikler tam yerinde sayılır, vida (F, kilitli vidanın anma çapı) kutunun geçiş deliğinde (H) kenar başına
+  // (H − F)/2 oynar; uzun delikte uzun eksende ± uzama/2 eklenir. Eşleme en yakın delikle; sapmalar ortak bir kaymayla
+  // izne giriyorsa desen aynıdır, kart kutuyla birlikte kayar (uyarı)
+  const lockHoles = Array.isArray(options.mountHoles?.holes)
+    ? options.mountHoles.holes.map((h) => ({ x: Number(h?.x), y: Number(h?.y) })).filter((h) => Number.isFinite(h.x) && Number.isFinite(h.y)) : [];
+  if (lockHoles.length) {
+    const lockSize = /^M\d+(\.\d+)?$/.test(String(options.mountHoles.size || '')) ? options.mountHoles.size : null;
+    const curH = (mount.holes || []).filter((h) => h.kind === 'ear' || h.kind === 'floor');
+    const F = Number(String(lockSize || options.mount?.size || 'M4').slice(1));
+    const pat = (hs) => {
+      const xs = hs.map((h) => h.x);
+      const ys = hs.map((h) => h.y);
+      return `${f(Math.max(...xs) - Math.min(...xs))} × ${f(Math.max(...ys) - Math.min(...ys))}`;
+    };
+    const lockTxt = `${lockHoles.length} delik${lockSize ? ` ${lockSize}` : ''}, aralık ${pat(lockHoles)} mm`;
+    const holeMeta = (measured, limit, op = '<=', unit = 'mm') => ({ measured, limit, op, unit });
+    if (!curH.length) {
+      add('error', `Montaj delikleri kilitli (${lockTxt}), ama tasarımda kurulum deliği yok (${mount.type === 'din' ? 'kutu DIN rayına takılır' : 'sabitleme seçilmedi'}): kutu mevcut deliklere bağlanamaz.`,
+        null, null, 'REQ-MOUNT-HOLES', holeMeta(0, lockHoles.length, '=', 'adet'));
+    } else if (curH.length !== lockHoles.length) {
+      add('error', `Montaj delikleri kilitli: ${lockTxt}; tasarımda ${curH.length} delik, aralık ${pat(curH)} mm. Kutu mevcut deliklere bağlanamaz.`,
+        null, null, 'REQ-MOUNT-HOLES', holeMeta(curH.length, lockHoles.length, '=', 'adet'));
+    } else {
+      const used = new Set();
+      const pairs = lockHoles.map((L, i) => {
+        let best = -1;
+        let bd = Infinity;
+        curH.forEach((h, j) => {
+          const dd = Math.hypot(h.x - L.x, h.y - L.y);
+          if (!used.has(j) && dd < bd - 1e-9) { bd = dd; best = j; }
+        });
+        used.add(best);
+        const h = curH[best];
+        return { i, L, h, dx: h.x - L.x, dy: h.y - L.y };
+      });
+      const allowOf = (h) => (h.d - F) / 2;
+      const offOf = (h, dx, dy) => (h.slot > 0
+        ? Math.hypot(Math.max(0, Math.abs(h.slotAxis === 0 ? dx : dy) - h.slot / 2), h.slotAxis === 0 ? dy : dx)
+        : Math.hypot(dx, dy));
+      const fitsAt = (h, dx, dy) => offOf(h, dx, dy) <= allowOf(h) + 1e-6;
+      const allow = Math.min(...curH.map(allowOf));
+      const slotTxt = curH.some((h) => h.slot > 0) ? `, uzun delikte uzun eksende ±${f(Math.max(...curH.map((h) => h.slot || 0)) / 2)} mm daha` : '';
+      const maxDev = Math.max(...pairs.map((q) => Math.hypot(q.dx, q.dy)));
+      if (allow < 0) {
+        add('error', `Montaj delikleri Ø${f(Math.min(...curH.map((h) => h.d)))}, kilitli ${lockSize || `M${f(F)}`} vidadan küçük: vida geçmez.`,
+          null, null, 'REQ-MOUNT-HOLES', holeMeta(num(Math.min(...curH.map((h) => h.d))), F, '>='));
+      } else if (pairs.every((q) => fitsAt(q.h, q.dx, q.dy))) {
+        add('ok', `${lockHoles.length} montaj deliği kilitli koordinatlarda: en büyük sapma ${f(maxDev)} mm, izin (H − F)/2 = ${f(allow)} mm${slotTxt}.`,
+          null, null, 'REQ-MOUNT-HOLES', holeMeta(num(maxDev), num(allow)));
+      } else {
+        const tx = pairs.reduce((s, q) => s + q.dx, 0) / pairs.length;
+        const ty = pairs.reduce((s, q) => s + q.dy, 0) / pairs.length;
+        if (pairs.every((q) => fitsAt(q.h, q.dx - tx, q.dy - ty))) {
+          add('warn', `Montaj deliği deseni kilitli desenle aynı, ama ${f(Math.hypot(tx, ty))} mm kaymış (X ${tc(f(tx))}, Y ${tc(f(ty))} mm): kutu mevcut deliklere bağlanır, kart ve konnektörler kutuyla birlikte kayar.`,
+            null, null, 'REQ-MOUNT-HOLES', holeMeta(num(maxDev), num(allow)));
+        } else {
+          const w = pairs.reduce((a, q) => (offOf(q.h, q.dx, q.dy) - allowOf(q.h) > offOf(a.h, a.dx, a.dy) - allowOf(a.h) ? q : a));
+          add('error', `Montaj delikleri kilitli koordinatlara uymuyor: ${w.i + 1}. delik (X ${tc(f(w.L.x))}, Y ${tc(f(w.L.y))}) ${f(Math.hypot(w.dx, w.dy))} mm sapıyor, izin (H − F)/2 = ${f(allowOf(w.h))} mm${slotTxt}; ortak kaymayla da desen tutmuyor. Kilitli ${lockTxt}; tasarımda aralık ${pat(curH)} mm.`,
+            null, null, 'REQ-MOUNT-HOLES', holeMeta(num(maxDev), num(allow)));
+        }
+      }
+    }
+  }
+
   // Sızdırmazlık (IP) kontrolleri
   cat = 'ip';
   if (seal) {
@@ -4042,17 +4275,26 @@ export function computeDesign(analysis, rules, params, options = {}) {
     }
     if (oring && oringMat) {
       const tMax = Number.isFinite(options.tempMax) ? options.tempMax : null;
-      const tMeta = tMax !== null ? { measured: tMax, limit: oringMat.t_max, op: '<=', unit: '°C' } : null;
+      // V2.20: en düşük çalışma sıcaklığı da malzemenin alt sınırıyla karşılaştırılır
+      const tMin = Number.isFinite(options.tempMin) ? options.tempMin : null;
+      const hot = tMax !== null && tMax > oringMat.t_max;
+      const cold = tMin !== null && tMin < oringMat.t_min;
+      const tMeta = tMax !== null && (hot || !cold) ? { measured: tMax, limit: oringMat.t_max, op: '<=', unit: '°C' }
+        : tMin !== null ? { measured: tMin, limit: oringMat.t_min, op: '>=', unit: '°C' } : null;
+      const reqTxt = [tMax !== null ? `en yüksek çalışma sıcaklığı ${tMax} °C` : null, tMin !== null ? `en düşük çalışma sıcaklığı ${tc(tMin)} °C` : null].filter(Boolean).join(', ');
       if (oringMat.fits) {
-        add('ok', `O-ring malzemesi ${oringMat.label}: ${oringMat.name}, ${tc(oringMat.t_min)}…${oringMat.t_max} °C. Contalı kutu dış ortam ve su için seçildi${tMax !== null ? `; en yüksek çalışma sıcaklığı ${tMax} °C` : ''}. ${oringMat.note}`,
+        add('ok', `O-ring malzemesi ${oringMat.label}: ${oringMat.name}, ${tc(oringMat.t_min)}…${oringMat.t_max} °C. Contalı kutu dış ortam ve su için seçildi${reqTxt ? `; ${reqTxt}` : ''}. ${oringMat.note}`,
           null, null, 'IP-ORING-MAT', tMeta);
       } else if (oringMat.reason === 'env') {
         // Tabloda dış ortama (ozon, UV, hava koşulları) dayanıklı malzeme yok: kurum tabloyu yalnız NBR'ye indirmiş olabilir
-        const hot = tMax !== null && tMax > oringMat.t_max ? ` En yüksek çalışma sıcaklığı ${tMax} °C de bu malzemenin üst sınırını aşıyor.` : '';
-        add('warn', `O-ring tablosunda dış ortama (ozon, UV, hava koşulları) dayanıklı malzeme yok; ${oringMat.label} (${tc(oringMat.t_min)}…${oringMat.t_max} °C) yazıldı, dış ortamda ömrü kısalır.${hot} Ölçü tablosuna dış ortama dayanıklı bir malzeme (ör. EPDM 70) eklenmeli.`,
+        const out = [hot ? `En yüksek çalışma sıcaklığı ${tMax} °C de bu malzemenin üst sınırını aşıyor.` : null,
+          cold ? `En düşük çalışma sıcaklığı ${tc(tMin)} °C de bu malzemenin alt sınırının altında.` : null].filter(Boolean).map((s) => ` ${s}`).join('');
+        add('warn', `O-ring tablosunda dış ortama (ozon, UV, hava koşulları) dayanıklı malzeme yok; ${oringMat.label} (${tc(oringMat.t_min)}…${oringMat.t_max} °C) yazıldı, dış ortamda ömrü kısalır.${out} Ölçü tablosuna dış ortama dayanıklı bir malzeme (ör. EPDM 70) eklenmeli.`,
           null, null, 'IP-ORING-MAT', tMeta);
       } else {
-        add('warn', `En yüksek çalışma sıcaklığı ${tMax} °C, O-ring tablosundaki hiçbir malzemenin üst sınırına uymuyor; en dayanıklısı ${oringMat.label} (${oringMat.t_max} °C'ye kadar) yazıldı. Ölçü tablosuna daha yüksek sıcaklığa uygun bir malzeme eklenmeli ya da sıcaklık gereksinimi gözden geçirilmeli.`,
+        const what = [hot ? `En yüksek çalışma sıcaklığı ${tMax} °C hiçbir malzemenin üst sınırına` : null,
+          cold ? `${hot ? 'en' : 'En'} düşük çalışma sıcaklığı ${tc(tMin)} °C hiçbir malzemenin alt sınırına` : null].filter(Boolean).join(', ');
+        add('warn', `${what} uymuyor (O-ring tablosu); en yakını ${oringMat.label} (${tc(oringMat.t_min)}…${oringMat.t_max} °C) yazıldı. Ölçü tablosuna bu sıcaklıklara uygun bir malzeme eklenmeli ya da sıcaklık gereksinimi gözden geçirilmeli.`,
           null, null, 'IP-ORING-MAT', tMeta);
       }
     } else if (oring) {
@@ -4364,7 +4606,10 @@ export function computeDesign(analysis, rules, params, options = {}) {
     rulesId: rules.id,
     params: { ...p, pcbClearanceEff: clr, floor, lidT, rIn, rOut, fit, lipT },
     // outerTol: dış ölçüdeki toplam ± tolerans (genel + boy payı; fits.js tolAt)
-    tolerance: { ...tol, fitSel, lidGap: fit, fitL, outerTol: tolAt(tol, Math.max(outer.L, outer.W)) },
+    // tempRange: çalışma sıcaklığı aralığı (V2.20; ref 20 °C); stack: dil–ağız tolerans zinciri (eksen başına, kenar başına mm)
+    tolerance: { ...tol, fitSel, lidGap: fit, fitL, outerTol: tolAt(tol, Math.max(outer.L, outer.W)), tempRange, stack: stackData },
+    // Kurulum ölçüleri (V2.20, REQ-ENVELOPE): { locked, L|W|H: { label, value, limit, over, parts: [{ what, mm }] } }
+    envelope,
     outer,
     cavity: { L: cavL, W: cavW, H: cavTop - floorTop, min: cav.min, max: cav.max, insertRoom: { ...insertRoom }, plugZone: { ...plugZone }, sideRoom: { ...sideRoom }, edgeRoom: { ...edgeRoom } },
     // Fiş bölgeleri (V2.11): port başına derinlik, kenarın uzaması (grow) ve zarf kesitinin duvar boyunca aralığı (a0–a1)
@@ -4487,7 +4732,7 @@ export function computeDesign(analysis, rules, params, options = {}) {
     // CNC freze: geçerli çap, kullanıcı seçimi mi, kural dosyasındaki çap (arayüz ipucu ve rapor için)
     cncTool: toolD || toolL ? { diameter: toolD, lidDiameter: toolL, user: validToolDiameter(options.toolDiameter) !== null,
       rules: rules.process === 'cnc' ? rules.process_params?.tool_diameter ?? null : null, lidRules: lr.process === 'cnc' ? lr.process_params?.tool_diameter ?? null : null } : null,
-    lidTolerance: mixedLid ? { ...lidTol, lidGap: fit, fitSel } : null,
+    lidTolerance: mixedLid ? { ...lidTol, lidGap: fit, fitSel, tempRange, stack: stackData } : null,
     checks,
   };
 }

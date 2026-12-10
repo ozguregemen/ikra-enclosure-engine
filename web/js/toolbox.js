@@ -684,6 +684,10 @@ export function createToolbox({ dialog, libraries, fasteners, materials = [], ev
 
   /* ---------- Panel elemanları ---------- */
 
+  // Tek kopyalı elemanlar: aynı tip bir kez; ışık borusu (V2.20) türünden bağımsız bir kez (standart ya da contalı aynı LED'lere
+  // delik açar, ikincisi türü değiştirir)
+  const sameSlot = (t) => (x) => x.type === t.id || (t.kind === 'lightpipe' && panelById(x.type)?.kind === 'lightpipe');
+
   function setPanelView(typeId) {
     const t = panelById(typeId);
     if (!t) return;
@@ -736,14 +740,15 @@ export function createToolbox({ dialog, libraries, fasteners, materials = [], ev
       return `<li class="tb-pl-row"><span class="tb-pl-dot ${lvl}"></span>${panelIcon(tt.kind)}<span class="tb-pl-text"><strong>${esc(it?.title || panelTitle(panelData(tt, x)))}</strong><span class="muted">${esc(where)}${msg ? ' · ' + esc(msg) : ''}</span></span>
         <button type="button" class="icon-btn" data-prem="${x.uid}" title="Kaldır" aria-label="Kaldır">×</button></li>`;
     }).join('');
-    const already = single && draft.panel.some((x) => x.type === t.id);
+    const slot = single ? draft.panel.find(sameSlot(t)) : null;
+    const already = slot ? (slot.type === t.id ? 'Boyutu güncelle' : 'Bununla değiştir') : '';
     q('#tb-props').innerHTML = `
       ${sizeChips}
       ${customInputs}
       <section class="tb-group">
         <h4>Yerleşim</h4>
         ${faceChips}
-        <button type="button" class="btn primary tb-add" data-padd="${t.id}">${already ? 'Boyutu güncelle' : '+ Kutuya ekle'}</button>
+        <button type="button" class="btn primary tb-add" data-padd="${t.id}">${already || '+ Kutuya ekle'}</button>
         <p class="small muted">Konum, hesapla çakışmayan en uygun yere konur${t.kind === 'rf' ? ' (karttaki RF bileşenine en yakın duvar)' : ''}; Tasarım › Panel elemanları kartından elle değiştirilebilir.</p>
       </section>
       <section class="tb-group">
@@ -1266,8 +1271,8 @@ export function createToolbox({ dialog, libraries, fasteners, materials = [], ev
       const pv = draft.panelView;
       const t = panelById(pv.type);
       const single = ['lightpipe', 'foot'].includes(t.kind);
-      const ex = single ? draft.panel.find((x) => x.type === t.id) : null;
-      if (ex) ex.size = pv.size;
+      const ex = single ? draft.panel.find(sameSlot(t)) : null;
+      if (ex) { ex.type = t.id; ex.size = pv.size; }
       else {
         draft.panel.push({
           uid: newUid(), type: t.id, size: pv.size, face: pv.face === 'auto' ? null : pv.face, u: null, v: null,

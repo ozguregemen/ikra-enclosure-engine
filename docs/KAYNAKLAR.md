@@ -1,6 +1,6 @@
 # Kaynaklar
 
-[TASARIM-ALGORITMASI.md](TASARIM-ALGORITMASI.md) ve kural kataloğunda (`web/js/dfm/catalog.js`, 157 kural) atıf yapılan kaynaklar. V2.11'deki IP65 literatür taramasının tam listesi `docs/IP65-LITERATUR.md` §9'dadır; burada yalnızca atıf yapılanlar vardır. Her girdi: anahtar, yayıncı, başlık, bağlantı, Ikra'da ne için kullanıldığı ve doğrulama durumu. Katalogdaki kaynak adlarının bu anahtarlarla eşlemesi sondaki "Katalog anahtarları" tablosundadır; uygulamada her bulgunun "Neden?" bölümü ve DFM rapor paftasının kaynak listesi aynı başlık ve bağlantıları gösterir.
+[TASARIM-ALGORITMASI.md](TASARIM-ALGORITMASI.md) ve kural kataloğunda (`web/js/dfm/catalog.js`, 161 kural) atıf yapılan kaynaklar. V2.11'deki IP65 literatür taramasının tam listesi `docs/IP65-LITERATUR.md` §9'dadır; burada yalnızca atıf yapılanlar vardır. Her girdi: anahtar, yayıncı, başlık, bağlantı, Ikra'da ne için kullanıldığı ve doğrulama durumu. Katalogdaki kaynak adlarının bu anahtarlarla eşlemesi sondaki "Katalog anahtarları" tablosundadır; uygulamada her bulgunun "Neden?" bölümü ve DFM rapor paftasının kaynak listesi aynı başlık ve bağlantıları gösterir.
 
 **Doğrulama durumu.** Kurallar kaynaklardan çıkarıldıktan sonra ayrı bir doğrulama adımında kaynağın kendisiyle karşılaştırıldı.
 
@@ -347,6 +347,10 @@ Bu kaynaklar yalnızca 3B önizlemedeki varsayılan renkler için kullanıldı (
   Kullanım: `plugs.json` `sd` satırı (w 11, h 1, len 15; `v: false`): microSD açıklığı kart kesitine göre açılır, kartın kavranabileceği derinlik 15 − 10 = 5 mm (PORT-PLUG-REACH; kavrama payı varsayım). Durum: yaygın standart ölçüsü (spec §4.3 tablosu); belge bu sürümde açılmadı, bağlantı verilmedi (V2.11).
 - **[M57]** MOKO Technology — *A Complete Guide to PCB Mounting Holes* (W. Li, 11 Mayıs 2026). <https://www.mokotechnology.com/guide-to-pcb-mounting-holes/>
   Kullanım: kart en az üç delikten tutulur; üç noktalı tutma mekanik gerilmeyi eşit dağıtır, kartın oynamasını ve titreşimini önler; delikler kuvveti eşit dağıtacak biçimde, özellikle köşelere ve ağır bileşenlerin çevresine yerleştirilir (FAS-HOLE-SPREAD, V2.14). Yayılım ve en dar genişlik eşikleri (0,25) kaynaktan değil, proje varsayımıdır (V). Durum: doğrulandı (V2.14; sayfa okundu, üç delik ve kuvvetin eşit dağılımı maddeleri kural metniyle karşılaştırıldı; eşik vermez).
+- **[M58]** Bivar — *Light Pipe, 3.5mm, IP67: PLTR2-XXX-PRX* müşteri çizimi rev. F (PDF). <https://www.bivar.com/parts_content/Datasheets/PLTR2-XXX-PRX.pdf>
+  Kullanım: contalı (IP67) ışık borusunun kapak geçişi: panel deliği Ø3,30 +0,05/−0,03 mm, panel kalınlığı 1,19–2,36 mm, conta dışta başın altında, içte pul ve M3 × 0,5 naylon somun (Ø7); standart boylar (IP-PANEL-PASS, `panel-parts.json` `lightpipe-ip67`, V2.20). Durum: doğrulandı (V2.20; çizim kullanıcı izniyle indirilip okundu, değerler panel elemanı satırıyla karşılaştırıldı).
+- **[M59]** Schneider Electric — *IP rating: second characteristic numeral 7 or 8 and water jets* (SSS FAQ000208326). <https://www.se.com/za/en/faqs/FAQ000208326/>
+  Kullanım: IEC 60529'da daldırma sınıfı (7, 8) su jetini (5, 6) kapsamaz; ikisini birden karşılayan parça çift kodlanır (ör. IP66/IP67). Contalı geçişin sınıfı kutunun seviyesini kapsamıyorsa uyarı (IP-PANEL-PASS, V2.20). Durum: arama özeti (V2.20; sayfa açılmadı); IEC 60529 metniyle ayrıca karşılaştırılmadı ([N6]).
 
 ## Anten ve RF
 
@@ -602,6 +606,19 @@ Konnektörün takma yönü (`web/js/mating.js`, aile tablosu `web/rules/mating.j
 
 Var olan iki kaynak da kullanıldı: [N6] IEC 60529 (kapak ya da tabandaki açık delikte düşey damla ve toz notu, IP-PORT-SEAL) ve [M6] UL'nin IEC 62368-1 açıklık notu (üst açıklık sınırları; kartın gerilim sınıfı bilinmediği için denetlenmez, kapsam dışı).
 
+## Tolerans zinciri ve kurulum ölçüleri (V2.20)
+
+Dil–ağız tolerans zinciri (`design.js` `lidFitStack`, LID-FIT-STACK), çalışma sıcaklığı aralığına bağlı ısıl genleşme payı, kilitli dış ölçüler (REQ-ENVELOPE) ve kilitli montaj deliği koordinatları (REQ-MOUNT-HOLES) için.
+
+- **[Z1]** ISO — *ISO 1:2022 Geometrical product specifications (GPS): Standard reference temperature for the specification of geometrical and dimensional properties*. <https://www.iso.org/standard/80702.html>; iTeh önizlemesi <https://cdn.standards.iteh.ai/samples/80702/17080fbc3edd438f98fb84b33a40e1da/ISO-1-2022.pdf>
+  Kullanım: ölçüler 20 °C referans sıcaklığında tanımlıdır; farklı malzemeden kapakta ağız ile dilin çap farkı (αgövde − αkapak) · L · (T − 20) kadar değişir ve çalışma aralığının iki ucunda alınır (LID-FIT-STACK, LID-MIXED). Aralık girilmezse −20…60 °C (önceki sabit ΔT = 40 K ile aynı; V). Durum: ISO sayfasının özeti okundu (V2.20: standart, geometrik ve boyutsal özelliklerin belirtildiği standart referans sıcaklığının değerini tanımlar); 20 °C değeri arama özetinden, standart metni okunmadı.
+- **[Z2]** *Tolerance analysis*, Wikipedia. <https://en.wikipedia.org/wiki/Tolerance_analysis>
+  Kullanım: en kötü durum (aritmetik toplam: bütün parçalar birden sınırda) ve istatistiksel RSS (karelerin toplamının kökü; bağımsız, merkezli, normal dağılım) yığma yöntemleri (LID-FIT-STACK). Durum: okundu (V2.20, tarayıcıda); düzey eşikleri (anma < 0 hata, RSS < 0 uyarı, yalnız en kötü durum < 0 bilgi) kaynaktan değil, proje kararıdır (V).
+- **[Z3]** PTC — *Types of Tolerance Stackup Analyses* (Creo EZ Tolerance Analysis yardımı). <https://support.ptc.com/help/creo/creo_pma/usascii/model_analysis/eztol/types_of_tol_stackup.html>
+  Kullanım: [Z2] ile aynı (en kötü durum ve RSS). Durum: arama özeti (V2.20).
+- **[Z4]** Engineers Edge — *GD&T Fixed Fastener Condition Tolerance Calculator* (ASME Y14.5 Ek B). <https://engineersedge.com/fixed_fastener.htm>
+  Kullanım: sabit bağlantı elemanı formülü H = F + T1 + T2; mevcut delikler tam yerinde (T2 = 0) sayılınca kutunun geçiş deliğinde konum sapması izni kenar başına (H − F)/2; uzun delikte uzun eksende uzamanın yarısı eklenir (REQ-MOUNT-HOLES; eşleme ve ortak kayma ayrımı proje kararı, V). Durum: arama özeti (V2.20); formül ASME Y14.5 Ek B'deki biçimiyle tutarlı, standart metni okunmadı.
+
 ## Kullanılmayan ya da erişilemeyen kaynaklar
 
 - GlobalSpec'in Ensinger veri sayfası listesi güvenlik denetimi (403) gösterdi; okunmadı. Yerine Ensinger'in kendi ürün sayfaları okundu ([V1]–[V5]).
@@ -619,16 +636,19 @@ Var olan iki kaynak da kullanıldı: [N6] IEC 60529 (kapak ya da tabandaki açı
 | FDM | F1 `ultimaker`, F2 `prusaModel`, F3 `prusaElephant`, F4 `prusaWarp`, F5 `formlabsWall`, F7 `stratasysFdm`, F8 `hubsFdm`, F9 `hubsShell`, F10 `hubsEnclosure`, F11 `hubsThreaded`, F12 `hubsInterlock`, F13 `hubsAccuracy`, F16 `heBridge`, F17 `cncKitchen`, F18 `cncKitchenTable`, F20 `spirol`, F22 `hubsSnap`, F23 `fictivSnap` |
 | CNC | C1 `hubsCnc`, C2 `hubsCncCost`, C4 `xometryCnc`, C5 `xometryCorner`, C7 `xometryChamfer`, C8 `ensinger`, C11 `protolabsMill`, C12 `protolabsComplex`, C16 `protolabsFillet`, C18 `fictivCnc`, C19 `fictivGlossary`, C20 `nasa`, C21 `bossard`, C22 `mcam`, C23 `boedeker`, C24 `iso13715`, C25 `boedekerDrill` |
 | Enjeksiyon | K1 `protolabsWall`, K2 `protolabsStronger`, K3 `protolabsBasics`, K4 `protolabsBoss`, K5 `protolabsDraft`, K6 `protolabsDfm1`, K7 `protolabsCorners`, K8 `dupont`, K9 `ticona`, K10 `avient`, K11 `boellhoff`, K12 `bonenberger`, K14 `fathom`, K17 `fictivEnclosure`, K18 `fictivImSpec`, K19 `bayerSnap`, K21 `bayerAti` |
-| Muhafaza | M1 `parker`, M2 `element`, M3 `rogers`, M4 `rst`, M5 `gore`, M15 `automationDirect`, M20 `pcbway`, M21 `obo`, M22 `lapp`, M23 `sevilla`, M24 `mitDfa`, M25 `standoffBlog`, M26 `iso7089`, M27 `rsMount`, M28 `macrofab`, M29 `ulRti`, M30 `ensingerTemp`, M31 `parkerFace`, M32 `parkerMat`, M33 `oringTol`, M35 `sma67`, M36 `usbif`, M44 `hammondSlide`, M46 `lindley`, M47 `gent`, M48 `appleRubber`, M50 `wevolver`, M51 `icotek`, M52 `phoenixCes`, M53 `polycase`, M54 `aim`, M55 `bud`, M57 `moko` |
+| Muhafaza | M1 `parker`, M2 `element`, M3 `rogers`, M4 `rst`, M5 `gore`, M15 `automationDirect`, M20 `pcbway`, M21 `obo`, M22 `lapp`, M23 `sevilla`, M24 `mitDfa`, M25 `standoffBlog`, M26 `iso7089`, M27 `rsMount`, M28 `macrofab`, M29 `ulRti`, M30 `ensingerTemp`, M31 `parkerFace`, M32 `parkerMat`, M33 `oringTol`, M35 `sma67`, M36 `usbif`, M44 `hammondSlide`, M46 `lindley`, M47 `gent`, M48 `appleRubber`, M50 `wevolver`, M51 `icotek`, M52 `phoenixCes`, M53 `polycase`, M54 `aim`, M55 `bud`, M57 `moko`, M58 `bivarPltr2`, M59 `seIpJet` (V2.20) |
 | RF | R1 `espressif`, R3 `microchip`, R4 `digi`, R7 `tiMatch`, R8 `taoglasFlex`, R14 `antenova`, R16 `johanson`, R18 `pasternack`, R25 `uflMhf` (V2.19.1) |
 | Algoritma | A1 `kicad`, A22 `autodeskDfm`, A23 `altiumDfma` |
 | Standartlar | N1 `vdi2230`, N2 `iso273`, N3 `en60715`, N4 `isoScrews`, N5 `din974`, N6 `iec60529`, N7 `galvanic`, N8 `materialTds` |
 | Bağlantı elemanı (V2.1) | T1 `iso7047` (FAS-CSK), T4 `iso10644` (FAS-WASHER) |
 | Malzeme veri sayfaları (V2.3) | D1–D7 `snapTds` (LID-SNAP-STRAIN, LID-SNAP-MATERIAL, MNT-DIN-SNAP) |
 | Malzeme veri sayfaları (V2.4) | D1, D8–D21 `snapModulus` (LID-SNAP-FORCE) |
+| Tolerans zinciri ve kurulum ölçüleri (V2.20) | Z1 `iso1` (LID-FIT-STACK, REQ-ENVELOPE), Z2 `tolAnalysis`, Z3 `ptcStack` (LID-FIT-STACK), Z4 `fixedFastener` (REQ-MOUNT-HOLES) |
 | Takma yönü ve kapak açıklığı (V2.18) | Y1 `klcF36`, Y2 `jstXh`, Y3 `ipexMate`, Y4 `refDes`, Y5 `yapp`, Y7 `rpi4Case`, Y9 `prnPi`, Y11 `pololuHousing`, Y12 `rpiCamCable`, Y13 `flirBend`, Y14 `mil1472`, Y15 `spyridi` |
 
 ## Sürüm geçmişi
+
+- **V2.20 (Aralık 2026):** mekanik gözden geçirme. IP67 kapak geçişi için [M58] Bivar PLTR2 müşteri çizimi (kullanıcı izniyle indirilip okundu) ve [M59] Schneider Electric SSS (daldırma sınıfı su jetini kapsamaz; arama özeti); yeni "Tolerans zinciri ve kurulum ölçüleri" bölümü ([Z1] ISO 1:2022 referans sıcaklığı, [Z2] tolerans analizi (okundu), [Z3] PTC yığma türleri, [Z4] ASME Y14.5 Ek B sabit bağlantı elemanı). Aynı malzemede boy payının dörtte birinin ilişkisiz sayılması, bulgu düzeyi eşikleri, girilmeyen aralığın −20…60 °C alınması ve delik eşlemesi varsayımdır (V). Katalogda altı kaynak anahtarı ve dört kural eklendi (IP-PANEL-PASS, LID-FIT-STACK, REQ-ENVELOPE, REQ-MOUNT-HOLES): 161 kural.
 
 - **V2.19.3 (Aralık 2026):** antensiz kartta RF çıkışının denetlenmesi. Yeni kaynak yok; [R20] Hirose U.FL katalogunun kullanımına RF-METAL-BODY'nin antensiz dalı eklendi (takılı yükseklik doğrulandı; u.FL'nin kart içi bağlantı sayılması V). Katalog anahtarı eklenmedi; kural sayısı değişmedi (157).
 

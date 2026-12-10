@@ -110,7 +110,29 @@ function answerRows(findings, design, mount, materialLabel, lidMaterialLabel = n
       action: 'show-mount',
     };
   }
-  return [kart, tol, montaj, ...portRows(open, design)];
+  const ip = ipStatus(design, findings);
+  const ipRow = ip ? {
+    kind: 'answer', id: 'ip', level: ip.level, title: `${ip.label}: ${ip.geoText}`,
+    text: `Fiziksel IP testi yapılmadı: ${ip.label} ancak tamamlanmış kutunun IEC 60529 testiyle kanıtlanır.`, action: null,
+  } : null;
+  return [kart, tol, montaj, ...(ipRow ? [ipRow] : []), ...portRows(open, design)];
+}
+
+/**
+ * IP durumu (V2.20): tasarımın geometrik kontrolleri (IP kategorisindeki açık hata ve uyarılar: conta, port, panel geçişi…)
+ * ile tamamlanmış kutunun fiziksel IP testi (IEC 60529) ayrı şeylerdir; tasarımın geçmesi test yerine geçmez. Uygulama testi
+ * yapmaz: test her zaman 'not-done'. IP seçilmemişse null.
+ * Dönüş { label, level: 'ok' | 'warn' | 'error', errors, warns, geo: 'geçti' | '1 hata, 2 uyarı'…, geoText, test: 'not-done' }
+ */
+export function ipStatus(design, findings = []) {
+  const s = design?.sealing;
+  if (!s) return null;
+  const open = (findings || []).filter((fd) => !fd.waived && (fd.level === 'error' || fd.level === 'warn') && (fd.cat === 'ip' || /^IP-/.test(fd.rule || '')));
+  const errors = open.filter((fd) => fd.level === 'error').length;
+  const warns = open.length - errors;
+  const geo = errors ? `${errors} hata${warns ? `, ${warns} uyarı` : ''}` : warns ? `${warns} uyarı` : 'geçti';
+  const geoText = errors || warns ? `geometrik kontrollerde ${geo}` : 'geometrik kontroller geçti';
+  return { label: s.label, level: errors ? 'error' : warns ? 'warn' : 'ok', errors, warns, geo, geoText, test: 'not-done' };
 }
 
 // Port satırının düzeyini belirleyen bulgular: portun sızdırmazlık yolu, karşı fişin erişimi ve port kapağı

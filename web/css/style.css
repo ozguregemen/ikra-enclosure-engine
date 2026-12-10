@@ -853,6 +853,11 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 1; }
 .tol-row .input-wrap input { min-height: var(--h-sm); font-size: var(--fs-sm); }
 .tol-row.changed input { border-color: var(--accent); background: var(--accent-weak); }
 .tol-row .eff { font-size: var(--fs-xs); color: var(--text-2); font-family: var(--mono); }
+.tol-row .eff.over { color: var(--danger); }
+
+/* Kurulum sınırları (V2.20): en çok dış ölçü ve montaj deliği kilitleri */
+.install-lims { margin-top: var(--sp-3); padding-top: var(--sp-2); border-top: 1px solid var(--border-subtle); }
+.btn-pair { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
 
 /* Katı model durumu ve çıktılar */
 .state-card {

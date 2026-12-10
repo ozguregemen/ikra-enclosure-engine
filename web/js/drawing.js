@@ -10,6 +10,8 @@ import { matchPreferred as matchPref } from './bom.js';
 import { assemblyLift, assemblyMove } from './assembly.js';
 import { insertNote } from './insertpath.js';
 import { glandNote } from './ipport.js';
+import { textWidth, wrapToWidth, fitLine, FONT_DESCENT } from './textwidth.js';
+import { ipStatus } from './checklist.js';
 
 const JSPDF_URL ='https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';
 const SVG2PDF_URL = 'https://cdn.jsdelivr.net/npm/svg2pdf.js@2.9.0/dist/svg2pdf.umd.min.js';
@@ -136,9 +138,16 @@ function placeView(out, view, ox, oy, s, label) {
 
 /* ---------- Çizim yardımcıları ---------- */
 
+/**
+ * Yazı. V2.20: orta ve son çapa burada PDF yazısının genişliğiyle (DejaVu Sans, textwidth.js) hesaplanır ve yazı "start" olarak
+ * yazılır. svg2pdf çapayı tarayıcının yazı tipiyle ölçüyor (DejaVu Sans yüklü değilse yedek yazı tipi), PDF'e DejaVu ile
+ * yazıyordu: uzun yazı PDF'te sağa kayıyordu (antet açıklaması çerçeveden ≈10 mm taşıyordu). Döndürme çapa noktası çevresinde.
+ */
 function text(x, y, str, size = 2.5, { bold = false, anchor = 'start', rotate = 0 } = {}) {
+  const s = String(str ?? '');
+  const dx = anchor === 'middle' ? -textWidth(s, size, bold) / 2 : anchor === 'end' ? -textWidth(s, size, bold) : 0;
   const tr = rotate ? ` transform="rotate(${rotate} ${r3(x)} ${r3(y)})"` : '';
-  return `<text x="${r3(x)}" y="${r3(y)}" font-family="${FONT_STACK}" font-size="${size}" font-weight="${bold ? 'bold' : 'normal'}" text-anchor="${anchor}"${tr}>${esc(str)}</text>`;
+  return `<text x="${r3(x + dx)}" y="${r3(y)}" font-family="${FONT_STACK}" font-size="${size}" font-weight="${bold ? 'bold' : 'normal'}" text-anchor="start"${tr}>${esc(s)}</text>`;
 }
 const line = (x1, y1, x2, y2, w = STROKE_THIN) =>
   `<line x1="${r3(x1)}" y1="${r3(y1)}" x2="${r3(x2)}" y2="${r3(y2)}" stroke="#000" stroke-width="${w}"/>`;
@@ -181,77 +190,208 @@ function centerMark(out, x, y, r, ry = r) {
   out.push(`<path d="M${r3(x - ex)} ${r3(y)}H${r3(x + ex)}M${r3(x)} ${r3(y - ey)}V${r3(y + ey)}" stroke="#000" stroke-width="0.13" stroke-dasharray="2 0.6 0.4 0.6"/>`);
 }
 
-/** Tablo hücresine sığmayan metni "…" ile kısaltır (2,1 mm yazıda ortalama karakter ≈ 1,25 mm; hücrede 1,5 mm pay) */
-const fitCell = (str, w) => {
-  const n = Math.max(4, Math.floor((w - 1.5) / 1.25));
-  return str.length > n ? `${str.slice(0, n - 1)}…` : str;
-};
+/* ---------- Sağ sütun: tablolar ve notlar (V2.20) ----------
+ * Paftanın sağ sütunu (x 194, genişlik 92, antetin üstüne kadar) ve devam paftalarının iki sütunu "çerçeve"dir. Tablo ve not
+ * blokları sırayla çerçevelere akar: hücre ve not satırları PDF'teki yazının genişliğiyle (DejaVu Sans, textwidth.js) kaydırılır,
+ * sığmayan tablo satır, not listesi madde sınırında aynı parçanın devam paftasına geçer ve başlığı "(devam)" ile yinelenir.
+ * Hiçbir satır kısaltılmaz ya da atlanmaz. Tablo sütun genişlikleri çerçeve genişliğine oranla ölçeklenir.
+ */
+// Hücre: 2,1 mm yazı, solda 1, sağda 0,6 mm pay; tek satırlı satır 4,2 mm (taban çizgisi alt kenardan 1,2), her ek satır +2,6 mm
+const CELL = { size: 2.1, padL: 1, padR: 0.6, first: 4.2, lh: 2.6, base: 1.2 };
+// Paftanın sağ sütunu: blokların üstü y 20'den (ilk başlığın taban çizgisi 22,8), alt sınır antetin açıklama satırının üstü
+const COL = { x: 194, y: 20, w: 92, yMax: 168 };
+// Devam paftası: başlık satırı ve iki sütun; sağdaki antetin (x 167…287, y 172…200) üstünde biter
+const CONT_HEAD_Y = 24;
+const CONT_FRAMES = [{ x: 20, y: 28, w: 128, yMax: 196 }, { x: 156, y: 28, w: 130, yMax: 168 }];
+// Not yazı boyu: her şey paftaya sığıyorsa sığan en büyük boy, sığmıyorsa 2,0 mm ve devam paftası
+const NOTE_SIZES = [2.2, 2.0, 1.85, 1.7, 1.6];
+const NOTE_FLOW_SIZE = 2.0;
+const BLOCK_GAP = 4;
+const TITLE_DY = 2.8; // blok başlığının taban çizgisi bloğun üstünden
+const TABLE_DY = 4; // tablonun üst kenarı bloğun üstünden
 
-/** Basit tablo: cols [{label, w, align}], rows: string[][] */
-function table(out, x, y, title, cols, rows) {
-  const rh = 4.2;
-  const totalW = cols.reduce((a, c) => a + c.w, 0);
-  out.push(text(x, y - 1.2, title, 2.6, { bold: true }));
-  out.push(`<rect x="${r3(x)}" y="${r3(y)}" width="${r3(totalW)}" height="${r3(rh * (rows.length + 1))}" fill="none" stroke="#000" stroke-width="${STROKE_THIN}"/>`);
-  out.push(`<rect x="${r3(x)}" y="${r3(y)}" width="${r3(totalW)}" height="${rh}" fill="#eef1f4"/>`);
-  let cx = x;
-  cols.forEach((c, i) => {
-    if (i) out.push(line(cx, y, cx, y + rh * (rows.length + 1)));
-    out.push(text(cx + 1, y + rh - 1.2, c.label, 2.1, { bold: true }));
-    rows.forEach((row, j) => out.push(text(cx + 1, y + rh * (j + 2) - 1.2, row[i], 2.1)));
-    cx += c.w;
-  });
-  for (let j = 1; j <= rows.length; j++) out.push(line(x, y + rh * j, x + totalW, y + rh * j));
-  return y + rh * (rows.length + 1);
-}
-
-/** Satır kaydırmalı numaralı notlar; dönüş: son y */
-function notes(out, x, y, width, title, items, size = 2.2) {
-  out.push(text(x, y, title, 2.6, { bold: true }));
-  let yy = y + 4;
-  const maxChars = Math.floor(width / (size * 0.56));
-  items.forEach((item, i) => {
-    const words = `${i + 1}. ${item}`.split(' ');
-    let cur = '';
-    const lines = [];
-    for (const w of words) {
-      const next = cur ? `${cur} ${w}` : w;
-      if (next.length > maxChars && cur) { lines.push(cur); cur = `   ${w}`; } else cur = next;
+/**
+ * Tablo yerleşimi: sütun genişlikleri width'e oranla, hücreler sütuna sığan satırlara bölünür (textwidth.js wrapToWidth).
+ * cols: [{ label, w }], rows: string[][]. Dönüş: { widths, head, cells, headH, heights } (head ve cells hücre başına satırlar)
+ */
+export function layoutTable(cols, rows, width) {
+  const total = cols.reduce((a, c) => a + c.w, 0);
+  const widths = cols.map((c) => (c.w * width) / total);
+  // Başlık sözcüğü bölünmez: sütun en az en uzun başlık sözcüğü (kalın) ve hücre payı kadar; eksik en çok payı olan sütundan alınır
+  const need = cols.map((c) => Math.max(0, ...String(c.label ?? '').split(/\s+/).filter(Boolean)
+    .map((wd) => textWidth(wd, CELL.size, true))) + CELL.padL + CELL.padR);
+  widths.forEach((w, i) => {
+    let d = need[i] - widths[i];
+    while (d > 1e-9) {
+      let j = -1;
+      widths.forEach((v, k) => { if (k !== i && v - need[k] > 1e-9 && (j < 0 || v - need[k] > widths[j] - need[j])) j = k; });
+      if (j < 0) break;
+      const take = Math.min(d, widths[j] - need[j]);
+      widths[j] -= take;
+      widths[i] += take;
+      d -= take;
     }
-    if (cur) lines.push(cur);
-    for (const l of lines) { out.push(text(x, yy, l, size)); yy += size * 1.35; }
   });
-  return yy;
+  const wrap = (s, i, bold) => wrapToWidth(String(s ?? ''), widths[i] - CELL.padL - CELL.padR, CELL.size, bold);
+  const rowH = (cells) => CELL.first + (Math.max(1, ...cells.map((l) => l.length)) - 1) * CELL.lh;
+  const head = cols.map((c, i) => wrap(c.label, i, true));
+  const cells = rows.map((row) => cols.map((c, i) => wrap(row[i], i, false)));
+  return { widths, head, cells, headH: rowH(head), heights: cells.map(rowH) };
 }
 
-/** Notları antede taşmadan sığdır: gerekirse yazı boyunu küçültür (2,2 → 1,6) */
-function fitNotes(out, x, y, width, title, items, yMax = 168) {
-  const lineCount = (size) => {
-    const maxChars = Math.floor(width / (size * 0.56));
-    return items.reduce((sum, item, i) => sum + Math.max(1, Math.ceil((`${i + 1}. ${item}`.length * 1.08) / maxChars)), 0);
-  };
-  const size = [2.2, 2.0, 1.85, 1.7, 1.6].find((s) => y + 4 + lineCount(s) * s * 1.35 <= yMax) || 1.6;
-  return notes(out, x, y, width, title, items, size);
+/** Tablonun ilk n satırını (x, y) bloğuna çizer: başlık, gri başlık satırı, satırlar ve çizgiler */
+function drawTable(out, x, y, title, L, n) {
+  const W = L.widths.reduce((a, b) => a + b, 0);
+  const hs = [L.headH, ...L.heights.slice(0, n)];
+  const rows = [L.head, ...L.cells.slice(0, n)];
+  const top = y + TABLE_DY;
+  const H = hs.reduce((a, b) => a + b, 0);
+  out.push(text(x, y + TITLE_DY, title, 2.6, { bold: true }));
+  out.push(`<rect x="${r3(x)}" y="${r3(top)}" width="${r3(W)}" height="${r3(L.headH)}" fill="#eef1f4"/>`);
+  out.push(`<rect x="${r3(x)}" y="${r3(top)}" width="${r3(W)}" height="${r3(H)}" fill="none" stroke="#000" stroke-width="${STROKE_THIN}"/>`);
+  let cy = top;
+  rows.forEach((cells, r) => {
+    if (r) out.push(line(x, cy, x + W, cy));
+    let cx = x;
+    cells.forEach((lines, i) => {
+      lines.forEach((l, k) => { if (l) out.push(text(cx + CELL.padL, cy + CELL.first - CELL.base + k * CELL.lh, l, CELL.size, { bold: r === 0 })); });
+      cx += L.widths[i];
+    });
+    cy += hs[r];
+  });
+  let cx = x;
+  for (let i = 0; i < L.widths.length - 1; i++) { cx += L.widths[i]; out.push(line(cx, top, cx, top + H)); }
 }
 
+/** Numaralı not yerleşimi: "N. " öneki ve asılı girinti (devam satırları önekin genişliği kadar içeride); start: ilk numara */
+function layoutNotes(items, width, size, start = 1) {
+  return items.map((item, i) => {
+    const pre = `${start + i}. `;
+    const pw = textWidth(pre, size);
+    return { pre, pw, lines: wrapToWidth(item, width - pw, size) };
+  });
+}
+
+function drawNotes(out, x, y, title, L, size) {
+  out.push(text(x, y + TITLE_DY, title, 2.6, { bold: true }));
+  const pitch = size * 1.35;
+  let b = y + TITLE_DY + 4;
+  for (const it of L) {
+    it.lines.forEach((l, k) => { out.push(k ? text(x + it.pw, b, l, size) : text(x, b, `${it.pre}${l}`, size)); b += pitch; });
+  }
+}
+
+/**
+ * Blokları çerçevelere akıtır. blocks: [{ kind: 'table', title, cols, rows } | { kind: 'notes', title, items, size }];
+ * frameAt(k): k. çerçeve { x, y, w, yMax } (0 paftanın sağ sütunu). Tablo satırı ve not maddesi bölünmez; boş çerçeveye de
+ * sığmayan tek satır (pratikte olmaz) yine o çerçeveye konur. Dönüş: { used: kullanılan çerçeve sayısı, draws: [{ k, fn(out) }] }
+ */
+function flowBlocks(blocks, frameAt) {
+  const draws = [];
+  let k = 0;
+  let fr = frameAt(0);
+  let y = fr.y;
+  const next = () => { k++; fr = frameAt(k); y = fr.y; };
+  for (const b of blocks) {
+    const count = b.kind === 'table' ? b.rows.length : b.items.length;
+    let i = 0;
+    let first = true;
+    while (i < count) {
+      const title = first ? b.title : `${b.title} (devam)`;
+      const at = { k, x: fr.x, y };
+      let n = 0;
+      let bottom;
+      if (b.kind === 'table') {
+        const L = layoutTable(b.cols, b.rows.slice(i), fr.w);
+        let h = y + TABLE_DY + L.headH;
+        while (n < L.heights.length && h + L.heights[n] <= fr.yMax + 1e-9) h += L.heights[n++];
+        if (!n && y > fr.y + 1e-9) { next(); continue; }
+        if (!n) h += L.heights[n++];
+        bottom = h;
+        const cnt = n;
+        draws.push({ k: at.k, fn: (out) => drawTable(out, at.x, at.y, title, L, cnt) });
+      } else {
+        const size = b.size;
+        const pitch = size * 1.35;
+        const L = layoutNotes(b.items.slice(i), fr.w - 1, size, i + 1);
+        let base = y + TITLE_DY + 4;
+        while (n < L.length && base + (L[n].lines.length - 1) * pitch + FONT_DESCENT * size <= fr.yMax + 1e-9) base += L[n++].lines.length * pitch;
+        if (!n && y > fr.y + 1e-9) { next(); continue; }
+        if (!n) base += L[n++].lines.length * pitch;
+        bottom = base - pitch + FONT_DESCENT * size;
+        const part = L.slice(0, n);
+        draws.push({ k: at.k, fn: (out) => drawNotes(out, at.x, at.y, title, part, size) });
+      }
+      y = bottom + BLOCK_GAP;
+      i += n;
+      first = false;
+      if (i < count) next();
+    }
+  }
+  return { used: k + 1, draws };
+}
+
+/**
+ * Sağ sütunu yerleştirir. blocksAt(size): not yazı boyu size iken blok listesi. Her şey paftaya sığıyorsa sığan en büyük boy,
+ * sığmıyorsa NOTE_FLOW_SIZE ve taşan bloklar devam paftalarına. Paftanın çizimleri out'a eklenir; dönüş: devam paftası başına
+ * çizim listesi ([[fn]], taşma yoksa [])
+ */
+function placeColumn(out, blocksAt) {
+  const frameAt = (k) => (k ? CONT_FRAMES[(k - 1) % CONT_FRAMES.length] : COL);
+  const res = NOTE_SIZES.map((s) => flowBlocks(blocksAt(s), frameAt)).find((r) => r.used === 1) || flowBlocks(blocksAt(NOTE_FLOW_SIZE), frameAt);
+  const pages = [];
+  for (const d of res.draws) {
+    if (!d.k) { d.fn(out); continue; }
+    const p = Math.floor((d.k - 1) / CONT_FRAMES.length);
+    if (!pages[p]) pages[p] = [];
+    pages[p].push(d.fn);
+  }
+  return pages.filter(Boolean);
+}
+
+/** Devam paftası (antetsiz taslak): üstte parçanın adı, altında iki sütuna akan tablolar ve notlar */
+function contDraft(draft, fns, i) {
+  const out = [];
+  out.push(text(CONT_FRAMES[0].x, CONT_HEAD_Y, `${draft.part} — TABLOLAR VE NOTLAR (devam)`, 3, { bold: true }));
+  for (const fn of fns) fn(out);
+  return { title: `${draft.title} (devam${i ? ` ${i + 1}` : ''})`, out, scale: null, part: draft.part, info: draft.info, cont: [] };
+}
+
+/**
+ * Antet (x 167…287, y 172…200) ve üstündeki açıklama satırı; <g class="title-block"> içinde. Değerler hücresine sığdırılır
+ * (yazı küçülür, yine sığmazsa sonu "…"; textwidth.js fitLine)
+ */
 function titleBlock(out, info, part, sheetNo, sheetCount, scale, caption = null) {
   const x = 167, y = 172, w = 120, h = 28;
-  out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#fff" stroke="#000" stroke-width="${STROKE_VISIBLE}"/>`);
-  out.push(line(x, y + 8, x + w, y + 8), line(x, y + 15, x + w, y + 15), line(x, y + 22, x + w, y + 22));
-  out.push(line(x + 70, y, x + 70, y + 22));
-  out.push(text(x + 2, y + 5.6, 'IKRA ENCLOSURE ENGINE', 3.2, { bold: true }));
-  out.push(text(x + 72, y + 3.2, 'PARÇA', 1.8), text(x + 72, y + 6.9, part, 3, { bold: true }));
-  out.push(text(x + 2, y + 10.6, 'PROJE', 1.8), text(x + 2, y + 14, info.project, 2.5));
-  out.push(text(x + 72, y + 10.6, 'MALZEME', 1.8), text(x + 72, y + 14, info.material, 2.5));
-  out.push(text(x + 2, y + 17.6, 'ÜRETİM YÖNTEMİ', 1.8), text(x + 2, y + 21, info.process, 2.5));
-  out.push(text(x + 72, y + 17.6, 'KORUMA', 1.8), text(x + 72, y + 21, info.ip, 2.5));
+  const g = [];
+  const val = (x0, yb, str, width, size, bold = false) => {
+    const f = fitLine(str, width, size, { bold, minSize: Math.min(size, 1.8) });
+    g.push(text(x0, yb, f.str, f.size, { bold }));
+  };
+  g.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#fff" stroke="#000" stroke-width="${STROKE_VISIBLE}"/>`);
+  g.push(line(x, y + 8, x + w, y + 8), line(x, y + 15, x + w, y + 15), line(x, y + 22, x + w, y + 22));
+  g.push(line(x + 70, y, x + 70, y + 22));
+  g.push(text(x + 2, y + 5.6, 'IKRA ENCLOSURE ENGINE', 3.2, { bold: true }));
+  g.push(text(x + 72, y + 3.2, 'PARÇA', 1.8));
+  val(x + 72, y + 6.9, part, w - 74, 3, true);
+  g.push(text(x + 2, y + 10.6, 'PROJE', 1.8));
+  val(x + 2, y + 14, info.project, 66, 2.5);
+  g.push(text(x + 72, y + 10.6, 'MALZEME', 1.8));
+  val(x + 72, y + 14, info.material, w - 74, 2.5);
+  g.push(text(x + 2, y + 17.6, 'ÜRETİM YÖNTEMİ', 1.8));
+  val(x + 2, y + 21, info.process, 66, 2.5);
+  g.push(text(x + 72, y + 17.6, 'KORUMA', 1.8));
+  val(x + 72, y + 21, info.ip, w - 74, 2.5);
   const cells = [['ÖLÇEK', scale ? scaleText(scale) : '—'], ['BİRİM', 'mm'], ['TARİH', info.date], ['PAFTA', `${sheetNo} / ${sheetCount}`]];
   const cw = w / cells.length;
   cells.forEach(([k, v], i) => {
-    if (i) out.push(line(x + cw * i, y + 22, x + cw * i, y + h));
-    out.push(text(x + cw * i + 1.5, y + 24.4, k, 1.6), text(x + cw * i + 1.5, y + 27.2, v, 2.3, { bold: true }));
+    if (i) g.push(line(x + cw * i, y + 22, x + cw * i, y + h));
+    g.push(text(x + cw * i + 1.5, y + 24.4, k, 1.6));
+    val(x + cw * i + 1.5, y + 27.2, v, cw - 3, 2.3, true);
   });
-  out.push(text(x + w, y - 1.2, caption ?? `Ikra ${info.version} · koordinatlar gövde dış köşesine (0,0,0) göre`, 1.7, { anchor: 'end' }));
+  const cap = fitLine(caption ?? `Ikra ${info.version} · koordinatlar gövde dış köşesine (0,0,0) göre`, w, 1.7, { minSize: 1.4 });
+  g.push(text(x + w, y - 1.2, cap.str, cap.size, { anchor: 'end' }));
+  out.push(`<g class="title-block">${g.join('')}</g>`);
 }
 
 function sheetSvg(body) {
@@ -273,7 +413,13 @@ function toleranceNotes(rules, d = null, part = 'base') {
   const t = d?.tolerance;
   const treated = !!d?.geometry?.treat;
   const gen = t ? `±${d2(t.general)} mm (+±${d2(t.per_100mm)} mm / 100 mm)` : null;
-  const fitTxt = t ? `Kapak geçmesi ${{ press: 'sıkı', normal: 'normal', loose: 'bol' }[t.fitSel.lid]} (dil boşluğu ${d2(t.lidGap)} mm/kenar); geçiş delikleri ISO 273 ${{ press: 'ince', normal: 'orta', loose: 'kaba' }[t.fitSel.screw]} seri.` : null;
+  // Dil–ağız tolerans zinciri (V2.20, design.js lidFitStack): kenar başına en az / anma / en çok, gövde ve kapak toleransı;
+  // farklı malzemede çalışma aralığı
+  const st = t?.stack?.worst;
+  const tcs = (v) => String(v).replace('-', '−');
+  const stackTxt = st ? `; tolerans zinciri kenar başına en az ${d2(st.min)} / anma ${d2(st.nom)} / en çok ${d2(st.max)} mm, gövde ±${d2(st.tolBody)}, kapak ±${d2(st.tolLid)}` +
+    (t.stack.dAlpha && t.tempRange ? `, ${tcs(t.tempRange.lo)}…${tcs(t.tempRange.hi)} °C` : '') : '';
+  const fitTxt = t ? `Kapak geçmesi ${{ press: 'sıkı', normal: 'normal', loose: 'bol' }[t.fitSel.lid]} (dil boşluğu ${d2(t.lidGap)} mm/kenar${stackTxt}); geçiş delikleri ISO 273 ${{ press: 'ince', normal: 'orta', loose: 'kaba' }[t.fitSel.screw]} seri.` : null;
   if (rules.process === 'fdm') {
     return [
       `Genel tolerans ${gen || '±0,2 mm'} (FDM, ${rules.label}, Ø${d1(pp.nozzle_diameter)} nozul, ${d1(pp.layer_height)} mm katman).`,
@@ -511,13 +657,9 @@ function faceOpeningRows(out, d, part, pt, s, datum) {
     const count = new Map();
     for (const k of c.keys || []) { const n = names.get(k) || k; count.set(n, (count.get(n) || 0) + 1); }
     const items = [...count].map(([n, k]) => (k > 1 ? `${n} ×${k}` : n));
-    // Sığmayan birleşik notta ilk ad kısaltılır, kalan parça sayısı "+N" olarak görünür kalır
-    const w = FACE_OPEN_COLS[5].w;
-    const full = items.join(', ');
-    const more = ` +${items.length - 1}`;
-    const note = items.length < 2 || fitCell(full, w) === full ? fitCell(full, w) : `${fitCell(items[0], w - 1.25 * more.length)}${more}`;
+    // Birleşik açıklığın bütün parça adları (V2.20: hücrede satırlara bölünür, kısaltılmaz)
     return [`A${i + 1}`, d2(cx - datum[0]), d2(cy - datum[1]), `${d1(hi[0] - lo[0])}×${d1(hi[1] - lo[1])}`,
-      `${c.edge ? 'Kenara açık' : 'Pencere'}${c.r > 0.01 ? ` R${d1(c.r)}` : ''}`, note];
+      `${c.edge ? 'Kenara açık' : 'Pencere'}${c.r > 0.01 ? ` R${d1(c.r)}` : ''}`, items.join(', ')];
   });
 }
 
@@ -525,6 +667,17 @@ function faceOpeningRows(out, d, part, pt, s, datum) {
  * Gövde paftasının conta notu: kanal ölçüsü ve conta. Standart O-ring seçildiyse ölçü (iç çap × kesit), malzeme, sıkışma ve
  * iç duvara gerilme (design.js, oring.js); seçilemediyse kordon. Contasız kutuda null.
  */
+/**
+ * IP durumu notu (V2.20): tasarımın geometrik IP kontrolleri (inceleme bulgularından; checklist.js ipStatus) ile tamamlanmış
+ * kutunun fiziksel IP testi ayrı yazılır. findings null ise (inceleme yok) yalnız test notu. IP seçilmemişse null.
+ */
+export function ipTestNote(d, findings = null) {
+  const ip = ipStatus(d, findings || []);
+  if (!ip) return null;
+  const geo = findings ? `${ip.label} geometrik kontrolleri (tasarım): ${ip.geo}. ` : '';
+  return `${geo}Fiziksel IP testi yapılmadı: ${ip.label} ancak tamamlanmış kutunun IEC 60529 testiyle kanıtlanır.`;
+}
+
 export function sealNote(d) {
   const s = d?.sealing;
   if (!s) return null;
@@ -644,25 +797,7 @@ function baseSheet(ctx) {
       `${it.title}${it.spot ? ` · ${it.spot.side === 'inner' ? 'iç' : 'dış'} lamba Ø${d1(it.spot.d)}×${d1(it.spot.depth)}` : ''}`]);
   });
 
-  // Sağ sütun: tablolar ve notlar
-  const colX = 194;
-  let y = 24;
-  if (holeRows.length) {
-    y = table(out, colX, y, 'DELİK TABLOSU', [
-      { label: 'No', w: 8 }, { label: 'X', w: 12 }, { label: 'Y', w: 12 }, { label: 'Çap', w: 12 }, { label: 'Derinlik', w: 14 }, { label: 'Not', w: 34 },
-    ], holeRows) + 8;
-  }
-  if (portRows.length) {
-    y = table(out, colX, y, 'AÇIKLIK TABLOSU', [
-      { label: 'No', w: 8 }, { label: 'Duvar', w: 10 }, { label: 'Konum', w: 15 }, { label: 'Z', w: 10 }, { label: 'G × Y', w: 22 }, { label: 'Tip', w: 27 },
-    ], portRows) + 8;
-  }
-  if (baseOpenRows.length) y = table(out, colX, y, 'AÇIKLIK TABLOSU (TABAN)', FACE_OPEN_COLS, baseOpenRows) + 8;
-  if (panelRows.length) {
-    y = table(out, colX, y, 'PANEL DELİKLERİ', [
-      { label: 'No', w: 8 }, { label: 'Duvar', w: 10 }, { label: 'Konum', w: 15 }, { label: 'Z', w: 10 }, { label: 'Delik', w: 20 }, { label: 'Parça', w: 29 },
-    ], panelRows) + 8;
-  }
+  // Sağ sütun: tablolar ve notlar (V2.20: sığmayan bölüm devam paftasına)
   const n = [
     ...toleranceNotes(rules, d),
     ...edgeNotes(d, 'base'),
@@ -685,17 +820,27 @@ function baseSheet(ctx) {
   }
   const seal = sealNote(d);
   if (seal) n.push(seal);
+  // Montaj paftası yoksa fiziksel IP testi notu gövdede (varsa montajda, tamamlanmış kutu)
+  const ipn = ctx.views.assembly?.iso ? null : ipTestNote(d, ctx.review?.findings || null);
+  if (ipn) n.push(ipn);
   if (rules.process === 'fdm') n.push('Baskı yönü: gövde ağzı yukarı; destek gerekmez.');
   const ins0 = d.standoffs[0]?.insert;
   if (d.fasteningMethod === 'insert' && d.standoffs.length) n.push(`İnsertler${ins0 ? ` (${ins0.id})` : ''} havya ile dik bastırılır; yüzeyle aynı hizada bitmeli.`);
   if (d.fasteningMethod === 'helicoil' && ins0) n.push(`Helicoil yuvaları: Ø${d2(ins0.drill)} matkap, ${d.standoffs[0].screw} STI kılavuz, girişte 90° havşa Ø${d2(ins0.csk)}; burç yüzeyden 0,25–0,5·P içeride, tang kırılır.`);
   if (d.fasteningMethod === 'nut' && ins0) n.push(ins0.shape === 'hex' ? `Somun cepleri tabandan: ${ins0.code} ${d.standoffs[0].screw} için altıgen cep (SW + boşluk); somun vidayla yukarı çekilir.` : `Kare somun yuvaları standoff yanında, kavite tarafına açık (${ins0.code} ${d.standoffs[0].screw}).`);
   if (d.fasteningMethod === 'standoff' && ins0) n.push(`Hazır aralayıcılar ${d.standoffs[0].screw} × ${d2(ins0.L)} SW ${d2(ins0.sw)} tabandaki geçiş deliklerine ${ins0.ends === 'ff' ? 'alttan vidayla' : 'altta somunla'} bağlanır.`);
-  y = fitNotes(out, colX, y, 91, 'NOTLAR', n);
-  if (d.bom.length && y < 158) notes(out, colX, y + 3, 91, 'BAĞLANTI ELEMANLARI', d.bom, 2.0);
-
-  titleBlock(out, ctx.info, 'GÖVDE', 1, ctx.sheetCount || 2, s);
-  return { title: 'Gövde', svg: sheetSvg(out), scale: s };
+  const cont = placeColumn(out, (size) => [
+    { kind: 'table', title: 'DELİK TABLOSU', rows: holeRows, cols: [
+      { label: 'No', w: 8 }, { label: 'X', w: 12 }, { label: 'Y', w: 12 }, { label: 'Çap', w: 12 }, { label: 'Derinlik', w: 14 }, { label: 'Not', w: 34 }] },
+    { kind: 'table', title: 'AÇIKLIK TABLOSU', rows: portRows, cols: [
+      { label: 'No', w: 8 }, { label: 'Duvar', w: 10 }, { label: 'Konum', w: 15 }, { label: 'Z', w: 10 }, { label: 'G × Y', w: 22 }, { label: 'Tip', w: 27 }] },
+    { kind: 'table', title: 'AÇIKLIK TABLOSU (TABAN)', rows: baseOpenRows, cols: FACE_OPEN_COLS },
+    { kind: 'table', title: 'PANEL DELİKLERİ', rows: panelRows, cols: [
+      { label: 'No', w: 8 }, { label: 'Duvar', w: 10 }, { label: 'Konum', w: 15 }, { label: 'Z', w: 10 }, { label: 'Delik', w: 20 }, { label: 'Parça', w: 29 }] },
+    { kind: 'notes', title: 'NOTLAR', items: n, size },
+    { kind: 'notes', title: 'BAĞLANTI ELEMANLARI', items: d.bom || [], size: Math.min(size, 2.0) },
+  ]);
+  return { title: 'Gövde', out, scale: s, part: 'GÖVDE', info: ctx.info, cont };
 }
 
 function lidSheet(ctx) {
@@ -757,15 +902,8 @@ function lidSheet(ctx) {
     }
   }
 
-  let y = 24;
-  if (rows.length) {
-    y = table(out, 194, y, 'DELİK TABLOSU (KAPAK)', [
-      { label: 'No', w: 8 }, { label: 'X', w: 12 }, { label: 'Y', w: 12 }, { label: 'Çap', w: 12 }, { label: 'Tip', w: 20 }, { label: 'Not', w: 28 },
-    ], rows) + 8;
-  }
   // Kapak açıklıkları (üstten takılan konnektörler, düğmeler) — üst görünüşte balon A<i>
   const openRows = faceOpeningRows(out, d, 'lid', pt, s, datum);
-  if (openRows.length) y = table(out, 194, y, 'AÇIKLIK TABLOSU (KAPAK)', FACE_OPEN_COLS, openRows) + 8;
   const n = [
     ...toleranceNotes(rules, dl, 'lid'),
     ...edgeNotes(d, 'lid'),
@@ -781,10 +919,14 @@ function lidSheet(ctx) {
     n.push(`Kapağın alt yüzü conta yüzeyidir: düz ve çiziksiz olmalı. ${sunk ? 'Havşalara sıvı sızdırmazlık.' : 'Vida başlarına sızdırmazlık pulu.'}`);
   }
   if (rules.process === 'fdm') n.push('Baskı yönü: kapağın dış yüzü tablaya; borular ve dil yukarı.');
-  fitNotes(out, 194, y, 91, 'NOTLAR', n);
-
-  titleBlock(out, { ...ctx.info, material: ctx.info.lidMaterial || ctx.info.material, process: ctx.info.lidProcess || ctx.info.process }, 'KAPAK', 2, ctx.sheetCount || 2, s);
-  return { title: 'Kapak', svg: sheetSvg(out), scale: s };
+  const cont = placeColumn(out, (size) => [
+    { kind: 'table', title: 'DELİK TABLOSU (KAPAK)', rows, cols: [
+      { label: 'No', w: 8 }, { label: 'X', w: 12 }, { label: 'Y', w: 12 }, { label: 'Çap', w: 12 }, { label: 'Tip', w: 20 }, { label: 'Not', w: 28 }] },
+    { kind: 'table', title: 'AÇIKLIK TABLOSU (KAPAK)', rows: openRows, cols: FACE_OPEN_COLS },
+    { kind: 'notes', title: 'NOTLAR', items: n, size },
+  ]);
+  const info = { ...ctx.info, material: ctx.info.lidMaterial || ctx.info.material, process: ctx.info.lidProcess || ctx.info.process };
+  return { title: 'Kapak', out, scale: s, part: 'KAPAK', info, cont };
 }
 
 /**
@@ -835,8 +977,8 @@ export function explodeNote(d, e) {
   return `${base} ${covers.length > 1 ? 'Port kapakları' : 'Port kapağı'} duvara dik ${dist('cover')} mm, O-ring'i ${dist('coverSeal')} mm, vidaları${washer ? ' ve pulları' : ''} ${dist('coverFix')} mm dışa kaydırılmıştır.`;
 }
 
-/** Montaj paftası: patlatılmış izometrik görünüş, balonlar ve parça listesi (satırlar assemblyRows); sheetNo: pafta numarası */
-function assemblySheet(ctx, sheetNo = 3) {
+/** Montaj paftası: patlatılmış izometrik görünüş, balonlar ve parça listesi (satırlar assemblyRows) */
+function assemblySheet(ctx) {
   const { views, design: d } = ctx;
   const iso = prepView('iso', views.assembly.iso);
   const e = ctx.explode || 0;
@@ -889,18 +1031,16 @@ function assemblySheet(ctx, sheetNo = 3) {
     balloon(out, m.px, m.py, tx, ty, String(m.i + 1));
   }
 
-  // Parça listesi (sağ sütun)
+  // Parça listesi (sağ sütun; V2.20: uzun ad ve ölçü satırlara bölünür, kısaltılmaz)
   const pref = ctx.preferred || [];
   const hasPref = pref.length > 0;
-  const clip = (str, w) => { const max = Math.floor(w / 1.12); const t = String(str ?? ''); return t.length > max ? t.slice(0, max - 1) + '…' : t; };
   const cols = hasPref
     ? [{ label: 'Poz', w: 7 }, { label: 'Adet', w: 7 }, { label: 'Tanım', w: 31 }, { label: 'Standart / ölçü', w: 25 }, { label: 'Stok kodu', w: 23 }]
     : [{ label: 'Poz', w: 7 }, { label: 'Adet', w: 7 }, { label: 'Tanım', w: 36 }, { label: 'Standart / ölçü', w: 26 }, { label: 'Malzeme', w: 17 }];
   const tRows = rows.map((r, i) => {
     const last = hasPref ? (r.part ? (matchPref(r.part, pref)?.stock || '—') : '') : r.material || '';
-    return [String(i + 1), String(r.qty), clip(r.name, cols[2].w), clip(r.std, cols[3].w), clip(last, cols[4].w)];
+    return [String(i + 1), String(r.qty), String(r.name ?? ''), String(r.std ?? ''), String(last ?? '')];
   });
-  let y = table(out, 194, 24, 'PARÇA LİSTESİ', cols, tRows) + 8;
   const tq = (d.bom || []).find((l) => l.startsWith('Sıkma torku'));
   const ins = insertNote(d.ports || []);
   const gln = glandNote(d.ports || []);
@@ -911,9 +1051,13 @@ function assemblySheet(ctx, sheetNo = 3) {
     'Bağlantı elemanları basitleştirilmiş gösterilir (diş ve tahrik izi yok); ölçüler standart tablolardandır.',
   ];
   if (tq) n.push(tq);
-  if (y < 150) notes(out, 194, y, 91, 'NOTLAR', n);
-  titleBlock(out, ctx.info, 'MONTAJ', sheetNo, ctx.sheetCount || sheetNo, s);
-  return { title: 'Montaj', svg: sheetSvg(out), scale: s };
+  const ipn = ipTestNote(d, ctx.review?.findings || null);
+  if (ipn) n.push(ipn);
+  const cont = placeColumn(out, (size) => [
+    { kind: 'table', title: 'PARÇA LİSTESİ', rows: tRows, cols },
+    { kind: 'notes', title: 'NOTLAR', items: n, size },
+  ]);
+  return { title: 'Montaj', out, scale: s, part: 'MONTAJ', info: ctx.info, cont };
 }
 
 /* ---------- Port kapakları paftası (V2.9; kapak gövdesi design.js geometry.covers[i].body = ipport.js coverBody) ---------- */
@@ -1327,7 +1471,7 @@ function coverLayoutPages(d) {
 }
 
 /** "Port kapakları" paftaları (kapak başına dış yüz, kesit ve kanal detayı; kapak tablosu, notlar); kapak kutu kapağının malzemesinden */
-function coverSheets(ctx, plan, firstNo) {
+function coverSheets(ctx, plan) {
   const { design: d } = ctx;
   const rules = ctx.lidRules || ctx.rules;
   const dl = d.lidTolerance ? { ...d, tolerance: d.lidTolerance } : d;
@@ -1349,9 +1493,6 @@ function coverSheets(ctx, plan, firstNo) {
       return [String(q.no), FACE_TR[q.cv.face] || q.cv.face, `${d1(b.plate.L)} × ${d1(b.plate.W)} × ${d1(b.n1 - b.n0)}`,
         `${d2(gw)} × ${d2(b.groove.n1 - b.groove.n0)}`, o ? `${d2(o.id)} × ${d2(o.cs)}${o.material ? ` ${o.material}` : ''}` : `Ø${d2(s?.cord_d || 0)} kordon`];
     });
-    let ty = table(out, 194, 24, 'KAPAK TABLOSU', [
-      { label: 'No', w: 7 }, { label: 'Duvar', w: 10 }, { label: 'L × W × T', w: 25 }, { label: 'Kanal', w: 17 }, { label: 'O-ring', w: 32 },
-    ], rows) + 8;
     const notesList = [toleranceNotes(rules, dl, 'lid')[0]];
     for (const q of page) {
       const fz = q.sx.fastener || {};
@@ -1375,10 +1516,13 @@ function coverSheets(ctx, plan, firstNo) {
     if (s) notesList.push(`${s.label} yalnızca port kapakları takılı ve vidaları sıkılıyken geçerlidir.`);
     notesList.push('Kapak gövde paftasındaki açıklığın üstüne oturur; delikler gövde duvarındaki burçlarla aynı eksendedir.');
     if (rules.process === 'fdm') notesList.push('Baskı yönü: dış yüz tablaya, kanal yukarı (STL bu yöndedir).');
-    ty = fitNotes(out, 194, ty, 91, 'NOTLAR', notesList);
-    titleBlock(out, { ...ctx.info, material: ctx.info.lidMaterial || ctx.info.material, process: ctx.info.lidProcess || ctx.info.process },
-      total > 1 ? 'PORT KAPAKLARI' : 'PORT KAPAĞI', firstNo + pi, ctx.sheetCount || firstNo + pi, plan.scale);
-    return { title: n > 1 ? `Port kapakları ${pi + 1}/${n}` : 'Port kapakları', svg: sheetSvg(out), scale: plan.scale };
+    const cont = placeColumn(out, (size) => [
+      { kind: 'table', title: 'KAPAK TABLOSU', rows, cols: [
+        { label: 'No', w: 7 }, { label: 'Duvar', w: 10 }, { label: 'L × W × T', w: 25 }, { label: 'Kanal', w: 17 }, { label: 'O-ring', w: 32 }] },
+      { kind: 'notes', title: 'NOTLAR', items: notesList, size },
+    ]);
+    const info = { ...ctx.info, material: ctx.info.lidMaterial || ctx.info.material, process: ctx.info.lidProcess || ctx.info.process };
+    return { title: n > 1 ? `Port kapakları ${pi + 1}/${n}` : 'Port kapakları', out, scale: plan.scale, part: total > 1 ? 'PORT KAPAKLARI' : 'PORT KAPAĞI', info, cont };
   });
 }
 
@@ -1395,33 +1539,26 @@ const STATUS_RANK = { ready: 0, advisories: 1, blocked: 2 };
 const STOP_TR = {
   converged: 'otomatik düzeltilebilecek bulgu kalmadı', 'needs-user': 'kalan bulgular kullanıcı kararı gerektiriyor',
   stalled: 'kalan düzeltmeler tasarımı iyileştirmedi', oscillation: 'düzeltmeler önceki bir duruma döndürdü', 'max-iter': 'yineleme sınırına ulaşıldı',
+  envelope: 'kalan düzeltmeler kilitli dış ölçüyü aşardı',
 };
 const PART_TR = { base: 'Gövde', lid: 'Kapak', clip: 'DIN klipsi', cover: 'Port kapağı', coverSeal: 'Port kapağı', coverFix: 'Port kapağı', all: 'Genel' };
 // design.js PARAM_FIELDS etiketleriyle aynı (yalnızca değişiklik metni yoksa kullanılır)
 const PARAM_TR = { wall: 'Et kalınlığı', pcbClearance: 'PCB–duvar boşluğu', topClearance: 'Bileşen üstü boşluk', standoffHeight: 'PCB altı yükseklik', cornerRadius: 'İç köşe radyüsü' };
 const OP_TR = { '>=': '≥', '<=': '≤', '>': '>', '<': '<', '==': '=', '=': '=' };
-const WHY_TR = { 'no-gain': 'tasarımı iyileştirmedi', oscillation: 'önceki bir duruma geri döndürdü' };
+const WHY_TR = { 'no-gain': 'tasarımı iyileştirmedi', oscillation: 'önceki bir duruma geri döndürdü', envelope: 'kilitli dış ölçüyü aşardı' };
+/** Kilitli dış ölçü reddi (V2.20, loop.js envelopeBreach): ölçü, olacağı değer, sınır, fazlalık ve büyüyen katkılar.
+ *  Zarf nesnesinin varlığından okunur: uygulamanın kaydında (sözleşme C) neden önceden Türkçeye çevrilmiştir. */
+const envWhy = (e) => (e ? ` (${e.label || e.dim} ${d2(e.value)} mm olurdu, kilitli sınır ${d2(e.limit)} mm, ${d2(e.over)} mm fazla` +
+  `${(e.cause || []).length ? `; büyüyen: ${e.cause.map((q) => `${q.what} +${d2(q.mm)} mm`).join(', ')}` : ''})` : '');
 const LIABILITY = 'Tasarım niyeti belirtilen kurallarla uyumludur; üretim öncesi üretici onayı gerekir.';
 const RV = { x0: 20, x1: 284, yMax: 166, size: 2.0 };
 
-/** Sözcük kaydırma (DejaVu Sans ortalama harf genişliği ≈ 0,55·boy); sığmayan uzun sözcük (bağlantı) bölünür */
-function wrapText(str, width, size, factor = 0.55) {
-  const maxChars = Math.max(6, Math.floor(width / (size * factor)));
-  const out = [];
-  for (const para of String(str ?? '').split('\n')) {
-    let cur = '';
-    for (let w of para.split(/\s+/).filter(Boolean)) {
-      while (w.length > maxChars) {
-        if (cur) { out.push(cur); cur = ''; }
-        out.push(w.slice(0, maxChars));
-        w = w.slice(maxChars);
-      }
-      const next = cur ? `${cur} ${w}` : w;
-      if (next.length > maxChars && cur) { out.push(cur); cur = w; } else cur = next;
-    }
-    if (cur) out.push(cur);
-  }
-  return out.length ? out : [''];
+/** Sözcük kaydırma (V2.20: PDF yazısının gerçek genişliğiyle, textwidth.js); sığmayan uzun sözcük (bağlantı) bölünür */
+function wrapText(str, width, size, bold = false) {
+  const lines = wrapToWidth(str, width, size, bold);
+  // Boş paragraf satırları atılır (eski davranış); metin boşsa tek boş satır
+  const kept = lines.filter((l) => l);
+  return kept.length ? kept : [''];
 }
 
 /** Ölçü birimi eki: derece ve × / % ile başlayan birimler (×D) sayıya bitişik, diğerleri boşlukla */
@@ -1535,7 +1672,7 @@ function layoutReview(ctx) {
         const v = row.cells[i];
         const parts = typeof v === 'object' && v ? v : { text: v };
         const lines = [];
-        if (parts.title) for (const l of wrapText(parts.title, c.w - 2, RV.size, 0.6)) lines.push({ t: l, bold: true });
+        if (parts.title) for (const l of wrapText(parts.title, c.w - 2, RV.size, true)) lines.push({ t: l, bold: true });
         for (const l of wrapText(parts.text ?? '', c.w - 2, RV.size)) if (l || !lines.length) lines.push({ t: l, bold: !!parts.bold });
         return lines;
       });
@@ -1567,7 +1704,7 @@ function layoutReview(ctx) {
   if (rejected.length) {
     section('REDDEDİLEN DÜZELTMELER', [{ label: 'No', w: 8 }, { label: 'Kural', w: 34 }, { label: 'Parametre', w: 34 }, { label: 'Önerilen', w: 30 }, { label: 'Neden', w: W - 106 }],
       rejected.map((c, i) => ({ cells: [String(i + 1), c.rule || '—', PARAM_TR[c.key] || c.key || '—',
-        Number.isFinite(c.from) && Number.isFinite(c.to) ? `${d2(c.from)} → ${d2(c.to)} mm` : '—', `Düzeltme denendi, uygulanmadı: ${WHY_TR[c.why] || c.why || ''}.`] })), '');
+        Number.isFinite(c.from) && Number.isFinite(c.to) ? `${d2(c.from)} → ${d2(c.to)} mm` : '—', `Düzeltme denendi, uygulanmadı: ${WHY_TR[c.why] || c.why || ''}${envWhy(c.envelope)}.`] })), '');
   }
 
   // --- Açık bulgular: hata, uyarı, bilgi; sonra muaf tutulanlar ---
@@ -1621,15 +1758,19 @@ function finishReview(ctx, report, firstNo) {
 
 export function buildSheets(ctx) {
   const withAsm = !!ctx.views.assembly?.iso;
-  // Port kapağı varsa gövde ve kapaktan sonra "Port kapakları" paftası (gerekirse birden çok), sonra montaj
+  // Port kapağı varsa gövde ve kapaktan sonra "Port kapakları" paftası (gerekirse birden çok), sonra montaj. V2.20: paftalar önce
+  // antetsiz kurulur; sağ sütuna sığmayan tablo ve notlar parçanın devam paftalarına geçer (hemen ardından). Sonra sıra ve
+  // toplamla antet eklenir (ctx.review yoksa rapor paftası yok)
   const covers = coverLayoutPages(ctx.design);
-  const nCov = covers ? covers.pages.length : 0;
-  const drawingCount = 2 + nCov + (withAsm ? 1 : 0);
-  // ctx.review yoksa davranış öncekiyle aynı (2 ya da 3 pafta, kapaklıda kapak paftaları kadar fazla)
+  const drafts = [baseSheet(ctx), lidSheet(ctx), ...(covers ? coverSheets(ctx, covers) : []), ...(withAsm ? [assemblySheet(ctx)] : [])];
+  const pages = drafts.flatMap((dr) => [dr, ...dr.cont.map((fns, i) => contDraft(dr, fns, i))]);
   const report = ctx.review ? layoutReview(ctx) : null;
-  ctx.sheetCount = drawingCount + (report ? report.pages.length : 0);
-  const sheets = [baseSheet(ctx), lidSheet(ctx), ...(covers ? coverSheets(ctx, covers, 3) : []), ...(withAsm ? [assemblySheet(ctx, 3 + nCov)] : [])];
-  if (report) sheets.push(...finishReview(ctx, report, drawingCount + 1));
+  ctx.sheetCount = pages.length + (report ? report.pages.length : 0);
+  const sheets = pages.map((pg, i) => {
+    titleBlock(pg.out, pg.info, pg.part, i + 1, ctx.sheetCount, pg.scale);
+    return { title: pg.title, svg: sheetSvg(pg.out), scale: pg.scale };
+  });
+  if (report) sheets.push(...finishReview(ctx, report, pages.length + 1));
   return sheets;
 }
 

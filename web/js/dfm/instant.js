@@ -178,7 +178,11 @@ function evaluate(ctx, s) {
     if (fd.level === 'error' || fd.level === 'warn') open.push(slim(fd));
   }
   open.sort(byLevel);
-  return { errors, warns, infos, open, params: { ...L.params }, stop: L.stop };
+  // Kilitli dış ölçü aşımı (V2.20, REQ-ENVELOPE): kilitli ölçülerde sınırı aşan mm toplamı; hatadan hemen sonra sayılır
+  const env = L.design?.envelope;
+  const over = env?.locked
+    ? Math.round(['L', 'W', 'H'].reduce((s, k) => s + (Number.isFinite(env[k]?.limit) ? Math.max(0, env[k].value - env[k].limit) : 0), 0) * 100) / 100 : 0;
+  return { errors, warns, infos, over, open, params: { ...L.params }, stop: L.stop };
 }
 
 /** Karar bedeli: varsayılan kararlardan (base) sapmanın toplam maliyeti */
@@ -212,8 +216,8 @@ export function instantCost(s, base, ctx = {}) {
   return c;
 }
 
-/** Sözlük sıralı karşılaştırma: hata, uyarı, karar bedeli, bilgi, hesaplanma sırası (tam belirlenimci) */
-export const instantCmp = (a, b) => a.errors - b.errors || a.warns - b.warns || a.cost - b.cost || a.infos - b.infos || a.order - b.order;
+/** Sözlük sıralı karşılaştırma: hata, kilitli dış ölçü aşımı (mm, V2.20), uyarı, karar bedeli, bilgi, hesaplanma sırası (tam belirlenimci) */
+export const instantCmp = (a, b) => a.errors - b.errors || (a.over || 0) - (b.over || 0) || a.warns - b.warns || a.cost - b.cost || a.infos - b.infos || a.order - b.order;
 const solved = (n) => n.errors === 0 && n.warns === 0;
 
 /** Hamlenin değiştirdiği karar alanı (birleşik hamlede aynı alan bir kez) */

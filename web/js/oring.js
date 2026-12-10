@@ -75,17 +75,21 @@ export function selectOring({ cs, innerPerimeter, table }) {
 
 /**
  * Malzeme: listede sırayla ilk uyan (dış ortamda yalnız dış ortama dayanıklılar; en yüksek çalışma sıcaklığı üst sınırı
- * aşmaz), fits: true. Hiçbiri uymazsa ortama uygunlar (yoksa tümü) içinden üst sınırı en yüksek olan, fits: false ve
- * reason: 'env' (listede ortama dayanıklı malzeme yok) ya da 'temp' (sıcaklık hepsinin üst sınırını aşıyor).
+ * aşmaz, V2.20: en düşük çalışma sıcaklığı alt sınırın altında kalmaz), fits: true. Hiçbiri uymazsa ortama uygunlar (yoksa
+ * tümü) içinden sıcaklık aşımı en küçük olan (yalnız üst sınır aşılıyorsa eskisi gibi üst sınırı en yüksek olan; eşitlikte
+ * üst sınırı yüksek olan), fits: false ve reason: 'env' (listede ortama dayanıklı malzeme yok) ya da 'temp' (sıcaklık
+ * aralığı hiçbirine uymuyor).
  */
-export function selectOringMaterial({ outdoor, tempMax, materials }) {
+export function selectOringMaterial({ outdoor, tempMax, tempMin = null, materials }) {
   const list = Array.isArray(materials) ? materials : [];
   const env = list.filter((m) => !outdoor || m.outdoor);
-  const hit = env.find((m) => !(Number.isFinite(tempMax) && tempMax > m.t_max));
+  const short = (m) => Math.max(0, Number.isFinite(tempMax) ? tempMax - m.t_max : 0) + Math.max(0, Number.isFinite(tempMin) ? m.t_min - tempMin : 0);
+  const hit = env.find((m) => short(m) <= 0);
   if (hit) return { ...hit, fits: true };
   const pool = env.length ? env : list;
   if (!pool.length) return null;
-  return { ...pool.reduce((a, b) => (b.t_max > a.t_max ? b : a)), fits: false, reason: env.length ? 'temp' : 'env' };
+  const best = pool.reduce((a, b) => (short(b) < short(a) - 1e-9 || (Math.abs(short(b) - short(a)) <= 1e-9 && b.t_max > a.t_max) ? b : a));
+  return { ...best, fits: false, reason: env.length ? 'temp' : 'env' };
 }
 
 /**

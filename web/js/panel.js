@@ -15,6 +15,7 @@ import { isConnectorName } from './ports.js';
 const nf = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 2 });
 const f = (v) => nf.format(Math.round(v * 100) / 100);
 const r1 = (v) => Math.round(v * 10) / 10;
+const r2 = (v) => Math.round(v * 100) / 100;
 const HEX_E = 2 / Math.sqrt(3); // altıgen: köşeden köşeye / anahtar ağzı
 const GAP = 0.5; // mm: panel elemanı ile komşu geometri arası en az boşluk
 const WALL_FACES = ['-Y', '+X', '+Y', '-X'];
@@ -38,16 +39,42 @@ export function panelData(t, spec = {}) {
   else if (typeof src.hole === 'number') hole = { shape: 'round', d: src.hole };
   else if (src.hole) hole = { ...src.hole };
   const af = src.af || null;
-  const e = af ? af * HEX_E : hole ? hole.d + 3 : src.d || 0;
+  // innerD (V2.20): içte kalan pul ya da somunun çapı (contalı ışık borusu); iç zarf en az bu kadar
+  const e = Math.max(af ? af * HEX_E : hole ? hole.d + 3 : src.d || 0, src.innerD || 0);
   return {
     type: t, id: t.id, kind: t.kind, code: t.code, name: t.name, short: t.short, note: t.note, size, hole, af, e,
     eo: Math.max(e, src.outerD || 0), panelMax: src.panelMax ?? null, inner: src.inner ?? 0, outer: src.outer ?? 0,
     clamp: src.clamp || null, d: src.d ?? null, h: src.h ?? null, faces: t.faces || ['wall'], custom: c,
     // assembly: parça bir kablo takımının panel ucuysa takımın adı (malzeme listesinde tek satır); ip: parçanın IP sınıfı
+    // (veri sayfasından; çift kodluysa dizi, ör. [66, 67])
     assembly: t.assembly || null, ip: t.ip ?? null,
+    // Contalı geçiş (V2.20): seal 'gasket' (conta + somun; delik üreticinin ölçüsünde, sıkı geçme değil), panelMin: contanın
+    // sıkıştığı en ince panel, head: dıştaki baş çapı, lengths: standart boylar (baş altından uca, küçükten büyüğe)
+    seal: t.seal || null, panelMin: src.panelMin ?? null, innerD: src.innerD ?? null, head: src.head ?? null,
+    lengths: Array.isArray(t.lengths) ? [...t.lengths].sort((a, b) => a - b) : null,
+    // material / hardware (V2.20): parçanın malzemesi ve yanında gelen bağlantı elemanları (malzeme listesi satırı)
+    material: t.material || null, hardware: t.hardware || null,
     // mates (RF, V2.19.1): kablonun karttaki ucunun takıldığı konnektör aileleri (ufl, sma, rpsma; design.js rfOutputFamily)
     mates: Array.isArray(t.mates) ? [...t.mates] : null,
   };
+}
+
+/**
+ * Parçanın IP sınıfı kutunun seviyesini kapsıyor mu (V2.20, IEC 60529). partIp: 67 ya da çift kodlu [66, 67]; levelId: 'IP67'.
+ * İlk rakam (toz) büyük ya da eşit olmalı. İkinci rakam 6'ya kadar birikimlidir (yüksek düşüğü kapsar); 7 ve 8 daldırmadır ve
+ * su jetini (5, 6) kapsamaz, parça çift kodlu değilse. 8, 7'den ağırdır. Dönüş { ok, why }: why 'unrated' (sınıf yok), 'dust',
+ * 'jet' (daldırma sınıfı jet seviyesinde), 'water' (rakam düşük)
+ */
+export function ipCovers(partIp, levelId) {
+  const lv = /^IP(\d)(\d)/i.exec(String(levelId || ''));
+  if (!lv) return { ok: true, why: null };
+  const [nd, nw] = [Number(lv[1]), Number(lv[2])];
+  const codes = [].concat(partIp ?? []).filter((v) => Number.isFinite(v) && v >= 0 && v < 100).map((v) => [Math.floor(v / 10), v % 10]);
+  if (!codes.length) return { ok: false, why: 'unrated' };
+  const water = (w) => (nw <= 6 ? w >= nw && w <= 6 : w >= nw);
+  if (codes.some(([dd, w]) => dd >= nd && water(w))) return { ok: true, why: null };
+  if (!codes.some(([dd]) => dd >= nd)) return { ok: false, why: 'dust' };
+  return { ok: false, why: nw <= 6 && codes.some(([, w]) => w >= 7) ? 'jet' : 'water' };
 }
 
 /** RF konnektör ailesinin okunur adı (V2.19.1): "u.FL/IPEX MHF I konnektörü ya da SMA soketi" */
@@ -116,7 +143,7 @@ export function panelTitle(pd) {
   if (!pd) return '';
   switch (pd.kind) {
     case 'gland': return `${pd.size}×1,5 kablo rakoru`;
-    case 'lightpipe': return `${pd.size} ışık borusu`;
+    case 'lightpipe': return pd.seal === 'gasket' ? `${pd.size} contalı ışık borusu${pd.ip ? ` (IP${[].concat(pd.ip).join('/IP')})` : ''}` : `${pd.size} ışık borusu`;
     case 'foot': return `${pd.size} lastik ayak`;
     case 'custom': return `Özel delik ${holeText(pd.hole)}`;
     default: return pd.code;
@@ -185,7 +212,7 @@ export function planPanel(ctx) {
     specs = [], types = [], analysis, rules, p, cav, center, wall, floorTop, cavTop, zTop, z0, lidT, rIn, rOut, outer, fit, lipT,
     lipBars = [], standoffs = [], lidTubes = [], cornerBosses = [], lidHoles = [], screws = [], ports = [], groove, seal,
     obstacles = [], boardObstacles = [], rfParts = [], boardTop, tol = null, lidTol = null, sideRoom = {}, lidOpenings = [],
-    rfOutputs = [], rfBoardParts = [],
+    rfOutputs = [], rfBoardParts = [], clr = null,
   } = ctx;
   // Kapak açıklıkları (V2.18, design.js; { min: [x, y], max: [x, y], name }): kapaktaki eleman ve ışık borusu bunlardan kaçar
   const openingAt = (x0, y0, x1, y1, g = GAP) => lidOpenings.find((o) => x0 < o.max[0] + g && x1 > o.min[0] - g && y0 < o.max[1] + g && y1 > o.min[1] - g) || null;
@@ -290,55 +317,120 @@ export function planPanel(ctx) {
   }
 
   // --- Işık boruları: LED üstüne kapakta delik ---
+  // Standart boru akrilik/PC çubuktur ve kapağa sıkı geçer: delik çubuk Ø + malzemenin sıkı geçme boşluğu + FDM delik telafisi.
+  // Contalı boru (V2.20, seal 'gasket'; ör. Bivar PLTR2): üreticinin delik ölçüsü + yalnız telafi (geçiş deliği; sızdırmazlığı
+  // conta ve somun sağlar). Conta dışta başın altında, içte pul ve somun: somun tarafı (innerD) duvardan, kapak dilinden,
+  // bileşenlerden ve öteki deliklerden uzak kalmalı. Kapak panelMax'tan kalınsa somun tarafında iç lamba açılır (derinlik yukarı
+  // yuvarlanır, kalan et panelMax'ı aşmaz), panelMin'den inceyse conta sıkışmaz. Boy, baş altından uca standart boylardan LED'e
+  // değmeyenlerin en uzunudur (contanın kalınlığı boruyu biraz kaldırır: güvenli yönde)
   const leds = analysis.parts.filter((pt) => !pt.isBoard && isLedName(pt.name) && pt.box && pt.box.min[2] >= boardTop - 0.5);
+  const NUT_H = 3; // contalı boruda pul + somun yüksekliği (V: ISO 4032 M3 somun m = 2,4 + pul ≈ 0,5)
+  // Kart kenarındaki LED: kapağın iç yüzündeki iz (r: standart boruda delik, contalı boruda pul ve somun) duvardan 0,2 mm, contalı
+  // boruda kapak dilinin iç yüzünden de uzak kalmalı (dil somunun altında kalırsa somun sıkılamaz; standart boru dilden geçer).
+  // need: en kötü yandaki eksik mesafe. PCB–duvar boşluğu bu kadar artınca kavite her yanda büyür, dil duvarla dışa kayar, LED
+  // yerinde kalır: boru sığar (V2.20)
+  const edgeRoom = (x, y, r, withLip) => {
+    let worst = { need: 0 };
+    for (const fr of Object.values(frames)) {
+      const c = fr.axis === 0 ? x : y;
+      const a = fr.axis === 0 ? y : x;
+      const dist = fr.dir > 0 ? fr.inner - c : c - fr.inner;
+      const lipW = withLip ? Math.max(0, ...lipBars.filter((l) => l.side === fr.face && a + r > l.min[fr.along] && a - r < l.max[fr.along])
+        .map((l) => (fr.dir > 0 ? fr.inner - l.min[fr.axis] : l.max[fr.axis] - fr.inner))) : 0;
+      const want = lipW + r + 0.2;
+      if (want - dist > worst.need + 1e-9) worst = { need: want - dist, dist, want, lip: lipW > 0 };
+    }
+    return worst;
+  };
   for (const { sp, t } of resolved.filter((x) => x.t.kind === 'lightpipe')) {
     const pd0 = panelData(t, sp);
-    // Işık borusu kapağa sıkı geçer: çubuk Ø + malzemenin sıkı geçme boşluğu + FDM delik telafisi
     const ltol = lidTol || tol;
-    const pd = ltol ? { ...pd0, hole: { shape: 'round', d: pressHole(pd0.d, ltol) } } : pd0;
+    const sealed = pd0.seal === 'gasket';
+    const pd = !ltol ? pd0 : { ...pd0, hole: { shape: 'round', d: sealed ? compHole(pd0.hole.d, ltol) : pressHole(pd0.d, ltol) } };
     const issues = [];
     const pos = [];
+    const lspot = sealed && pd.panelMax && lidT > pd.panelMax + 1e-6
+      ? { side: 'inner', depth: Math.ceil((lidT - pd.panelMax) * 10 - 1e-6) / 10, d: r1(pd.e + 1) } : null;
+    if (sealed && pd.panelMin && lidT < pd.panelMin - 1e-6) {
+      issues.push({ level: 'warn', text: `kapak ${f(lidT)} mm; contalı boru en az ${f(pd.panelMin)} mm panele oturur (veri sayfası), conta yeterince sıkışmaz` });
+    }
     if (!leds.length) issues.push({ level: 'warn', text: 'kartta adında "LED" geçen bileşen bulunamadı; delik açılmadı' });
     for (const led of leds) {
       const x = (led.box.min[0] + led.box.max[0]) / 2;
       const y = (led.box.min[1] + led.box.max[1]) / 2;
       const top = led.box.max[2];
-      const L = r1(zTop - top - 0.3);
+      const focus = { partId: led.id };
       const rh = pd.hole.d / 2;
-      // Kart kenarındaki LED: boru duvar üstüne biner → delik açılmaz (yan ışık borusu gerekir)
-      if (x - rh < cav.min[0] + 0.2 || x + rh > cav.max[0] - 0.2 || y - rh < cav.min[1] + 0.2 || y + rh > cav.max[1] - 0.2) {
-        issues.push({ level: 'warn', text: `${led.name} duvara çok yakın: Ø${f(pd.hole.d)} boru duvarın üstüne biner, delik açılmadı (duvarda yan ışık borusu ya da daha ince boru gerekir)`, focus: { partId: led.id } });
+      // Kapağın iç yüzündeki iz: standart boruda delik, contalı boruda pul ve somun
+      const rin = sealed ? Math.max(rh, pd.e / 2) : rh;
+      let L = r1(zTop - top - 0.3);
+      if (sealed) {
+        const fitL = (pd.lengths || []).filter((v) => v <= zTop - top - 0.3 + 1e-9);
+        if (!fitL.length) {
+          issues.push({ level: 'error', text: `${led.name} kapak yüzeyine ${f(zTop - top)} mm: contalı borunun en kısa standart boyu ${f(pd.lengths?.[0] ?? 0)} mm, boru LED'e değer; delik açılmadı (LED'den uzak kapak ya da standart boru gerekir)`, focus });
+          continue;
+        }
+        L = fitL[fitL.length - 1];
+      }
+      // Kart kenarındaki LED: boru (contalı boruda somun) duvar ya da dil üstüne biner → delik açılmaz; gereken PCB–duvar boşluğu
+      // önerilir (sayısal düzeltme: boşluk kilitli değilse döngü uygular)
+      const room = edgeRoom(x, y, rin, sealed);
+      if (room.need > 1e-6) {
+        // Kavite kullanıcının boşluğundan büyük olabilir (clr: iç köşe radyüsü için büyütülmüş etkin boşluk, GEN-CORNER-CLEARANCE):
+        // yeni değer etkin boşluk + eksik mesafe
+        const clr0 = Math.max(Number(p.pcbClearance) || 0, Number.isFinite(clr) ? clr : 0);
+        const to = Math.ceil((clr0 + room.need) * 10 - 1e-6) / 10;
+        const fix = Number.isFinite(to) ? { key: 'pcbClearance', value: to, label: `PCB–duvar boşluğunu ${f(to)} mm yap` } : null;
+        const how = `LED merkezi iç duvardan ${f(room.dist)} mm, en az ${f(room.want)} mm gerekir${room.lip ? ' (kapak dili dahil)' : ''}${fix ? `: PCB–duvar boşluğu ${f(to)} mm olmalı` : ''}`;
+        issues.push({ level: 'warn', text: sealed
+          ? `${led.name} duvara çok yakın: contalı borunun somunu (Ø${f(pd.e)}) ${room.lip ? 'kapak diline' : 'duvarın üstüne'} biner, delik açılmadı. ${how}`
+          : `${led.name} duvara çok yakın: Ø${f(pd.hole.d)} boru duvarın üstüne biner, delik açılmadı. ${how} (ya da duvarda yan ışık borusu, daha ince boru)`,
+        focus, fix, meta: { measured: r2(room.dist), limit: r2(room.want), op: '>=', unit: 'mm' } });
         continue;
       }
-      if (lipBars.some((l) => x + rh > l.min[0] && x - rh < l.max[0] && y + rh > l.min[1] && y - rh < l.max[1])) {
-        issues.push({ level: 'info', text: `${led.name} üstündeki boru kapak dilinin içinden geçer; dil o noktada delinir`, focus: { partId: led.id } });
-      }
+      const lipHit = (r) => lipBars.some((l) => x + r > l.min[0] && x - r < l.max[0] && y + r > l.min[1] && y - r < l.max[1]);
+      if (sealed && lipHit(rin)) issues.push({ level: 'error', text: `${led.name} üstündeki contalı borunun somunu (Ø${f(pd.e)}) kapak diline biner; somun sıkılamaz`, focus });
+      else if (lipHit(rh)) issues.push({ level: 'info', text: `${led.name} üstündeki boru kapak dilinin içinden geçer; dil o noktada delinir`, focus });
       const col = cylBox(x, y, pd.hole.d, top + 0.3, cavTop);
       const hits = solids.filter((s) => !s.lip && !s.board && s.name !== led.name && hit(col, s.box, 0.2) && s.box.max[2] > top + 0.3);
-      if (hits.length) issues.push({ level: 'error', text: `${led.name} üstündeki boru yolu ${names(hits)} ile kesişiyor`, focus: { partId: led.id } });
+      if (hits.length) issues.push({ level: 'error', text: `${led.name} üstündeki boru yolu ${names(hits)} ile kesişiyor`, focus });
+      if (sealed) {
+        const nutBox = cylBox(x, y, 2 * rin, cavTop - NUT_H, cavTop);
+        const nh = solids.filter((s) => !s.lip && !s.board && s.name !== led.name && !hits.includes(s) && hit(nutBox, s.box, 0.2));
+        if (nh.length) issues.push({ level: 'error', text: `${led.name} üstündeki contalı borunun somunu ${names(nh)} ile çakışıyor`, focus });
+      }
       // LED kapak açıklığının altındaysa (V2.18) ışığı açıklıktan görünür: boru ve delik gerekmez
       const lo = openingAt(x - rh, y - rh, x + rh, y + rh);
       if (lo) {
-        issues.push({ level: 'info', text: `${led.name} ${lo.name} altında kalıyor; ışığı açıklıktan görünür, boru deliği açılmadı`, focus: { partId: led.id } });
+        issues.push({ level: 'info', text: `${led.name} ${lo.name} altında kalıyor; ışığı açıklıktan görünür, boru deliği açılmadı`, focus });
         continue;
       }
-      const disc = lidDiscs.find((q) => Math.hypot(q.x - x, q.y - y) < q.r + pd.hole.d / 2 + GAP);
-      if (disc) issues.push({ level: 'error', text: `${led.name} üstündeki delik ${disc.name} ile çakışıyor`, focus: { partId: led.id } });
+      const disc = lidDiscs.find((q) => Math.hypot(q.x - x, q.y - y) < q.r + rin + GAP);
+      if (disc) issues.push({ level: 'error', text: `${led.name} üstündeki delik ${disc.name} ile çakışıyor`, focus });
       if (L / pd.d > 10) issues.push({ level: 'info', text: `${led.name}: boru ${f(L)} mm, çapın ${f(L / pd.d)} katı; ışık kaybı artar (Ø5 ya da LED'e yakın kapak önerilir)` });
-      pos.push({ x, y, top, L, led: led.name, partId: led.id });
-      lidDiscs.push({ x, y, r: pd.hole.d / 2, name: `${led.name} ışık borusu` });
-      out.holes.push({ part: 'lid', axis: 2, p: [x, y, top + 0.2], len: zTop + 0.5 - (top + 0.2), r: pd.hole.d / 2, flat: null });
-      out.visuals.push({ kind: 'lightpipe', part: 'lid', anchor: [x, y, zTop], dir: [0, 0, 1], d: pd.d, L });
+      // gap (contalı boru): borunun ucu ile LED'in üstü arası
+      pos.push({ x, y, top, L, led: led.name, partId: led.id, ...(sealed ? { gap: r1(zTop - L - top) } : {}) });
+      lidDiscs.push({ x, y, r: rin, name: `${led.name} ışık borusu` });
+      out.holes.push({ part: 'lid', axis: 2, p: [x, y, top + 0.2], len: zTop + 0.5 - (top + 0.2), r: rh, flat: null });
+      if (lspot) out.spots.push({ part: 'lid', axis: 2, p: [x, y, cavTop - 0.5], len: lspot.depth + 0.5, r: lspot.d / 2 });
+      out.visuals.push({ kind: 'lightpipe', part: 'lid', anchor: [x, y, zTop], dir: [0, 0, 1], d: pd.d, L,
+        ...(sealed ? { head: pd.head, innerD: pd.e, t: lidT - (lspot?.depth || 0) } : {}) });
     }
     const item = baseItem(sp, pd, 'lid', issues);
     item.positions = pos;
+    if (lspot && pos.length) item.spot = lspot;
     out.items.push(item);
     if (pos.length) {
       const Ls = [...new Set(pos.map((q) => q.L))];
-      out.bom.push(`${pos.length} × ${pd.size} ışık borusu (akrilik/PC çubuk), L ${Ls.map((v) => f(v)).join(' / ')} mm — ${pos.map((q) => q.led).slice(0, 3).join(', ')}${pos.length > 3 ? '…' : ''} üstü; kapak deliği Ø${f(pd.hole.d)}`);
+      const where = `${pos.map((q) => q.led).slice(0, 3).join(', ')}${pos.length > 3 ? '…' : ''} üstü`;
+      const name = sealed ? `Contalı ışık borusu (${pd.material || 'PC'}${pd.ip ? `, IP${[].concat(pd.ip).join('/IP')}` : ''})` : 'Işık borusu (akrilik/PC çubuk)';
+      out.bom.push(sealed
+        ? `${pos.length} × ${pd.size} contalı ışık borusu (${pd.material || 'PC'}${pd.ip ? `, IP${[].concat(pd.ip).join('/IP')}` : ''}; ${pd.hardware || 'conta ve somun'}), standart boy L ${Ls.map((v) => f(v)).join(' / ')} mm — ${where}; kapak deliği Ø${f(pd.hole.d)}${lspot ? `, içten Ø${f(lspot.d)} × ${f(lspot.depth)} mm lamba` : ''}`
+        : `${pos.length} × ${pd.size} ışık borusu (akrilik/PC çubuk), L ${Ls.map((v) => f(v)).join(' / ')} mm — ${where}; kapak deliği Ø${f(pd.hole.d)}`);
       for (const Lx of Ls) {
         const at = pos.find((q) => q.L === Lx);
-        out.parts.push({ ...part(pd, { name: 'Işık borusu (akrilik/PC çubuk)', length: Lx, material: 'PMMA/PC', spec: `kapak deliği Ø${f(pd.hole.d)}` }, 'lid', [at.x, at.y, zTop - Lx / 2], true), qty: pos.filter((q) => q.L === Lx).length, where: 'LED üstü' });
+        out.parts.push({ ...part(pd, { name, length: Lx, material: sealed ? pd.material || 'PC' : 'PMMA/PC',
+          spec: `kapak deliği Ø${f(pd.hole.d)}${sealed && pd.hardware ? `; ${pd.hardware}` : ''}` }, 'lid', [at.x, at.y, zTop - Lx / 2], true), qty: pos.filter((q) => q.L === Lx).length, where: 'LED üstü' });
       }
     }
   }
@@ -730,9 +822,11 @@ export function planPanel(ctx) {
     } else {
       let fixUsed = false;
       for (const q of it.issues) {
-        const fx = q.level === 'error' && it.fix && !fixUsed ? it.fix : null;
-        if (fx) fixUsed = true;
-        add(q.level, `${label(it)}: ${q.text}.`, fx, focusOf(q), itemRule(it));
+        // Satırın kendi düzeltmesi (V2.20: kenardaki ışık borusu için PCB–duvar boşluğu) önce; yoksa parçanın düzeltmesi ilk hataya
+        const own = q.fix || null;
+        const fx = own || (q.level === 'error' && it.fix && !fixUsed ? it.fix : null);
+        if (fx && !own) fixUsed = true;
+        add(q.level, `${label(it)}: ${q.text}.`, fx, focusOf(q), itemRule(it), q.meta || null);
       }
     }
     if (!errs.length && !it.autoFail && it.kind !== 'foot' && it.kind !== 'lightpipe') {
@@ -740,7 +834,10 @@ export function planPanel(ctx) {
       add('ok', `${label(it)}: ${holeText(it.pd.hole)} delik, merkez ${pos} mm${it.uAuto || it.vAuto ? ' (otomatik)' : ''}${it.pd.inner ? `; içeride ${f(it.pd.inner)} mm boşluk var` : ''}.`, null, null, 'PNL-OK');
     }
     if (it.kind === 'lightpipe' && !errs.length && it.positions.length) {
-      add('ok', `${it.positions.length} LED üstüne kapakta Ø${f(it.pd.hole.d)} delik; boru boyu ${[...new Set(it.positions.map((q) => f(q.L)))].join(' / ')} mm.`, null, null, 'PNL-LIGHTPIPE');
+      const Ls = [...new Set(it.positions.map((q) => f(q.L)))].join(' / ');
+      add('ok', it.pd.seal === 'gasket'
+        ? `${it.positions.length} LED üstüne kapakta Ø${f(it.pd.hole.d)} geçiş deliği; contalı boru, standart boy ${Ls} mm, uç LED'den ${[...new Set(it.positions.map((q) => f(q.gap)))].join(' / ')} mm.`
+        : `${it.positions.length} LED üstüne kapakta Ø${f(it.pd.hole.d)} delik; boru boyu ${Ls} mm.`, null, null, 'PNL-LIGHTPIPE');
     }
     if (it.kind === 'foot' && !errs.length) add('ok', `4 × ${it.size} lastik ayak taban köşelerinde${bump > 0 ? `; tabandan çıkan ${f(bump)} mm ${bottomBumps[0].what} yere değmez` : ''}.`, null, null, 'PNL-FOOT');
     if (it.spot) {
@@ -784,6 +881,25 @@ export function planPanel(ctx) {
     for (const it of out.items) {
       if (it.kind === 'rf' && !(it.pd.ip >= 67)) add('info', `${label(it)}: ${seal.label} için O-ringli (IP67) panel konnektörü seçilmeli; boştayken toz kapağı takılmalı.`, null, null, 'IP-PANEL');
       if (it.kind === 'custom') add('info', `${label(it)}: ${seal.label} için IP sınıflı (contalı) parça seçilmeli.`, null, null, 'IP-PANEL');
+    }
+    // Kapaktan geçen ışık borusu (V2.20): geçiş contalı olmalı ve parçanın sınıfı (veri sayfası) kutunun seviyesini kapsamalı
+    // (IEC 60529: 7 ve 8 su jetini kapsamaz). Contasız boru hata (açık port gibi, IP-PORT-SEAL); sınıfı kapsamayan contalı boru
+    // uyarı; kapsayan geçiş "ok", ama kutunun IP seviyesi ancak tamamlanmış kutunun testiyle kanıtlanır (IP-TEST)
+    for (const it of out.items.filter((x) => x.kind === 'lightpipe' && x.positions?.length)) {
+      const foc = it.positions[0].partId != null ? { partId: it.positions[0].partId } : null;
+      const ipTxt = it.pd.ip ? `IP${[].concat(it.pd.ip).join('/IP')}` : '';
+      const cov = it.pd.seal === 'gasket' ? ipCovers(it.pd.ip, seal.id) : { ok: false, why: 'unsealed' };
+      if (cov.why === 'unsealed' || cov.why === 'unrated') {
+        const alt = types.find((x) => x.kind === 'lightpipe' && x.seal === 'gasket' && ipCovers(x.ip, seal.id).ok)
+          || types.find((x) => x.kind === 'lightpipe' && x.seal === 'gasket');
+        add('error', `${label(it)}: ${seal.label} kutuda kapaktan geçen ${it.positions.length} ışık borusu ${cov.why === 'unsealed' ? 'contasız (kapağa sıkı geçen çubuk)' : 'sınıfsız'}; su ve toz deliğin çevresinden girer, ${seal.label} sağlanamaz. Contalı ışık borusu seçilmeli ya da LED ışığı kapak açıklığından verilmeli.`,
+          alt ? { key: 'panelSwap', value: `${it.uid}:${alt.id}`, label: 'Contalı ışık borusu seç' } : null, foc, 'IP-PANEL-PASS');
+      } else if (!cov.ok) {
+        add('warn', `${label(it)}: contalı geçiş, ama parçanın ${ipTxt} sınıfı ${seal.label} seviyesini kapsamıyor${cov.why === 'jet' ? ' (IEC 60529: daldırma sınıfı 7 ve 8 su jetini (5, 6) kapsamaz; parça çift kodlu değil)' : ''}; su jetine dayanımı üreticiden ya da testle doğrulanmalı.`,
+          null, foc, 'IP-PANEL-PASS');
+      } else {
+        add('ok', `${label(it)}: contalı geçiş, veri sayfasına göre ${ipTxt}; kutunun ${seal.label} seviyesi tamamlanmış kutunun IEC 60529 testiyle doğrulanmalı.`, null, foc, 'IP-PANEL-PASS');
+      }
     }
     const glands = out.items.filter((it) => it.kind === 'gland' || it.kind === 'vent');
     if (glands.length) add('ok', `${glands.length} rakor / basınç elemanı IP68 sınıfında; conta yüzeyi düz ve temiz olmalı.`, null, null, 'IP-PANEL');

@@ -40,7 +40,7 @@ import { planNotchTabs, trimLipBehindTabs } from '../js/notchtab.js';
 import { treatmentFor, nutMaxTool, nutDogboneR, cncToolDiameter, concaveMinR, lidTubeDraft, stdCutterAtMost, bossRoot, cncDepthMachinable, stdCutterForDepth, cncCornerLimits, STD_CUTTERS, cncCutoutR } from '../js/treat.js';
 import * as fitsMod from '../js/fits.js';
 import { SNAP_STRAIN, SNAP_FALLBACK, snapAllow, armStrain, armLength, SNAP_FRICTION, SNAP_FRICTION_ROW, snapFriction, armForce, snapForce } from '../js/snap.js';
-import { runInstant, minHolesKept, applyMove, instantBase, instantCost, instantPorts, instantOptions, INSTANT_KEYS, INSTANT_COST, INSTANT_EXTEND, specKey } from '../js/dfm/instant.js';
+import { runInstant, minHolesKept, applyMove, instantBase, instantCost, instantPorts, instantOptions, INSTANT_KEYS, INSTANT_COST, INSTANT_EXTEND, specKey, instantCmp } from '../js/dfm/instant.js';
 import { explodeLayout, explodeGap } from '../js/explode.js';
 import { appearanceFor, checkAppearanceTable } from '../js/appearance.js';
 import { UI_MODE_KEY, UI_MODES, readUiMode, writeUiMode } from '../js/ui-mode.js';
@@ -159,7 +159,7 @@ const boardOf = (L, W) => {
   };
 };
 const rulesFor = async (id) => getJson(`../rules/${id}.json`);
-const STOPS = ['converged', 'max-iter', 'oscillation', 'stalled', 'needs-user'];
+const STOPS = ['converged', 'max-iter', 'oscillation', 'stalled', 'envelope', 'needs-user'];
 const ip67 = sealing.levels.find((l) => l.id === 'IP67');
 const cases = [
   ['fdm/pla', {}], ['fdm/petg', {}], ['fdm/pacf', {}], ['cnc/pom', {}], ['cnc/al6061', {}], ['injection/abs', {}],
@@ -1606,8 +1606,10 @@ for (const [rid, extra] of cases) {
   check('v25: FDM PLA: PA66 vida pirinç insertleri kaldırmaz, antene yakın iki delikten yalnızca biri bırakılabilir → uyarı giderilemez, kararlar değişmez',
     !rP.changed && !rP.decisions.length && rP.after.warns === 1 && rP.remaining[0]?.rule === 'RF-KEEPOUT-METAL' && rP.evaluations > 1, desc(rP));
   const rA = await runInstant(ctxOf(analysis, abs));
-  check('v25: enjeksiyon ABS: sac vidası (ISO 7049) FAS-SCREW-PROCESS uyarısını giderir; INJ-BOSS-WALL (düzeltmesi yok) ve RF-KEEPOUT-METAL (sac vidası plastik değil) kalır',
-    rA.spec.screw.type === 'iso7049' && rA.before.warns === 3 && rA.after.warns === 2 &&
+  // V2.20: enjeksiyon ABS'de genel tolerans (±0,15 + boy payı) normal geçmenin boşluğunu RSS'te de kapatır (LID-FIT-STACK uyarısı);
+  // anında arama onu bol geçmeyle giderir
+  check('v25: enjeksiyon ABS: sac vidası (ISO 7049) FAS-SCREW-PROCESS uyarısını, bol geçme LID-FIT-STACK uyarısını (V2.20) giderir; INJ-BOSS-WALL (düzeltmesi yok) ve RF-KEEPOUT-METAL (sac vidası plastik değil) kalır',
+    rA.spec.screw.type === 'iso7049' && rA.spec.fitLid === 'loose' && rA.before.warns === 4 && rA.after.warns === 2 &&
     rA.remaining.map((fd) => fd.rule).sort().join() === 'INJ-BOSS-WALL,RF-KEEPOUT-METAL', desc(rA));
 
   // Vida başı kart üstündeki bileşene değiyor (FAS-HEAD-CLEAR)
@@ -2852,7 +2854,7 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     check('v210: N3 aynı yönde iki port: adlar virgülle, "pencerelerine"', typeof n3 === 'string' && n3.includes('itilerek A, B pencerelerine oturtulur;'), n3);
 
     // Tasarım (design.js): kaydırma yolunun sınanması, kavite uzatma, mesajlar ve düzeltmeler
-    check('v210: katalogda PORT-INSERT-SLIDE bilgi kuralı; toplam 157 kural (V2.11: IP-PLUG-ZONE, IP-THERMAL; V2.12: LID-NOTCH-TAB; V2.14: FAS-HOLE-SPREAD; V2.18: PORT-MATE-DIR, PORT-MATE-GUESS, PORT-LID-OPEN, PORT-LID-REACH, PORT-LID-WEB, PORT-LID-PRESS, PORT-LID-ZONE)', RULES['PORT-INSERT-SLIDE']?.level === 'info' && RULES['LID-NOTCH-TAB']?.level === 'info' && ids.length === 157, `${ids.length} kural`);
+    check('v210: katalogda PORT-INSERT-SLIDE bilgi kuralı; toplam 161 kural (V2.11: IP-PLUG-ZONE, IP-THERMAL; V2.12: LID-NOTCH-TAB; V2.14: FAS-HOLE-SPREAD; V2.18: PORT-MATE-DIR, PORT-MATE-GUESS, PORT-LID-OPEN, PORT-LID-REACH, PORT-LID-WEB, PORT-LID-PRESS, PORT-LID-ZONE; V2.20: IP-PANEL-PASS, LID-FIT-STACK, REQ-ENVELOPE, REQ-MOUNT-HOLES)', RULES['PORT-INSERT-SLIDE']?.level === 'info' && RULES['LID-NOTCH-TAB']?.level === 'info' && ids.length === 161, `${ids.length} kural`);
     const usb12 = { name: 'USB_C_Receptacle', box: usbX(-1.2), edges: [{ side: '-X', kind: 'overhang', value: 1.2 }] };
     const ant = partsDef[3]; // Module_PCB_Antenna: +X'te 8 mm taşar, kendiliğinden içeri alınır
     const insText = (L, key = K) => `${geo(L, portOf(L, key))} · ins ${JSON.stringify(portOf(L, key)?.insert)} · ` +
@@ -5120,11 +5122,14 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     tx4.includes('Kenara açık R0,5') && tx4.includes(` ${s4} `) && tx4.includes(` ${y4} `) && tx4.includes(` ${x4} `) && nA(lid4, 2) === 2 &&
     g4('1|+Z').max[1] > L4.design.geometry.center[1] + L4.design.geometry.outer.W / 2,
     `${plain(lid3).slice(plain(lid3).indexOf('AÇIKLIK'), plain(lid3).indexOf('AÇIKLIK') + 160)} · ${x4} ${y4} ${s4} · ${tx4.slice(tx4.indexOf('AÇIKLIK'), tx4.indexOf('AÇIKLIK') + 220)}`);
-  // Adları farklı iki soket birleşince not sütununa sığmaz: ilk ad kısaltılır, ikinci parça "+1" olarak görünür kalır
+  // Adları farklı iki soket birleşince not sütununa tek satırda sığmaz. V2.20: adlar kısaltılmaz ("+1" yok), hücrede satırlara
+  // bölünür (uzun ad alt çizgi ya da tireden); iki ad da tam okunur
   const L3n = run(mk([{ ...s1, name: 'PinSocket_1x10_D8-SCL' }, { ...s2, name: 'PinSocket_1x08_D0-D7' }]), { portOverrides: open('1|+Z', '2|+Z') });
   const tx3n = plain(sheetOf(L3n, 'Kapak'));
-  check('V2.18 kapak açıklığı 17d: adları farklı birleşik açıklığın notu sütuna sığmayınca "PinSocket_1x10_… +1" (ilk ad kısaltılır, kalan parça sayısı görünür)',
-    cutsOf(L3n).length === 1 && tx3n.includes(' PinSocket_1x10_… +1 '), tx3n.slice(tx3n.indexOf('AÇIKLIK'), tx3n.indexOf('AÇIKLIK') + 200));
+  const sq3n = tx3n.replace(/\s+/g, '');
+  check('V2.18 kapak açıklığı 17d (V2.20): adları farklı birleşik açıklığın notu sütuna sığmayınca kısaltılmaz: iki ad da tam (satırlara bölünmüş), "…" ve "+1" yok',
+    cutsOf(L3n).length === 1 && sq3n.includes('PinSocket_1x10_D8-SCL,PinSocket_1x08_D0-D7') && !/PinSocket_1x10_…|\+1 /.test(tx3n),
+    tx3n.slice(tx3n.indexOf('AÇIKLIK'), tx3n.indexOf('AÇIKLIK') + 200));
   // Taban açıklığı gövde paftasında aynı biçimle; kapak paftasında A satırı yok
   const base10 = sheetOf(L10, 'Gövde');
   const [x10, y10, s10] = rowOf(L10, c10[0]);
@@ -5498,6 +5503,616 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
   const r10 = rfOf(run(anOf([{ name: 'D_SMA', box: { min: [50, 30, 1.6], max: [54.3, 32.6, 3.9] } }])));
   check('v2193: SMA kılıflı diyot (D_SMA) RF çıkışı sayılmaz: antensiz kartta RF-METAL-BODY bilgi (ne "dışarı veriliyor" ne hata)',
     r10?.level === 'info' && !r10.fix && !/D_SMA/.test(r10.text), J(show(r10)));
+}
+
+// ---------- V2.20 IP'de kapaktan geçen ışık borusu: contasız boru hata, contalı (veri sayfası IP67) geçiş doğrulanır ----------
+// İnceleme bulgusu (60 × 40 örnek kart, PETG, IP67, Ø3 ışık borusu): kapakta Ø3,15 sıkı geçme delik açılıyordu, 0 hata 0 uyarı,
+// STL izinliydi. Sıkı geçme çubuk conta değildir. Contalı tip: Bivar PLTR2 müşteri çizimi (rev. F): delik Ø3,30 +0,05/−0,03,
+// panel 1,19–2,36 mm, IP67. IEC 60529: ikinci rakam 6'ya kadar birikimli; 7 ve 8 su jetini (5, 6) kapsamaz (çift kod yoksa).
+// Geometrik kontrol sonucu ile tamamlanmış kutunun fiziksel IP testi ayrı gösterilir (checklist.js ipStatus)
+{
+  const J = (v) => JSON.stringify(v);
+  const petg = await rulesFor('fdm/petg');
+  const lvl = (id) => sealing.levels.find((l) => l.id === id);
+  const pm = await import('../js/panel.js').catch(() => ({}));
+  const ckl = await import('../js/checklist.js').catch(() => ({}));
+  const room = { userParams: { pcbClearance: 4, topClearance: 12 } };
+  // Kart + kondansatör + alttaki başlık + kartın ortasında LED (duvardan, köşe vidalarından ve kondansatörden uzak)
+  const LED = { name: 'LED_0805_2012Metric', box: { min: [55, 30, 1.6], max: [57, 31.25, 2.4] } };
+  const defs = [...partsDef.slice(0, 3), LED];
+  const an = { ...analysis, parts: defs.map((p, i) => ({ id: i, name: p.name, meshIdx: [i], box: p.box, isBoard: !!p.isBoard, edges: p.edges || [] })),
+    meshBoxes: defs.map((p) => p.box) };
+  const lp = (type) => ({ uid: 'lp1', type, size: null, face: null, u: null, v: null });
+  const run = (type, seal, user = {}) => runDesignLoop(an, petg, { userParams: { ...room.userParams, ...user } },
+    opts({ sealing: seal, panelParts: type ? [lp(type)] : [] }));
+  const passOf = (L) => L.findings.filter((x) => x.rule === 'IP-PANEL-PASS');
+  const keys = (fd) => (fd?.fixes?.length ? fd.fixes : [fd?.fix]).filter(Boolean).map((x) => `${x.key}:${x.value}`);
+  const show = (fd) => (fd ? [fd.level, fd.text, keys(fd), fd.focus] : null);
+  const lpItem = (L) => (L.design.panel?.items || []).find((it) => it.kind === 'lightpipe');
+  const tolP = fitsMod.toleranceOf(petg, null);
+  const STD = [6.4, 8, 12.7, 16, 24, 25.4, 32, 38.1, 40, 48, 50.8, 56, 63.5, 64, 72, 76.2];
+  const errs = (L) => L.findings.filter((x) => x.level === 'error' && !x.waived).map((x) => x.rule);
+
+  // 0) Taban: aynı kart IP67'de ışık borusu olmadan hatasız (aşağıdaki hata yalnız geçişten gelir)
+  const L0 = run(null, lvl('IP67'));
+  check('v220 ışık borusu 0: taban: ışık borusu olmadan IP67 PETG tasarımda açık hata yok', !errs(L0).length, J(errs(L0)));
+
+  // 1) IP67 + standart (sıkı geçme) ışık borusu
+  const L1 = run('lightpipe', lvl('IP67'));
+  const f1 = passOf(L1);
+  const it1 = lpItem(L1);
+  check('v220 ışık borusu 1: IP67 + standart (sıkı geçme) ışık borusu: IP-PANEL-PASS hata, metin "contasız" ve IP67, odak LED; tek düzeltme contalı tipe geçiş (panelSwap lp1:lightpipe-ip67); inceleme "blocked" (indirme hata onayına bağlı)',
+    f1.length === 1 && f1[0].level === 'error' && /contasız/.test(f1[0].text) && f1[0].text.includes('IP67') && f1[0].focus?.partId === 3 &&
+    J(keys(f1[0])) === J(['panelSwap:lp1:lightpipe-ip67']) && summarize(L1.findings).status === 'blocked' && it1?.positions?.length === 1,
+    J({ f: f1.map(show), n: it1?.positions?.length, errs: errs(L1) }));
+
+  // 2) IP67 + contalı ışık borusu (veri sayfası IP67)
+  const L2 = run('lightpipe-ip67', lvl('IP67'));
+  const f2 = passOf(L2);
+  const it2 = lpItem(L2);
+  const Lneed2 = L2.design.z.zTop - LED.box.max[2] - 0.3;
+  const Lstd2 = Math.max(...STD.filter((v) => v <= Lneed2 + 1e-9));
+  const hole2 = fitsMod.compHole(3.3, tolP);
+  check('v220 ışık borusu 2: IP67 + contalı ışık borusu: IP-PANEL-PASS "ok" (veri sayfasına göre IP67, kutu IEC 60529 testiyle), açık hata yok; kapak deliği Ø3,30 + FDM telafisi (sıkı geçme değil); boy LED\'e değmeyen en uzun standart boy',
+    f2.length === 1 && f2[0].level === 'ok' && f2[0].text.includes('IP67') && /IEC 60529/.test(f2[0].text) && !errs(L2).length &&
+    it2?.hole?.d === hole2 && it2.positions?.length === 1 && it2.positions[0].L === Lstd2 && hole2 !== fitsMod.pressHole(3, tolP),
+    J({ f: f2.map(show), hole: it2?.hole, hole2, L: it2?.positions?.[0]?.L, Lstd2, Lneed2, errs: errs(L2) }));
+  const bom2 = (L2.design.bom || []).join(' | ');
+  const parts2 = (L2.design.parts || []).filter((q) => /ışık borusu/i.test(q.name || ''));
+  check('v220 ışık borusu 2b: contalı boru malzeme listesinde conta, pul ve M3 naylon somunla ve standart boyla; parça kaydı PC',
+    /contalı ışık borusu/i.test(bom2) && /conta/.test(bom2) && /M3/.test(bom2) && bom2.includes(fmtMm(Lstd2)) &&
+    parts2.length === 1 && parts2[0].material === 'PC' && parts2[0].length === Lstd2, `${bom2} · ${J(parts2)}`);
+
+  // 2c) Kalın kapak (3 mm > 2,36): somun tarafında iç lamba; kapak deliği aynı
+  const L2c = run('lightpipe-ip67', lvl('IP67'), { wall: 3 });
+  const it2c = lpItem(L2c);
+  const sp2c = (L2c.design.geometry.panelSpots || []).filter((s) => s.part === 'lid');
+  check('v220 ışık borusu 2c: kapak 3 mm (contalı boru en çok 2,36 mm panele oturur): somun tarafında iç lamba (derinlik kapak − 2,36 yukarı yuvarlı: kalan et ≤ 2,36; çap pul Ø7 + 1); PNL-SPOT bilgisi',
+    L2c.design.params.lidT === 3 && it2c?.spot?.side === 'inner' && it2c.spot.depth === 0.7 && 3 - it2c.spot.depth <= 2.36 && it2c.spot.d === 8 &&
+    sp2c.length === 1 && sp2c[0].r === 4 && L2c.findings.some((x) => x.rule === 'PNL-SPOT' && /ışık borusu/.test(x.text)),
+    J({ lidT: L2c.design.params.lidT, spot: it2c?.spot, sp2c }));
+
+  // 3) İç mekân + standart ışık borusu: bugünkü gibi
+  const L3 = run('lightpipe', null);
+  const it3 = lpItem(L3);
+  check('v220 ışık borusu 3: iç mekân (IP yok) + standart ışık borusu: IP-PANEL-PASS yok; delik bugünkü sıkı geçme (Ø3 + sıkı geçme + telafi)',
+    !passOf(L3).length && it3?.hole?.d === fitsMod.pressHole(3, tolP) && it3.positions?.length === 1, J({ hole: it3?.hole, f: passOf(L3).map(show) }));
+
+  // 4) IP65 + yalnız IP67 işaretli contalı boru: su jeti doğrulanmadı (uyarı); IP65 + standart boru: hata
+  const f4 = passOf(run('lightpipe-ip67', lvl('IP65')));
+  const f4b = passOf(run('lightpipe', lvl('IP65')));
+  check('v220 ışık borusu 4: IP65 + yalnız IP67 contalı boru uyarı (IEC 60529: 7 su jetini kapsamaz, çift kod yok); IP65 + standart boru hata',
+    f4.length === 1 && f4[0].level === 'warn' && /jet/.test(f4[0].text) && f4b.length === 1 && f4b[0].level === 'error', J({ a: f4.map(show), b: f4b.map(show) }));
+
+  // 5) IEC 60529 kapsama (panel.js ipCovers)
+  const cv = (p, l) => (typeof pm.ipCovers === 'function' ? pm.ipCovers(p, l)?.ok : undefined);
+  check('v220 ışık borusu 5: ipCovers: 67 → IP67 evet, IP65/IP66 hayır; 68 → IP67 evet; 66 → IP65 evet, IP67 hayır; çift kod [66, 67] → üçü de evet; 54 → IP65 hayır; sınıfsız → hayır',
+    cv(67, 'IP67') === true && cv(67, 'IP65') === false && cv(67, 'IP66') === false && cv(68, 'IP67') === true && cv(66, 'IP65') === true &&
+    cv(66, 'IP67') === false && ['IP65', 'IP66', 'IP67'].every((l) => cv([66, 67], l) === true) && cv(54, 'IP65') === false && cv(null, 'IP65') === false,
+    J([cv(67, 'IP67'), cv(67, 'IP65'), cv(68, 'IP67'), cv(66, 'IP65'), cv([66, 67], 'IP65'), cv(null, 'IP65')]));
+
+  // 6) IP durumu: geometrik kontroller ile fiziksel IP testi ayrı (kontrol listesi cevap satırı ve ipStatus)
+  const clOf = (L) => buildChecklist({ review: { findings: L.findings, ...summarize(L.findings), phase: 'pre' }, phase: 'built', design: L.design, mount: null,
+    materialLabel: petg.label, hasResult: false });
+  const ipAns = (L) => clOf(L).items.find((i) => i.kind === 'answer' && i.id === 'ip');
+  const a1 = ipAns(L1);
+  const a2 = ipAns(L2);
+  const ipSt = (L) => (typeof ckl.ipStatus === 'function' ? ckl.ipStatus(L.design, L.findings) : null);
+  const [s0, s1, s2] = [ipSt(L0), ipSt(L1), ipSt(L2)];
+  // Taban (borusuz) tasarımın IP bulguları (sentetik kartta conta aralığı vb.) iki tasarımda da aynen durur: fark yalnız geçiş
+  const ipOpen0 = L0.findings.filter((x) => x.cat === 'ip' && ['error', 'warn'].includes(x.level)).map((x) => x.rule);
+  check('v220 ışık borusu 6: IP durumu iki ayrı satırda: geometrik kontroller (IP bulguları) ve fiziksel IP testi (IEC 60529, yapılmadı); contasız boru tabana bir hata ekler, contalı boru eklemez; IP\'siz tasarımda satır yok',
+    !!s0 && a1?.level === 'error' && /IP67/.test(a1.title) && /geometrik/i.test(a1.title) && /IEC 60529/.test(a1.text) && /yapılmadı/.test(a1.text) &&
+    a2?.level === s0.level && a2.title === `IP67: ${s0.geoText}` && /yapılmadı/.test(a2.text) && !ipAns(L3) &&
+    s1?.errors === s0.errors + 1 && s1.warns === s0.warns && s1.test === 'not-done' && s2?.errors === s0.errors && s2.warns === s0.warns && s2.test === 'not-done' &&
+    (s0.errors || s0.warns ? /geometrik kontrollerde/.test(s0.geoText) : s0.geoText === 'geometrik kontroller geçti') && ckl.ipStatus(L3.design, L3.findings) === null,
+    J({ ipOpen0, a1, a2, s0, s1, s2 }));
+  const u6 = (fs) => (typeof ckl.ipStatus === 'function' ? ckl.ipStatus({ sealing: { label: 'IP67' } }, fs) : null);
+  const g6 = u6([{ rule: 'IP-PANEL-PASS', cat: 'ip', level: 'ok' }, { rule: 'FDM-WARP', cat: 'fdm', level: 'warn' },
+    { rule: 'IP-PORT-SEAL', cat: 'ip', level: 'error', waived: { reason: 'test' } }]);
+  const e6 = u6([{ rule: 'IP-PANEL-PASS', cat: 'ip', level: 'error' }, { rule: 'IP-CLAMP-PITCH', cat: 'ip', level: 'warn' }]);
+  check('v220 ışık borusu 6b: ipStatus birim: IP dışı uyarı, muaf hata ve "ok" bulgu sayılmaz ("geometrik kontroller geçti"); açık IP hatası ve uyarısı sayılır',
+    g6?.level === 'ok' && g6.geoText === 'geometrik kontroller geçti' && g6.test === 'not-done' &&
+    e6?.level === 'error' && e6.errors === 1 && e6.warns === 1 && e6.geoText === 'geometrik kontrollerde 1 hata, 1 uyarı', J({ g6, e6 }));
+
+  // 7) Katalog ve kütüphane: kural kaynaklı, contalı tip veri sayfası değerleriyle
+  const t7 = libraryTypes(panelLib, 'panel').find((t) => t.id === 'lightpipe-ip67');
+  const z7 = t7?.sizes ? Object.values(t7.sizes)[0] : null;
+  const src7 = (RULES['IP-PANEL-PASS']?.source || []).map((s) => `${s.title} ${s.url}`).join(' | ');
+  check('v220 ışık borusu 7: IP-PANEL-PASS (hata, ip) kaynaklı (IEC 60529, Bivar PLTR2, su jeti notu); contalı tip ip 67, delik 3,3, panel 1,19–2,36, pul Ø7, standart boylar',
+    RULES['IP-PANEL-PASS']?.level === 'error' && RULES['IP-PANEL-PASS'].cat === 'ip' && /IEC 60529/.test(src7) && /bivar\.com/i.test(src7) && /se\.com/.test(src7) &&
+    t7?.kind === 'lightpipe' && t7.ip === 67 && z7?.hole === 3.3 && z7.panelMin === 1.19 && z7.panelMax === 2.36 && z7.innerD === 7 &&
+    J(t7.lengths) === J(STD),
+    J({ t7, src7 }));
+
+  // 8) Kart kenarındaki LED (örnek kartta görülen): contalı borunun pul ve somunu (Ø7) duvara ya da kapak diline biner, boru
+  // yerleşmez. Yetmeyen mesafe kadar PCB–duvar boşluğu artırılırsa (kavite her yanda büyür, dil duvarla dışa kayar, LED yerinde
+  // kalır) sığar: bulgu bu değeri söyler ve önerir; boşluk kilitli değilse döngü kendisi uygular. Standart boruda dil sayılmaz
+  // (boru dilden geçer), yalnız duvar
+  const LEDe = { name: 'LED_0805_2012Metric', box: { min: [55, 0.2, 1.6], max: [57, 1.45, 2.4] } };
+  const defsE = [...partsDef.slice(0, 3), LEDe];
+  const anE = { ...analysis, parts: defsE.map((p, i) => ({ id: i, name: p.name, meshIdx: [i], box: p.box, isBoard: !!p.isBoard, edges: p.edges || [] })),
+    meshBoxes: defsE.map((p) => p.box) };
+  const runE = (type, seal, user) => runDesignLoop(anE, petg, { userParams: user }, opts({ sealing: seal, panelParts: [lp(type)] }));
+  const wallWarn = (L) => L.findings.filter((x) => x.rule === 'PNL-LIGHTPIPE' && x.level === 'warn' && /duvara çok yakın/.test(x.text));
+  const L8a = runE('lightpipe-ip67', lvl('IP67'), { pcbClearance: 2, topClearance: 12 });
+  const w8 = wallWarn(L8a);
+  const fx8 = w8[0]?.fix;
+  check('v220 ışık borusu 8a: kart kenarındaki LED, contalı boru, PCB–duvar boşluğu kilitli 2 mm: delik açılmaz; uyarı somunun bindiğini, LED\'in iç duvara uzaklığını, gereken uzaklığı ve PCB–duvar boşluğunu söyler; düzeltme pcbClearance (> 2, ölçülen < sınır); IP-PANEL-PASS yok',
+    w8.length === 1 && /somun/.test(w8[0].text) && fx8?.key === 'pcbClearance' && fx8.value > 2 && w8[0].text.includes(`${fmtMm(fx8.value)} mm`) &&
+    Number.isFinite(w8[0].measured) && Number.isFinite(w8[0].limit) && w8[0].measured < w8[0].limit && w8[0].op === '>=' &&
+    !lpItem(L8a)?.positions?.length && !passOf(L8a).length,
+    J({ w8: w8.map(show), m: w8[0]?.measured, l: w8[0]?.limit, n: lpItem(L8a)?.positions?.length }));
+  const L8b = runE('lightpipe-ip67', lvl('IP67'), { pcbClearance: fx8?.value ?? 2, topClearance: 12 });
+  const it8b = lpItem(L8b);
+  check('v220 ışık borusu 8b: önerilen PCB–duvar boşluğuyla (kilitli) contalı boru yerleşir: somun duvara ve dile binmez, IP-PANEL-PASS "ok", açık hata yok',
+    it8b?.positions?.length === 1 && !wallWarn(L8b).length && passOf(L8b)[0]?.level === 'ok' && !errs(L8b).length &&
+    !L8b.findings.some((x) => x.rule === 'PNL-LIGHTPIPE' && x.level === 'error'),
+    J({ n: it8b?.positions?.length, f: passOf(L8b).map(show), errs: errs(L8b), lp: L8b.findings.filter((x) => x.rule === 'PNL-LIGHTPIPE').map(show) }));
+  const L8c = runE('lightpipe-ip67', lvl('IP67'), { topClearance: 12 });
+  const ch8 = (L8c.changes || []).filter((c) => c.key === 'pcbClearance' && c.rule === 'PNL-LIGHTPIPE');
+  check('v220 ışık borusu 8c: PCB–duvar boşluğu kilitli değilse döngü onu kendisi artırır (otomatik düzeltme PNL-LIGHTPIPE, neden ölçüsüyle) ve contalı boru yerleşir',
+    ch8.length >= 1 && Number.isFinite(ch8[0].measured) && Number.isFinite(ch8[0].limit) && lpItem(L8c)?.positions?.length === 1 && passOf(L8c)[0]?.level === 'ok',
+    J({ ch: (L8c.changes || []).map((c) => [c.rule, c.key, c.from, c.to, c.measured, c.limit]), n: lpItem(L8c)?.positions?.length, f: passOf(L8c).map(show),
+      rej: (L8c.rejected || []).map((c) => [c.rule, c.key, c.from, c.to, c.why, c.introduced]), lp: L8c.findings.filter((x) => x.rule === 'PNL-LIGHTPIPE').map(show),
+      pc: L8c.design.params.pcbClearance, stop: L8c.stop }));
+  const L8d = runE('lightpipe', null, { pcbClearance: 0.5, topClearance: 12 });
+  const w8d = wallWarn(L8d);
+  const L8e = runE('lightpipe', null, { pcbClearance: w8d[0]?.fix?.value ?? 0.5, topClearance: 12 });
+  check('v220 ışık borusu 8d: iç mekân, standart boru, kenardaki LED, boşluk 0,5 mm: uyarı ve pcbClearance düzeltmesi (yalnız duvar: boru dilden geçer, contalı borudan küçük değer); önerilen boşlukla boru yerleşir',
+    w8d.length === 1 && w8d[0].fix?.key === 'pcbClearance' && w8d[0].fix.value > 0.5 && w8d[0].fix.value < (fx8?.value ?? 0) - 2 &&
+    lpItem(L8e)?.positions?.length === 1 && !wallWarn(L8e).length,
+    J({ w8d: w8d.map(show), n: lpItem(L8e)?.positions?.length }));
+}
+
+// ---------- V2.20 teknik resim: hücre kaydırma, devam paftası, çerçeve ve antet taşması ----------
+// İnceleme bulgusu (IP67 gövde paftası): PANEL DELİKLERİ'nin son sütunu sağ çerçeveden taşıyor, notlar antede biniyordu.
+// Yazı kutusu PDF'teki yazıyla ölçülür (DejaVu Sans ilerleme genişlikleri, textwidth.js; jsPDF kerning uygulamaz); dikeyde
+// taban çizgisinin 0,928 em üstü ve 0,236 em altı. Antet <g class="title-block"> içindedir.
+{
+  const J = (v) => JSON.stringify(v);
+  const dw = await import('../js/drawing.js').catch(() => ({}));
+  const tw = await import('../js/textwidth.js').catch(() => ({}));
+  const petg = await rulesFor('fdm/petg');
+  const lvl = (id) => sealing.levels.find((l) => l.id === id);
+  // Görünüşler tasarımın dış kutusundan (cad-worker kameraları, drawing.js VIEW_UV): balon ve ölçüler gerçek yerinde durur
+  const UV = { top: (p) => [p[0], -p[1]], bottom: (p) => [p[0], p[1]], front: (p) => [p[0], -p[2]], back: (p) => [-p[0], -p[2]],
+    right: (p) => [p[1], -p[2]], left: (p) => [-p[1], -p[2]], iso: (p) => [(p[0] + p[1]) / Math.SQRT2, -(-p[0] + p[1] + 2 * p[2]) / Math.sqrt(6)] };
+  const boxView = (key, mn, mx) => {
+    const q = [];
+    for (const x of [mn[0], mx[0]]) for (const y of [mn[1], mx[1]]) for (const z of [mn[2], mx[2]]) q.push(UV[key]([x, y, z]));
+    const [u0, u1, v0, v1] = [Math.min(...q.map((p) => p[0])), Math.max(...q.map((p) => p[0])), Math.min(...q.map((p) => p[1])), Math.max(...q.map((p) => p[1]))];
+    return { visible: [`M${u0} ${v0}L${u1} ${v0}L${u1} ${v1}L${u0} ${v1}Z`], hidden: [] };
+  };
+  const viewsOf = (d) => {
+    const g = d.geometry;
+    const fL = d.mount?.footprint?.L ?? g.outer.L;
+    const fW = d.mount?.footprint?.W ?? g.outer.W;
+    const bmn = [g.center[0] - fL / 2, g.center[1] - fW / 2, g.z0];
+    const bmx = [g.center[0] + fL / 2, g.center[1] + fW / 2, g.cavTop];
+    const lmn = [g.center[0] - g.outer.L / 2, g.center[1] - g.outer.W / 2, g.cavTop - 3];
+    const lmx = [g.center[0] + g.outer.L / 2, g.center[1] + g.outer.W / 2, g.zTop];
+    const v = (keys, mn, mx) => Object.fromEntries(keys.map((k) => [k, boxView(k, mn, mx)]));
+    return { base: v(['top', 'front', 'right', 'back', 'left'], bmn, bmx), lid: v(['top', 'front', 'bottom'], lmn, lmx),
+      assembly: { iso: boxView('iso', bmn, [bmx[0], bmx[1], g.zTop + 20]) } };
+  };
+  const LEDc = { name: 'LED_0805_2012Metric', box: { min: [55, 30, 1.6], max: [57, 31.25, 2.4] } };
+  const defs = [...partsDef.slice(0, 3), LEDc];
+  const an = { ...analysis, parts: defs.map((p, i) => ({ id: i, name: p.name, meshIdx: [i], box: p.box, isBoard: !!p.isBoard, edges: p.edges || [] })),
+    meshBoxes: defs.map((p) => p.box) };
+  const pp = (uid, type, size, face) => ({ uid, type, size, face, u: null, v: null });
+  const crowded = [pp('g1', 'gland', 'M20', '-X'), pp('g2', 'gland', 'M16', '+X'), pp('g3', 'gland', 'M12', '+Y'), pp('v1', 'vent-m12', null, '+Y'),
+    pp('r1', 'sma-bh-ip67', null, '-Y'), pp('lp', 'lightpipe-ip67', null, null)];
+  const L67 = runDesignLoop(an, petg, { userParams: { pcbClearance: 4, topClearance: 12 } }, opts({ sealing: lvl('IP67'), panelParts: crowded }));
+  const Lin = runDesignLoop(an, petg, { userParams: { pcbClearance: 4, topClearance: 12 } }, opts({ panelParts: [pp('lp', 'lightpipe', null, null)] }));
+  const LONG = 'IKRA-TEST kontrol kartı muhafazası, sahada IP67 kullanım için, sürüm 2 (uzun proje adı)';
+  const info = (ip, project = 'kart') => ({ project, material: 'PETG', process: 'FDM', lidMaterial: null, lidProcess: null, ip, date: '2026-12-10', version: 'test' });
+  const sheetsOf = (L, inf) => {
+    try { return dw.buildSheets({ views: viewsOf(L.design), design: L.design, rules: petg, lidRules: null, explode: 20, preferred: [], review: null, info: inf }); } catch (e) { return String(e?.stack || e); }
+  };
+  const sh67 = sheetsOf(L67, info('IP67', LONG));
+  const shIn = sheetsOf(Lin, info('Yok'));
+  const unesc = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+  const textsOf = (svg) => [...String(svg).matchAll(/<text x="([-\d.]+)" y="([-\d.]+)" font-family="[^"]*" font-size="([\d.]+)" font-weight="(\w+)" text-anchor="(\w+)"(?: transform="rotate\(([-\d.]+)(?: ([-\d.]+) ([-\d.]+))?\)")?>([^<]*)<\/text>/g)]
+    .map((m) => ({ x: +m[1], y: +m[2], size: +m[3], bold: m[4] === 'bold', anchor: m[5], rot: m[6] ? +m[6] : 0,
+      cx: m[7] !== undefined ? +m[7] : +m[1], cy: m[8] !== undefined ? +m[8] : +m[2], str: unesc(m[9]) }));
+  // Yazı kutusu: yatayda ilerleme genişliği (çapaya göre), dikeyde çıkıntı/iniş; -90° döndürülmüş ölçü yazısı (döndürme merkezi
+  // cx, cy çevresinde) dikeydir
+  const boxOf = (t) => {
+    const w = typeof tw.textWidth === 'function' ? tw.textWidth(t.str, t.size, t.bold) : NaN;
+    const ax = t.anchor === 'middle' ? -w / 2 : t.anchor === 'end' ? -w : 0;
+    const up = 0.928 * t.size;
+    const dn = 0.236 * t.size;
+    if (t.rot === -90) {
+      const a0 = t.x - t.cx + ax; // yazı başının döndürme merkezinden uzaklığı (yazı yönünde)
+      const dy = t.y - t.cy;
+      return { x0: t.cx + dy - up, x1: t.cx + dy + dn, y0: t.cy - (a0 + w), y1: t.cy - a0, t };
+    }
+    return { x0: t.x + ax, x1: t.x + ax + w, y0: t.y - up, y1: t.y + dn, t };
+  };
+  const tbSplit = (svg) => {
+    const s = String(svg);
+    const k = s.indexOf('<g class="title-block">');
+    return k < 0 ? { body: s, tb: '' } : { body: s.slice(0, k) + s.slice(s.indexOf('</g>', k) + 4), tb: s.slice(k, s.indexOf('</g>', k) + 4) };
+  };
+  const TB = { x0: 167, y0: 169, x1: 287, y1: 200 }; // antet ve üstündeki açıklama satırı
+  const hit = (a, b, e = 0.05) => a.x0 < b.x1 - e && a.x1 > b.x0 + e && a.y0 < b.y1 - e && a.y1 > b.y0 + e;
+  const audit = (sheets) => {
+    const bad = [];
+    if (!Array.isArray(sheets)) return [`pafta yok: ${String(sheets).slice(0, 300)}`];
+    for (const sh of sheets) {
+      const { body, tb } = tbSplit(sh.svg);
+      const bodyB = textsOf(body).map(boxOf);
+      const tbB = textsOf(tb).map(boxOf);
+      if (!tb) bad.push(`${sh.title}: antet grubu yok`);
+      // Çerçeve sınırında SVG koordinatının 3 basamağa yuvarlanması kadar (0,001 mm) pay
+      for (const b of [...bodyB, ...tbB]) {
+        if (!(b.x0 >= 10 - 1e-3 && b.x1 <= 287 + 1e-3 && b.y0 >= 10 - 1e-3 && b.y1 <= 200 + 1e-3)) bad.push(`${sh.title}: çerçeve dışı "${b.t.str.slice(0, 40)}" [${b.x0.toFixed(1)}–${b.x1.toFixed(1)}, ${b.y0.toFixed(1)}–${b.y1.toFixed(1)}]`);
+      }
+      for (const b of bodyB) if (hit(b, TB)) bad.push(`${sh.title}: antede biniyor "${b.t.str.slice(0, 40)}" (y ${b.y0.toFixed(1)}–${b.y1.toFixed(1)})`);
+      // Sağ sütun ve antet (devam paftasında bütün pafta): yazılar birbirine binmez
+      const cont = /devam/.test(sh.title);
+      const pool = [...bodyB.filter((b) => cont || b.x0 >= 192), ...tbB];
+      for (let i = 0; i < pool.length; i++) {
+        for (let j = i + 1; j < pool.length; j++) {
+          if (hit(pool[i], pool[j], 0.1)) bad.push(`${sh.title}: yazılar biniyor "${pool[i].t.str.slice(0, 30)}" / "${pool[j].t.str.slice(0, 30)}"`);
+        }
+      }
+    }
+    return bad;
+  };
+  const squash = (s) => String(s ?? '').replace(/\s+/g, '');
+  const plainOf = (sheets) => (Array.isArray(sheets) ? sheets.map((sh) => textsOf(sh.svg).map((t) => t.str).join(' ')).join(' ') : '');
+  const pafta = (sheets) => (Array.isArray(sheets) ? sheets.map((sh) => {
+    const tbt = textsOf(tbSplit(sh.svg).tb).map((t) => t.str);
+    const k = tbt.indexOf('PAFTA');
+    return k >= 0 ? tbt[k + 1] : tbt.find((s) => /^\d+ \/ \d+$/.test(s));
+  }) : []);
+
+  const a67 = audit(sh67);
+  check('v220 çizim 1: IP67 kalabalık tasarım: paftalardaki her yazı çerçevenin içinde, antede (ve açıklama satırına) binmiyor, sağ sütunda ve antette yazılar birbirine binmiyor; uzun proje adı antet hücresine sığdırılır',
+    Array.isArray(sh67) && !a67.length, J({ n: a67.length, a: a67.slice(0, 12), titles: Array.isArray(sh67) ? sh67.map((s) => s.title) : sh67 }));
+  const d67 = L67.design;
+  const wallItems = (d67.panel?.items || []).filter((it) => ['-X', '+X', '-Y', '+Y'].includes(it.face) && Number.isFinite(it.x));
+  const pl67 = squash(plainOf(sh67));
+  const miss = [
+    ...wallItems.map((it) => it.title).filter((t) => !pl67.includes(squash(t))),
+    ...(dw.sealNote?.(d67) ? [dw.sealNote(d67)] : ['sealNote yok']).filter((t) => !pl67.includes(squash(t))),
+    ...(d67.bom || []).filter((t) => !pl67.includes(squash(t))),
+  ];
+  check('v220 çizim 2: IP67: panel delikleri (her duvar elemanı), conta notu (kanal ve O-ring ölçüleri) ve bağlantı elemanları listesinin her satırı paftalarda eksiksiz (kısaltılmadan; sığmayan devam paftasına geçer)',
+    wallItems.length >= 4 && !miss.length, J({ walls: wallItems.map((it) => it.title), miss: miss.map((m) => m.slice(0, 80)) }));
+  const t67 = Array.isArray(sh67) ? sh67.map((s) => s.title) : [];
+  const pf67 = pafta(sh67);
+  const contOk = t67.every((t, i) => !/devam/.test(t) || (i > 0 && (t.startsWith(t67[i - 1].replace(/ \(devam.*$/, '')))));
+  check('v220 çizim 3: pafta numarası her paftada sıra / toplam (devam paftaları dahil); devam paftası ait olduğu paftanın hemen ardından ve onun adıyla ("Gövde (devam)")',
+    t67.length >= 3 && pf67.every((v, i) => v === `${i + 1} / ${t67.length}`) && contOk && t67[0] === 'Gövde',
+    J({ t67, pf67 }));
+  const aIn = audit(shIn);
+  const tIn = Array.isArray(shIn) ? shIn.map((s) => s.title) : [];
+  check('v220 çizim 4: iç mekân sade tasarım: paftalar bugünkü gibi (Gövde, Kapak, Montaj; devam paftası yok) ve yazı taşması yok',
+    J(tIn) === J(['Gövde', 'Kapak', 'Montaj']) && !aIn.length, J({ tIn, a: aIn.slice(0, 8) }));
+  // Tablo yerleşimi: uzun hücre sütun genişliğinde satırlara bölünür (hiçbir satır sütundan taşmaz, metin kaybolmaz)
+  const cols5 = [{ label: 'No', w: 8 }, { label: 'Duvar', w: 10 }, { label: 'Parça', w: 29 }];
+  const rows5 = [['E1', '−X', 'M20×1,5 kablo rakoru · iç lamba Ø25×1,6'], ['E2', '+Y', 'PinSocket_1x10_D8-SCL_çok_uzun_parça_adı_ve_ek']];
+  const lay5 = typeof dw.layoutTable === 'function' ? dw.layoutTable(cols5, rows5, 47) : null;
+  const cellOk = !!lay5 && lay5.cells.every((row, r) => row.every((lines, c) => lines.every((l) => tw.textWidth(l, 2.1) <= lay5.widths[c] - 1.6 + 1e-6) &&
+    squash(lines.join('')) === squash(rows5[r][c])));
+  check('v220 çizim 5: layoutTable: uzun hücre (boşluksuz parça adı dahil) sütun genişliğine sığan satırlara bölünür, metin eksiksiz; satır yüksekliği satır sayısıyla büyür',
+    cellOk && lay5.heights[1] > lay5.heights[0] - 1e-9 && lay5.heights.every((h, r) => h >= 4.2 + (Math.max(...lay5.cells[r].map((l) => l.length)) - 1) * 2.6 - 1e-9),
+    J(lay5 && { w: lay5.widths, c: lay5.cells, h: lay5.heights }));
+  // 6: IP durumu (madde 1): çizimde tamamlanmış kutunun fiziksel IP testi ayrı bir not (montaj paftasında, bir kez); tasarımın
+  // geometrik IP sonucu inceleme bulgularından (açık hata ve uyarı sayısı) ayrıca yazılır; iç mekânda not yok
+  const PHYS = 'Fiziksel IP testi yapılmadı';
+  const where67 = Array.isArray(sh67) ? sh67.filter((sh) => textsOf(sh.svg).map((t) => t.str).join(' ').replace(/\s+/g, ' ').includes(PHYS)).map((sh) => sh.title) : [];
+  const cnt67 = (plainOf(sh67).replace(/\s+/g, ' ').match(new RegExp(PHYS, 'g')) || []).length;
+  const fds6 = [{ rule: 'IP-PANEL-PASS', level: 'error', cat: 'ip' }, { rule: 'IP-VENT-X', level: 'warn', cat: 'ip' }, { rule: 'IP-GASKET-X', level: 'warn', cat: 'ip', waived: { reason: 'r' } },
+    { rule: 'PNL-LIGHTPIPE', level: 'warn', cat: 'panel' }];
+  const n6a = dw.ipTestNote?.(d67, fds6) || '';
+  const n6b = dw.ipTestNote?.(d67, []) || '';
+  const n6c = dw.ipTestNote?.(d67, null) || '';
+  check('v220 çizim 6: IP67 paftalarında "Fiziksel IP testi yapılmadı … IEC 60529" notu bir kez, montaj paftasında; iç mekânda yok; ipTestNote geometrik sonucu ayrı yazar (1 hata, 1 uyarı / geçti; muaf ve IP dışı bulgu sayılmaz; bulgu yoksa yalnız test notu)',
+    cnt67 === 1 && /^Montaj/.test(where67[0] || '') && !plainOf(shIn).includes('Fiziksel IP') &&
+    n6a.includes('IP67 geometrik kontrolleri (tasarım): 1 hata, 1 uyarı') && n6a.includes(PHYS) && n6a.includes('IEC 60529') &&
+    n6b.includes('geometrik kontrolleri (tasarım): geçti') && !n6c.includes('geometrik') && n6c.includes(PHYS),
+    J({ cnt67, where67, n6a, n6b, n6c }));
+  // 7: kaydırma uç durumları: tek harf bile sığmayan genişlikte döngü biter (her harf ayrı satır); uzun ad okunur yerden (alt çizgi,
+  // tire) bölünür
+  const w7a = tw.wrapToWidth?.('ab', 0.1, 2.1);
+  const w7b = tw.wrapToWidth?.('PinSocket_1x10_D8-SCL', (tw.textWidth?.('PinSocket_1x10_D8', 2.1) ?? 0) + 0.01, 2.1);
+  check('v220 çizim 7: wrapToWidth: dar genişlikte biter (["a","b"]); "PinSocket_1x10_D8-SCL" alt çizgiden bölünür (["PinSocket_1x10_","D8-SCL"])',
+    J(w7a) === J(['a', 'b']) && J(w7b) === J(['PinSocket_1x10_', 'D8-SCL']), J({ w7a, w7b }));
+  // 8: PDF'te çapa kayması (görsel PDF kontrolünde bulundu): svg2pdf orta ve son çapayı tarayıcının yazı tipiyle ölçüyor (DejaVu
+  // Sans yüklü değilse yedek yazı tipi), PDF'e DejaVu ile yazıyor; uzun yazı sağa kayıp çerçeveden taşıyordu (antet açıklaması
+  // ≈10 mm). Çapa çizimde PDF genişliğiyle hesaplanır: her yazı "start"; açıklama satırı tam çerçevede (287) biter, ölçü yazısı
+  // (döndürülmüş dahil) ve balon etiketi ortada kalır
+  const all8 = Array.isArray(sh67) ? sh67.flatMap((sh) => textsOf(sh.svg)) : [];
+  const nonStart8 = all8.filter((t) => t.anchor !== 'start').length;
+  const cap8 = Array.isArray(sh67) ? textsOf(tbSplit(sh67[0].svg).tb).find((t) => /koordinatlar/.test(t.str)) : null;
+  const capEnd8 = cap8 ? boxOf(cap8).x1 : NaN;
+  const rot8 = all8.filter((t) => t.rot === -90);
+  check('v220 çizim 8: her yazı text-anchor="start" (çapa PDF yazı genişliğiyle hesaplanmış); antet açıklaması 287 mm\'de biter; döndürülmüş ölçü yazısının merkezi döndürme noktasında',
+    all8.length > 50 && nonStart8 === 0 && Math.abs(capEnd8 - 287) < 0.01 && rot8.length > 0 &&
+    rot8.every((t) => { const b = boxOf(t); return Math.abs((b.y0 + b.y1) / 2 - t.cy) < 0.01; }),
+    J({ n: all8.length, nonStart8, capEnd8, rot: rot8.length }));
+  // 9: tablo başlığı sözcük ortasından bölünmez (görsel PDF kontrolünde bulundu: montaj paftasında "Adet" → "Ade" / "t"): sütun en
+  // az en uzun başlık sözcüğü (kalın) ve hücre payı kadar; fark en çok payı olan sütundan alınır, toplam genişlik değişmez
+  const cols9 = [{ label: 'Poz', w: 7 }, { label: 'Adet', w: 7 }, { label: 'Tanım', w: 36 }, { label: 'Standart / ölçü', w: 26 }, { label: 'Malzeme', w: 17 }];
+  const lay9 = typeof dw.layoutTable === 'function' ? dw.layoutTable(cols9, [['1', '12', 'Gövde', 'ISO 7045 M3×12', 'PETG']], 92) : null;
+  const asm9 = Array.isArray(sh67) ? sh67.find((s) => s.title === 'Montaj') : null;
+  check('v220 çizim 9: layoutTable: tek sözcüklü başlık tek satır ("Adet" bölünmez), çok sözcüklü başlık eksiksiz; sütun toplamı 92 mm; IP67 montaj paftasında "Adet" tek yazı',
+    !!lay9 && lay9.head.every((l, i) => l.join(' ') === cols9[i].label && (cols9[i].label.includes(' ') || l.length === 1)) &&
+    Math.abs(lay9.widths.reduce((a, b) => a + b, 0) - 92) < 1e-6 && !!asm9 && textsOf(asm9.svg).some((t) => t.str === 'Adet'),
+    J({ head: lay9?.head, w: lay9?.widths?.map((v) => +v.toFixed(2)) }));
+
+  // 10) Dil–ağız tolerans zinciri (V2.20 madde 3) tolerans notunda: kenar başına en az / anma / en çok ve çalışma aralığı
+  const tol10 = (sheets) => (Array.isArray(sheets) ? sheets.filter((sh) => /^(Gövde|Kapak)$/.test(sh.title)).map((sh) => squash(plainOf([sh]))) : []);
+  const z67 = L67.design.tolerance?.stack?.worst;
+  const zIn = Lin.design.tolerance?.stack?.worst;
+  const minus = (s) => String(s).replace(/−/g, '-');
+  const want10 = (z) => (z ? minus(squash(`en az ${fmtMm(z.min)} / anma ${fmtMm(z.nom)} / en çok ${fmtMm(z.max)} mm`)) : '\u0000');
+  check('v220 çizim 10: gövde ve kapak paftalarının tolerans notu dil–ağız boşluğunu kenar başına en az / anma / en çok yazar (IP67 ve iç mekân)',
+    tol10(sh67).length === 2 && tol10(sh67).every((s) => minus(s).includes(want10(z67))) &&
+    tol10(shIn).length === 2 && tol10(shIn).every((s) => minus(s).includes(want10(zIn))),
+    J({ z67, zIn, s: tol10(sh67).map((s) => s.slice(0, 400)) }));
+}
+
+// ---------- V2.20 madde 3: tolerans zinciri, çalışma sıcaklığı aralığı, dış ölçü ve montaj deliği kilitleri ----------
+// İnceleme bulgusu: kapak dili boşluğu tek bir anma değerdi; gövde ve kapak toleransları ayrı yığılmıyor, farklı malzemede ısıl
+// genleşme sabit ΔT = 40 K ile alınıyordu. Kurulum ölçüleri (dış ölçü, kulaklar dahil; montaj delikleri) tasarım girdisi değildi:
+// iç mekân (89 × 45, 4 kulak) ile IP67 (94,2 × 128, 2 kulak) tasarımının uyumsuzluğu görünmüyordu.
+// Model: ölçüler ISO 1 referans sıcaklığında (20 °C); en kötü durum (aritmetik) ve RSS (istatistiksel) yığma; aynı malzemede boy
+// payının dörtte biri ilişkisiz (lidGap ile aynı varsayım, V); delik konumu ASME Y14.5 Ek B sabit bağlantı elemanı: (H − F)/2
+// Blok istisnada da sonuç yazar (eski kodda olmayan alanlar sayfayı durdurmaz)
+try {
+  const J = (v) => JSON.stringify(v);
+  const petg = await rulesFor('fdm/petg');
+  const al = await rulesFor('cnc/al6061');
+  const pc = await rulesFor('cnc/pc');
+  const pom = await rulesFor('cnc/pom');
+  const oringMod = await import('../js/oring.js').catch(() => ({}));
+  const lvl = (id) => sealing.levels.find((l) => l.id === id);
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const near = (a, b, e = 0.006) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= e;
+  const dOf = (rules, o = {}, an = analysis) => computeDesign(an, rules, baseParams(an, rules), opts(o));
+  const stackOf = (d) => d?.tolerance?.stack || null;
+  const fitF = (d) => (d.checks || []).filter((c) => c.rule === 'LID-FIT-STACK');
+  // Modelin beklediği değerler (eksen başına, kenar başına mm): tasarımın kendi toleransından ve son geometrisinden
+  const expectAxis = (ax, tb, tl, share, dAlpha, lo, hi) => {
+    const Tb = tb.general + (share * tb.per_100mm * ax.mouth) / 100;
+    const Tl = tl.general + (share * tl.per_100mm * ax.lip) / 100;
+    const c0 = ax.mouth - ax.lip;
+    const cLo = c0 + dAlpha * ax.mouth * (lo - 20);
+    const cHi = c0 + dAlpha * ax.mouth * (hi - 20);
+    const cMin = Math.min(cLo, cHi);
+    const cMax = Math.max(cLo, cHi);
+    return { Tb, Tl, nom: c0 / 2, min: (cMin - Tb - Tl) / 2, max: (cMax + Tb + Tl) / 2, rss: (cMin - Math.hypot(Tb, Tl)) / 2, nomWorst: cMin / 2 };
+  };
+  const levelOf = (ax) => (ax.nomWorst < 0 ? 'error' : ax.rss < 0 ? 'warn' : ax.min < 0 ? 'info' : 'ok');
+
+  // 1–2) Aynı malzeme (PETG)
+  const d1 = dOf(petg);
+  const s1 = stackOf(d1);
+  const tP = fitsMod.toleranceOf(petg, null);
+  const e1 = (s1?.axes || []).map((ax) => [ax, expectAxis(ax, tP, tP, 0.25, 0, -20, 60)]);
+  const f1 = fitF(d1);
+  const w1 = s1?.worst;
+  check('v220 tolerans 1: aynı malzeme (PETG): dil–ağız zinciri son geometriden iki eksende (ağız = kavite, dil = ağız − 2 × boşluk); kenar başına anma = model boşluğu; en az / en çok = anma ∓ (gövde + kapak toleransı) / 2, boy payının dörtte biri (aynı malzeme); RSS ayrı; aralık girilmezse −20…60 °C',
+    s1?.axes?.length === 2 && near(s1.axes[0].mouth, d1.cavity.L) && near(s1.axes[1].mouth, d1.cavity.W) &&
+    e1.every(([ax, e]) => near(ax.nom, d1.params.fit) && near(ax.lip, ax.mouth - 2 * d1.params.fit) && near(ax.tolBody, e.Tb) && near(ax.tolLid, e.Tl) &&
+      near(ax.min, e.min) && near(ax.max, e.max) && near(ax.rss, e.rss)) &&
+    J(d1.tolerance.tempRange) === J({ ref: 20, lo: -20, hi: 60, given: { lo: false, hi: false } }),
+    J({ s: s1, cav: [d1.cavity.L, d1.cavity.W], fit: d1.params.fit, e: e1.map(([, e]) => e), r: d1.tolerance.tempRange }));
+  check('v220 tolerans 2: LID-FIT-STACK en kötü eksende tek bulgu: düzey modelden (sıcaklık ucunda anma < 0 hata, RSS < 0 uyarı, yalnız en kötü durum < 0 bilgi, değilse tamam); metin en az / anma / en çok ve iki toleransı yazar; negatif en azda "sıkışma riski"; ölçülen = en az, sınır 0',
+    f1.length === 1 && !!w1 && f1[0].level === levelOf(w1) && /en az/.test(f1[0].text) && /anma/.test(f1[0].text) && /en çok/.test(f1[0].text) &&
+    f1[0].text.includes(`±${fmtMm(w1.tolBody)}`) && (w1.min < 0) === /sıkışma riski/.test(f1[0].text) && near(f1[0].measured, w1.min) && f1[0].limit === 0 && f1[0].op === '>=',
+    J({ f: f1.map((c) => [c.level, c.text, c.measured, c.limit, c.op]), w: w1 }));
+
+  // 3) Farklı malzeme: CNC 6061 Al gövde + CNC PC kapak (PC sıcakta daha çok genleşir)
+  const tA = fitsMod.toleranceOf(al, null);
+  const tC = fitsMod.toleranceOf(pc, null);
+  const dA = (o = {}) => dOf(al, { lidRules: pc, ...o });
+  const d3 = dA();
+  const s3 = stackOf(d3);
+  const dAlpha3 = (al.cte_um_mk - pc.cte_um_mk) * 1e-6;
+  const e3 = (s3?.axes || []).map((ax) => [ax, expectAxis(ax, tA, tC, 1, dAlpha3, -20, 60)]);
+  const f3 = fitF(d3);
+  const w3 = s3?.worst;
+  const w3L = stackOf(dA({ fits: { lid: 'loose', screw: 'normal' } }))?.worst;
+  const fx3 = f3[0]?.fix;
+  check('v220 tolerans 3: farklı malzeme (CNC 6061 Al gövde + CNC PC kapak): toleranslar ayrı ve bağımsız (boy payı tam), ısıl genleşme farkı aralığın uçlarında (20 °C\'ye göre; PC kapak 60 °C\'de ağzı kapatır); düzey modelden ve risk (uyarı ya da hata); "Bol geçme" önerisi yalnız bol geçme RSS\'te boşluk bırakıyorsa',
+    s3?.axes?.length === 2 && e3.every(([ax, e]) => near(ax.tolBody, e.Tb) && near(ax.tolLid, e.Tl) && near(ax.min, e.min) && near(ax.max, e.max) && near(ax.rss, e.rss) && near(ax.nomWorst, e.nomWorst)) &&
+    !!w3 && f3.length === 1 && f3[0].level === levelOf(w3) && ['warn', 'error'].includes(f3[0].level) && w3.tWorst === 60 &&
+    (fx3 ? fx3.key === 'fitLid' && fx3.value === 'loose' && !!w3L && w3L.rss >= 0 && w3L.nomWorst >= 0 : !(w3L && w3L.rss >= 0 && w3L.nomWorst >= 0)),
+    J({ w3, f: f3.map((c) => [c.level, c.text, c.fix]), w3L }));
+
+  // 4) Isıl genleşme payı (model boşluğu) çalışma aralığından
+  const fitL3 = d3.tolerance.fitL;
+  const avg3 = (fitsMod.lidGap(tA, 'normal', fitL3) + fitsMod.lidGap(tC, 'normal', fitL3)) / 2;
+  const oldFit = Math.round((avg3 + (Math.abs(al.cte_um_mk - pc.cte_um_mk) * 1e-6 * fitL3 * 40) / 2) * 100) / 100;
+  const hotFit = Math.round((avg3 + (Math.abs(al.cte_um_mk - pc.cte_um_mk) * 1e-6 * fitL3 * 65) / 2) * 100) / 100;
+  const d4h = dA({ tempMax: 85 });
+  const d4c = dA({ tempMin: -40 });
+  // POM gövde (α 120) + Al kapak (α 23,6): soğukta gövde ağzı dilin üstüne kapanır
+  const tPm = fitsMod.toleranceOf(pom, null);
+  const dP = (o = {}) => dOf(pom, { lidRules: al, ...o });
+  const d4p = dP();
+  const d4pc = dP({ tempMin: -40 });
+  const d4ph = dP({ tempMax: 85 });
+  const fitLp = d4p.tolerance.fitL;
+  const avgP = (fitsMod.lidGap(tPm, 'normal', fitLp) + fitsMod.lidGap(tA, 'normal', fitLp)) / 2;
+  const coldFit = Math.round((avgP + ((pom.cte_um_mk - al.cte_um_mk) * 1e-6 * fitLp * 60) / 2) * 100) / 100;
+  const baseP = Math.round((avgP + ((pom.cte_um_mk - al.cte_um_mk) * 1e-6 * fitLp * 40) / 2) * 100) / 100;
+  check('v220 tolerans 4: ısıl genleşme payı çalışma aralığından: girilmezse −20…60 °C (eski ΔT = 40 K ile birebir); PC kapakta yalnız sıcak uç kapatır (85 °C → 65 K; −40 °C payı değiştirmez); POM gövde + Al kapakta yalnız soğuk uç kapatır (−40 °C → 60 K; 85 °C değiştirmez), en kötü sıcaklık −40 °C',
+    d3.params.fit === oldFit && d4h.params.fit === hotFit && d4c.params.fit === oldFit &&
+    d4p.params.fit === baseP && d4pc.params.fit === coldFit && d4ph.params.fit === baseP && stackOf(d4pc)?.worst?.tWorst === -40,
+    J({ al: [d3.params.fit, oldFit, d4h.params.fit, hotFit, d4c.params.fit], pom: [d4p.params.fit, baseP, d4pc.params.fit, coldFit, d4ph.params.fit], tw: stackOf(d4pc)?.worst?.tWorst }));
+
+  // 5) Aralık tasarımda ve LID-MIXED metninde
+  const d5 = dA({ tempMin: -40, tempMax: 85 });
+  const mx5 = (d5.checks || []).find((c) => c.rule === 'LID-MIXED');
+  check('v220 tolerans 5: çalışma aralığı tasarımda (ref 20, en düşük −40, en yüksek 85, ikisi de girildi); LID-MIXED genleşme payını aralıkla yazar ("−40…85 °C"), "ΔT 40 K" yazmaz; ters aralıkta (en düşük > en yüksek) en düşük en yükseğe eşitlenir',
+    J(d5.tolerance.tempRange) === J({ ref: 20, lo: -40, hi: 85, given: { lo: true, hi: true } }) && /−40…85 °C/.test(mx5?.text || '') && !/ΔT 40 K/.test(mx5?.text || '') &&
+    dA({ tempMin: 90, tempMax: 85 }).tolerance.tempRange?.lo === 85,
+    J({ r: d5.tolerance.tempRange, t: mx5?.text }));
+
+  // 6) Sıkı geçme
+  const f6 = fitF(dOf(petg, { fits: { lid: 'press', screw: 'normal' } }));
+  check('v220 tolerans 6: sıkı geçmede zincir sıkılığı yazar (bilgi), "sıkışma riski" demez',
+    f6.length === 1 && f6[0].level === 'info' && /sıkılık/.test(f6[0].text) && !/sıkışma riski/.test(f6[0].text), J(f6.map((c) => [c.level, c.text])));
+
+  // 7) O-ring malzemesi en düşük sıcaklığa da bakar
+  const mats = orings?.materials || [];
+  const o60 = oringMod.selectOringMaterial?.({ outdoor: true, tempMax: null, tempMin: -60, materials: mats });
+  const o50 = oringMod.selectOringMaterial?.({ outdoor: true, tempMax: null, tempMin: -50, materials: mats });
+  const o85 = oringMod.selectOringMaterial?.({ outdoor: true, tempMax: 300, materials: mats });
+  const om7 = (dOf(petg, { sealing: lvl('IP67'), tempMin: -60 }).checks || []).filter((c) => c.rule === 'IP-ORING-MAT');
+  check('v220 tolerans 7: O-ring malzemesi en düşük çalışma sıcaklığına da bakar: −50 °C EPDM; −60 °C tablodaki hiçbir malzemeye uymaz, en soğuğa dayanıklı (EPDM, −57 °C) yazılır, uyarı "en düşük çalışma sıcaklığı −60 °C"; yalnız üst sınır aşılınca eskisi gibi en sıcağa dayanıklı (VMQ)',
+    o50?.id === 'epdm' && o50.fits === true && o60?.fits === false && o60.reason === 'temp' && o60.id === 'epdm' && o85?.id === 'vmq' && o85.fits === false &&
+    om7.some((c) => c.level === 'warn' && /en düşük çalışma sıcaklığı −60 °C/i.test(c.text)),
+    J({ o50: o50 && [o50.id, o50.fits], o60: o60 && [o60.id, o60.fits, o60.reason], o85: o85 && [o85.id, o85.fits], om7: om7.map((c) => [c.level, c.text]) }));
+
+  // 8) Katalog
+  check('v220 tolerans 8: katalogda LID-FIT-STACK (kapak), REQ-ENVELOPE ve REQ-MOUNT-HOLES (montaj, hata) kaynaklı: ISO 1 referans sıcaklığı, tolerans yığma (en kötü durum, RSS), ASME Y14.5 Ek B',
+    RULES['LID-FIT-STACK']?.cat === 'kapak' && RULES['REQ-ENVELOPE']?.cat === 'montaj' && RULES['REQ-ENVELOPE'].level === 'error' &&
+    RULES['REQ-MOUNT-HOLES']?.cat === 'montaj' && RULES['REQ-MOUNT-HOLES'].level === 'error' &&
+    RULES['LID-FIT-STACK'].source.some((s) => /ISO 1:/.test(s.title)) && RULES['LID-FIT-STACK'].source.some((s) => /tolerance (analysis|stack)/i.test(s.title)) &&
+    RULES['REQ-MOUNT-HOLES'].source.some((s) => /Y14\.5/.test(s.title)),
+    J(['LID-FIT-STACK', 'REQ-ENVELOPE', 'REQ-MOUNT-HOLES'].map((k) => (RULES[k] ? [RULES[k].cat, RULES[k].level, RULES[k].source.map((s) => s.title)] : null))));
+
+  // ---- Dış ölçü (zarf) ----
+  const EARS4 = { type: 'ears', size: 'M4', count: 4, axis: 'auto', hole: 'round' };
+  const dE = dOf(petg, { mount: EARS4 });
+  const env = dE.envelope;
+  const sumOf = (e) => (e?.parts || []).reduce((a, p) => a + p.mm, 0);
+  const fpE = dE.mount.footprint;
+  check('v220 zarf 1: dış ölçü (kulaklar dahil) tasarımda: uzunluk ve genişlik kulaklı taban izi, yükseklik gövde + kapak; katkıların toplamı ölçüye eşit (kart, PCB–duvar boşluğu, içeri alınan anten, et, kulaklar); kilit yoksa locked false',
+    !!env && near(env.L.value, fpE.L, 0.011) && near(env.W.value, fpE.W, 0.011) && near(env.H.value, dE.outer.H, 0.011) &&
+    ['L', 'W', 'H'].every((k) => near(sumOf(env[k]), env[k].value, 0.011)) &&
+    env.L.parts.some((p) => /^Kart/.test(p.what)) && env.L.parts.some((p) => /^Et kalınlığı/.test(p.what)) && env.L.parts.some((p) => /Module_PCB_Antenna/.test(p.what)) &&
+    [env.L, env.W].some((e) => e.parts.some((p) => /^Montaj kulakları/.test(p.what))) && env.H.parts.some((p) => /^Kapak/.test(p.what)) && env.locked === false,
+    J({ env, fpE, H: dE.outer.H }));
+  const lim2 = { L: Math.floor(env?.L?.value ?? 0) - 5, W: null, H: Math.ceil(env?.H?.value ?? 0) + 1 };
+  const re2 = (dOf(petg, { mount: EARS4, envelope: lim2 }).checks || []).filter((c) => c.rule === 'REQ-ENVELOPE');
+  const er2 = re2.filter((c) => c.level === 'error');
+  check('v220 zarf 2: kilitli dış ölçü aşılınca REQ-ENVELOPE hata: hangi ölçü (uzunluk), ne kadar (fark metinde), hangi geometri (katkılar: kart, kulaklar); sınır içindeki yükseklikte hata yok; ölçülen, sınır, "<="',
+    er2.length === 1 && /^Uzunluk/.test(er2[0].text) && er2[0].text.includes(`${fmtMm(r2(env.L.value - lim2.L))} mm fazla`) && /Kart/.test(er2[0].text) &&
+    /Montaj kulakları|kulak/i.test(er2[0].text) && near(er2[0].measured, env.L.value, 0.011) && er2[0].limit === lim2.L && er2[0].op === '<=',
+    J(re2.map((c) => [c.level, c.text, c.measured, c.limit, c.op])));
+  const re3 = (dOf(petg, { mount: EARS4, envelope: { L: Math.ceil(env?.L?.value ?? 0), W: Math.ceil(env?.W?.value ?? 0), H: Math.ceil(env?.H?.value ?? 0) } }).checks || []).filter((c) => c.rule === 'REQ-ENVELOPE');
+  check('v220 zarf 3: sınırlar içinde tek "tamam" bulgusu; kilit yoksa REQ-ENVELOPE bulgusu yok',
+    re3.length === 1 && re3[0].level === 'ok' && !(dE.checks || []).some((c) => c.rule === 'REQ-ENVELOPE'), J(re3.map((c) => [c.level, c.text])));
+
+  // Döngü: otomatik düzeltme kilitli dış ölçüyü sınırın üstüne büyütecekse uygulanmaz (kenardaki LED + contalı ışık borusu,
+  // PNL-LIGHTPIPE PCB–duvar boşluğunu artırmak ister)
+  const LEDe = { name: 'LED_0805_2012Metric', box: { min: [55, 0.2, 1.6], max: [57, 1.45, 2.4] } };
+  const defsE = [...partsDef.slice(0, 3), LEDe];
+  const anE = { ...analysis, parts: defsE.map((p, i) => ({ id: i, name: p.name, meshIdx: [i], box: p.box, isBoard: !!p.isBoard, edges: p.edges || [] })), meshBoxes: defsE.map((p) => p.box) };
+  const lpp = { uid: 'lp1', type: 'lightpipe-ip67', size: null, face: null, u: null, v: null };
+  const oE = (o = {}) => opts({ sealing: lvl('IP67'), panelParts: [lpp], ...o });
+  const L40 = runDesignLoop(anE, petg, { userParams: { topClearance: 12 } }, oE());
+  const ch40 = (L40.changes || []).find((c) => c.key === 'pcbClearance');
+  const d40 = computeDesign(anE, petg, { ...baseParams(anE, petg), topClearance: 12 }, oE());
+  const L41 = runDesignLoop(anE, petg, { userParams: { topClearance: 12 } }, oE({ envelope: { L: d40.envelope?.L?.value, W: d40.envelope?.W?.value, H: null } }));
+  const rj = (L41.rejected || []).find((c) => c.key === 'pcbClearance' && c.why === 'envelope');
+  check('v220 zarf 4: döngünün otomatik düzeltmesi kilitli dış ölçüyü sınırın üstüne büyütecekse uygulanmaz: ret nedeni "envelope" ve hangi ölçü, sınır, fazlalık, büyüme; PCB–duvar boşluğu değişmez',
+    !!ch40 && !!rj && ['L', 'W'].includes(rj.envelope?.dim) && rj.envelope.over > 0 && near(rj.envelope.limit, d40.envelope[rj.envelope.dim].value, 1e-6) && rj.envelope.grow > 0 &&
+    L41.params.pcbClearance === d40.params.pcbClearance && !(L41.changes || []).some((c) => c.key === 'pcbClearance'),
+    J({ ch40: ch40 && [ch40.from, ch40.to], rj, p: L41.params.pcbClearance, rej: (L41.rejected || []).map((c) => [c.rule, c.key, c.from, c.to, c.why, c.envelope]) }));
+  check('v220 zarf 5: anında tasarım karşılaştırması kilitli dış ölçü aşımını hatadan hemen sonra sayar (aynı hata sayısında az aşan önce)',
+    instantCmp({ errors: 1, over: 1, warns: 5, cost: 9, infos: 9, order: 2 }, { errors: 1, over: 3, warns: 0, cost: 0, infos: 0, order: 1 }) < 0 &&
+    instantCmp({ errors: 0, over: 9, warns: 0, cost: 0, infos: 0, order: 1 }, { errors: 1, over: 0, warns: 0, cost: 0, infos: 0, order: 2 }) < 0, '');
+  // DFM rapor paftası: kilitli dış ölçü yüzünden reddedilen düzeltmenin nedeni okunur (ham "envelope" değil): ölçü, sınır, fazlalık
+  const dw3 = await import('../js/drawing.js').catch(() => ({}));
+  const fpv6 = { visible: ['M0 0L60 0L60 30L0 30Z'], hidden: [] };
+  const views6 = { base: { top: fpv6, front: fpv6, right: fpv6, back: fpv6, left: fpv6 }, lid: { top: fpv6, front: fpv6, bottom: fpv6 }, assembly: { iso: fpv6 } };
+  const rv6 = { phase: 'pre', status: 'ready', counts: { error: 0, warn: 0, info: 0, ok: 0, waived: 0 }, findings: [], post: [], stop: 'fixpoint',
+    iterations: 1, changes: [], rejected: rj ? [rj] : [] };
+  const info6 = { project: 'kart', material: 'PETG', process: 'FDM', lidMaterial: null, lidProcess: null, ip: 'IP67', date: '2026-12-10', version: 'test' };
+  let rep6 = '';
+  try {
+    const sh6 = dw3.buildSheets({ views: views6, design: L41.design, rules: petg, lidRules: null, explode: 20, preferred: [], review: rv6, info: info6 });
+    rep6 = sh6.filter((s) => s.kind === 'report').map((s) => [...String(s.svg).matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join(' ')).join(' ');
+  } catch (e) { rep6 = `hata: ${e?.message || e}`; }
+  const sq6 = rep6.replace(/\s+/g, '');
+  const e6 = rj?.envelope;
+  check('v220 zarf 6: DFM rapor paftası kilitli dış ölçü yüzünden reddedilen düzeltmenin nedenini yazar ("kilitli dış ölçüyü aşardı", ölçü, olacağı değer, sınır, fazlalık); ham "envelope" yazmaz',
+    !!e6 && /REDDEDİLEN DÜZELTMELER/.test(rep6) && sq6.includes('kilitlidışölçüyüaşardı') && !/uygulanmadı:\s*envelope/.test(rep6) &&
+    sq6.includes(`${fmtMm(e6.value)}mmolurdu`.replace(/\s+/g, '')) && sq6.includes(`sınır${fmtMm(e6.limit)}mm`.replace(/\s+/g, '')) &&
+    sq6.includes(`${fmtMm(e6.over)}mmfazla`.replace(/\s+/g, '')),
+    J({ e6, rep: rep6.slice(rep6.indexOf('REDDEDİLEN'), rep6.indexOf('REDDEDİLEN') + 400) }));
+  // Uygulamanın verdiği kayıt (sözleşme C, design-ui.js reviewExport): neden önceden Türkçeye çevrilmiştir; ayrıntı zarf nesnesinden okunur
+  const rj7 = rj && rj.envelope ? { rule: rj.rule, key: rj.key, from: rj.from, to: rj.to, why: 'kilitli dış ölçüyü aşardı', introduced: rj.introduced || [],
+    envelope: { dim: e6.dim, label: e6.label, value: e6.value, limit: e6.limit, over: e6.over, grow: e6.grow, cause: (e6.cause || []).map((q) => ({ ...q })) } } : null;
+  let rep7 = '';
+  try {
+    const sh7 = dw3.buildSheets({ views: views6, design: L41.design, rules: petg, lidRules: null, explode: 20, preferred: [], review: { ...rv6, rejected: rj7 ? [rj7] : [] }, info: info6 });
+    rep7 = sh7.filter((s) => s.kind === 'report').map((s) => [...String(s.svg).matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join(' ')).join(' ');
+  } catch (e) { rep7 = `hata: ${e?.message || e}`; }
+  const sq7 = rep7.replace(/\s+/g, '');
+  check('v220 zarf 7: uygulamanın rapor kaydında (neden Türkçe metin) reddedilen düzeltmenin ayrıntısı da yazılır: ölçünün adı, olacağı değer, sınır, fazlalık ve büyüyen katkı',
+    !!rj7 && sq7.includes('kilitlidışölçüyüaşardı') && sq7.includes(`${e6.label}${fmtMm(e6.value)}mmolurdu`.replace(/\s+/g, '')) &&
+    sq7.includes(`sınır${fmtMm(e6.limit)}mm`.replace(/\s+/g, '')) && sq7.includes(`${fmtMm(e6.over)}mmfazla`.replace(/\s+/g, '')) && sq7.includes('büyüyen:') &&
+    (sq7.match(/kilitlidışölçüyüaşardı/g) || []).length === 1,
+    J({ rep: rep7.slice(rep7.indexOf('REDDEDİLEN'), rep7.indexOf('REDDEDİLEN') + 400) }));
+  // Son geçişteki tüm adaylar kilit yüzünden reddedildiyse durma nedeni bunu söyler ("tasarımı iyileştirmedi" değil)
+  const rjAll = L41.rejected || [];
+  let rep8 = '';
+  try {
+    const sh8 = dw3.buildSheets({ views: views6, design: L41.design, rules: petg, lidRules: null, explode: 20, preferred: [], review: { ...rv6, stop: L41.stop, rejected: rj7 ? [rj7] : [] }, info: info6 });
+    rep8 = sh8.filter((s) => s.kind === 'report').map((s) => [...String(s.svg).matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join(' ')).join(' ');
+  } catch (e) { rep8 = `hata: ${e?.message || e}`; }
+  check('v220 zarf 8: döngünün son geçişindeki tüm adaylar kilitli dış ölçü yüzünden reddedildiyse durma nedeni "envelope"; rapor "kalan düzeltmeler kilitli dış ölçüyü aşardı" yazar',
+    rjAll.length > 0 && rjAll.every((c) => c.why === 'envelope') && L41.stop === 'envelope' &&
+    rep8.replace(/\s+/g, '').includes('durmanedeni:kalandüzeltmelerkilitlidışölçüyüaşardı'),
+    J({ stop: L41.stop, why: rjAll.map((c) => c.why), loop: (rep8.match(/Döngü:[^·]*·[^·]*/) || [''])[0] }));
+
+  // ---- Montaj deliği koordinatları ----
+  const holesOf = (d) => (d.mount?.holes || []).filter((h) => h.kind === 'ear' || h.kind === 'floor').map((h) => ({ x: h.x, y: h.y }));
+  const H0 = holesOf(dE);
+  const shift = (hs, dx, dy) => hs.map((h) => ({ x: h.x + dx, y: h.y + dy }));
+  const rh = (o) => (dOf(petg, o).checks || []).filter((c) => c.rule === 'REQ-MOUNT-HOLES');
+  const allow0 = ((dE.mount.holes?.[0]?.d ?? 4) - 4) / 2;
+  const h1 = rh({ mount: EARS4, mountHoles: { holes: H0, size: 'M4' } });
+  const h2 = rh({ mount: EARS4, mountHoles: { holes: shift(H0, allow0 - 0.05, 0), size: 'M4' } });
+  const h3 = rh({ mount: EARS4, mountHoles: { holes: shift(H0, 1, 0), size: 'M4' } });
+  const h4 = rh({ mount: EARS4, mountHoles: { holes: H0.map((h, i) => (i === 0 ? { x: h.x + 2, y: h.y } : h)), size: 'M4' } });
+  const h5 = rh({ mount: { ...EARS4, count: 2 }, mountHoles: { holes: H0, size: 'M4' } });
+  const h6 = rh({ mount: { type: 'din' }, mountHoles: { holes: H0, size: 'M4' } });
+  const lv = (fs) => fs.map((c) => c.level).join(',');
+  check('v220 delik 1: kilitli montaj deliği koordinatları: aynı desen "tamam"; (H − F)/2 içinde kayma "tamam" (M4, delik Ø' + fmtMm(dE.mount.holes[0]?.d ?? 0) + '); desen aynı ama 1 mm kaymış uyarı (kart kutuda kayar); bir delik 2 mm farklı hata (sapma metinde); 4 kilitli / 2 tasarım hata (sayılar metinde); DIN rayında kurulum deliği yok hata; kilit yoksa bulgu yok',
+    H0.length === 4 && allow0 > 0.05 && lv(h1) === 'ok' && lv(h2) === 'ok' && lv(h3) === 'warn' && /1 mm/.test(h3[0]?.text || '') &&
+    lv(h4) === 'error' && /2 mm/.test(h4[0]?.text || '') && lv(h5) === 'error' && /4/.test(h5[0]?.text || '') && /2/.test(h5[0]?.text || '') &&
+    lv(h6) === 'error' && !(dE.checks || []).some((c) => c.rule === 'REQ-MOUNT-HOLES'),
+    J({ allow0, h: [h1, h2, h3, h4, h5, h6].map((fs) => fs.map((c) => [c.level, c.text])) }));
+  const dS = dOf(petg, { mount: { ...EARS4, hole: 'slot' } });
+  const axS = dS.mount.holes[0]?.slotAxis;
+  const HS = holesOf(dS);
+  const hS = rh({ mount: { ...EARS4, hole: 'slot' }, mountHoles: { holes: shift(HS, axS === 0 ? 1.2 : 0, axS === 1 ? 1.2 : 0), size: 'M4' } });
+  const hSx = rh({ mount: { ...EARS4, hole: 'slot' }, mountHoles: { holes: HS.map((h, i) => (i === 0 ? { x: h.x + (axS === 0 ? 0 : 1.2), y: h.y + (axS === 1 ? 0 : 1.2) } : h)), size: 'M4' } });
+  check('v220 delik 2: uzun delikte uzun eksende ± 1,5 mm ek pay (1,2 mm kayma "tamam"), dik eksende pay yok (1,2 mm tek delik hata)',
+    (axS === 0 || axS === 1) && lv(hS) === 'ok' && lv(hSx) === 'error', J({ axS, hS: hS.map((c) => [c.level, c.text]), hSx: hSx.map((c) => [c.level, c.text]) }));
+
+  // ---- Senaryo: iç mekân (4 kulak) ölçüleri ve delikleri kilitlenip IP67'ye (2 kulak, köşe vidaları, rakorlar) geçilir ----
+  const pp = (uid, type, size, face) => ({ uid, type, size, face, u: null, v: null });
+  const crowd = [pp('g1', 'gland', 'M20', '-X'), pp('g2', 'gland', 'M16', '+X'), pp('v1', 'vent-m12', null, '+Y')];
+  const Lin = runDesignLoop(analysis, petg, { userParams: {} }, opts({ mount: EARS4 }));
+  const envIn = Lin.design.envelope;
+  const holesIn = holesOf(Lin.design);
+  const o67 = (extra = {}) => opts({ sealing: lvl('IP67'), lidMode: 'corner', mount: { ...EARS4, count: 2 }, panelParts: crowd, ...extra });
+  const lock = { envelope: { L: envIn?.L?.value, W: envIn?.W?.value, H: envIn?.H?.value }, mountHoles: { holes: holesIn, size: 'M4' } };
+  const L67 = runDesignLoop(analysis, petg, { userParams: {} }, o67(lock));
+  const d67 = computeDesign(analysis, petg, baseParams(analysis, petg), o67(lock));
+  const reqE = L67.findings.filter((x) => x.rule === 'REQ-ENVELOPE' && x.level === 'error');
+  const reqH = L67.findings.filter((x) => x.rule === 'REQ-MOUNT-HOLES' && x.level === 'error');
+  check('v220 senaryo: iç mekân (4 kulak) dış ölçüsü ve delikleri kilitlenince IP67 (2 kulak, köşe vidaları, rakorlar) uyumsuzluğu açıkça gösterir: REQ-ENVELOPE hataları (ölçü, sınır, "fazla", katkılar), REQ-MOUNT-HOLES hatası (4 kilitli, 2 tasarımda); döngü kilitli ölçüyü sınırın ya da başlangıç değerinin (hangisi büyükse) üstüne büyütmez',
+    holesIn.length === 4 && reqE.length >= 1 && reqE.every((x) => /mm fazla/.test(x.text) && x.measured > x.limit && /Kart/.test(x.text)) &&
+    reqH.length === 1 && /4/.test(reqH[0].text) && /2/.test(reqH[0].text) &&
+    ['L', 'W', 'H'].every((k) => !(L67.design.envelope?.[k]?.value > Math.max(lock.envelope[k], d67.envelope?.[k]?.value ?? -Infinity) + 1e-6)),
+    J({ envIn: envIn && ['L', 'W', 'H'].map((k) => envIn[k].value), env67: L67.design.envelope && ['L', 'W', 'H'].map((k) => L67.design.envelope[k].value),
+      reqE: reqE.map((x) => x.text), reqH: reqH.map((x) => x.text), ch: (L67.changes || []).map((c) => [c.key, c.from, c.to]), rej: (L67.rejected || []).map((c) => [c.key, c.why]) }));
+} catch (e) {
+  check('v220 madde 3: test bloğu istisnasız çalışır', false, String(e?.stack || e));
 }
 
 // ---------- Sonuç ----------

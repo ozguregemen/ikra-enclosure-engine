@@ -15,7 +15,8 @@
  *    üye geri alınır (tabu, 'no-effect').
  * Bitiş: converged (açık hata/uyarıda uygulanmamış düzeltme yok) | needs-user (açık hata/uyarının düzeltmesi
  *   kilitli, yalnızca öneri, sayısal değil, sınır üstü ya da daha önce reddedilmiş) | stalled (son geçişte tüm
- *   otomatik adaylar reddedildi ve açık bulgu kaldı) | oscillation | max-iter.
+ *   otomatik adaylar reddedildi ve açık bulgu kaldı) | envelope (V2.20: stalled gibi, ama son geçişin tüm retleri
+ *   kilitli dış ölçüyü aşacağı için) | oscillation | max-iter.
  * Rastgelelik ve saat yoktur: aynı girdi aynı sonucu verir. Döngü tasarım nesnesini değiştirmez; dönen sonuç
  * önbellekten derin kopyadır.
  *
@@ -136,6 +137,28 @@ function changeText(c) {
   return `${PARAM_LABEL[c.key] || c.key} ${f(c.from)} → ${f(c.to)} mm (${title}).`;
 }
 
+/**
+ * Kilitli dış ölçü (V2.20, REQ-ENVELOPE): düzeltme, kilitli bir ölçüyü sınırın ya da şimdiki değerinin (hangisi büyükse)
+ * üstüne büyütüyorsa ilk aşan ölçü: { dim, value (yeni), limit, over (yeni − sınır), grow (yeni − şimdiki), cause: büyüyen
+ * katkılar [{ what, mm }] }. Kilit kullanıcı kararıdır: puanı düşürse de böyle bir düzeltme uygulanmaz.
+ */
+export function envelopeBreach(curD, nextD) {
+  const ne = nextD?.envelope;
+  if (!ne?.locked) return null;
+  const ce = curD?.envelope;
+  for (const dim of ['L', 'W', 'H']) {
+    const n = ne[dim];
+    if (!n || !Number.isFinite(n.limit)) continue;
+    const c = Number.isFinite(ce?.[dim]?.value) ? ce[dim].value : -Infinity;
+    if (!(n.value > Math.max(n.limit, c) + 0.005)) continue;
+    const was = new Map((ce?.[dim]?.parts || []).map((q) => [q.what, q.mm]));
+    const cause = (n.parts || []).map((q) => ({ what: q.what, mm: r2(q.mm - (was.get(q.what) ?? 0)) })).filter((q) => q.mm > 0.005);
+    return { dim, label: n.label, value: n.value, limit: n.limit, over: r2(n.value - n.limit), grow: Number.isFinite(c) ? r2(n.value - c) : null, cause };
+  }
+  return null;
+}
+const cloneEnv = (e) => (e ? { ...e, cause: (e.cause || []).map((q) => ({ ...q })) } : e);
+
 /** Adayın kendi bulgusu yeni değerlendirmede iyileşti mi: aynı kural + odak parçada bulgu yok ya da daha hafif seviyede */
 function findingImproved(c, ev) {
   const fd = c.finding;
@@ -179,8 +202,12 @@ function optionsKey(o) {
     // Kenar payı ve senaryo kullanımı (V2.11): kavite o kenarda uzar; usageAll bütün portların varsayılan kullanımını değiştirir
     sideRoom: o.sideRoom && Object.keys(o.sideRoom).length ? o.sideRoom : null,
     usageAll: o.usageAll ?? null,
-    // O-ring malzemesi en yüksek çalışma sıcaklığına göre seçilir (oring.js)
+    // O-ring malzemesi en yüksek (V2.20: ve en düşük) çalışma sıcaklığına göre seçilir (oring.js); aralık ısıl genleşme payını belirler
     tempMax: o.tempMax ?? null,
+    tempMin: o.tempMin ?? null,
+    // Kurulum kilitleri (V2.20): dış ölçü sınırları ve montaj deliği koordinatları
+    envelope: o.envelope ?? null,
+    mountHoles: o.mountHoles ?? null,
     // Isı yükü (V2.11, IP-THERMAL): iç sıcaklık artışı
     heatW: o.heatW ?? null,
     // RF geçirgen kapak önerisi (V2.11, RF-METAL-BODY düzeltmesi)
@@ -219,7 +246,8 @@ function cloneResult(r) {
     locks: [...r.locks],
     findings: r.findings.map(cloneFinding),
     changes: r.changes.map((c) => ({ ...c, ...(Array.isArray(c.limit) ? { limit: [...c.limit] } : {}) })),
-    rejected: r.rejected.map((c) => ({ ...c, introduced: [...(c.introduced || [])], ...(Array.isArray(c.limit) ? { limit: [...c.limit] } : {}) })),
+    rejected: r.rejected.map((c) => ({ ...c, introduced: [...(c.introduced || [])], ...(Array.isArray(c.limit) ? { limit: [...c.limit] } : {}),
+      ...(c.envelope ? { envelope: cloneEnv(c.envelope) } : {}) })),
     counts: { ...r.counts },
   };
 }
@@ -228,8 +256,9 @@ function cloneResult(r) {
  * input = { userParams: { anahtar: değer } (yalnızca kullanıcının yazdıkları = kilitli), waivers: { bulguId: { reason, date } },
  *           maxIter: 8, compute?: (analysis, rules, params, options) => design (test için; varsayılan computeDesign) }
  * Dönüş (LoopResult) = { design, params, findings, changes: [{ iter, rule, title, key, from, to, level, text }],
- *   rejected: [{ iter, rule, key, from, to, why: 'no-gain'|'oscillation'|'no-effect', introduced: [yeni hata/uyarı kuralları] }],
- *   status: 'ready'|'advisories'|'blocked', stop: 'converged'|'max-iter'|'oscillation'|'stalled'|'needs-user',
+ *   rejected: [{ iter, rule, key, from, to, why: 'no-gain'|'oscillation'|'no-effect'|'envelope', introduced: [yeni hata/uyarı kuralları],
+ *     envelope?: (why 'envelope', V2.20) { dim, label, value, limit, over, grow, cause: [{ what, mm }] } }],
+ *   status: 'ready'|'advisories'|'blocked', stop: 'converged'|'max-iter'|'oscillation'|'stalled'|'envelope'|'needs-user',
  *   iterations (inceleme turu: ilk inceleme + kabul edilen her düzeltme geçişi), evaluations (computeDesign çağrısı), counts, locks }
  */
 export function runDesignLoop(analysis, rules, input = {}, options = {}) {
@@ -281,6 +310,7 @@ export function runDesignLoop(analysis, rules, input = {}, options = {}) {
     if (accepted >= maxIter || passes >= maxPasses) { stop = 'max-iter'; break; }
     passes++;
     const iter = accepted + 1;
+    const rej0 = rejected.length; // bu geçişin retleri: hepsi kilitli dış ölçü yüzündense durma nedeni 'envelope'
     const best = bestPerKey(cands);
     // Toplu geçiş: bağımlılık sırasıyla; aynı geçişte değişen bir anahtarın akış aşağısındakiler sonraki geçişe kalır
     const batch = [];
@@ -292,17 +322,21 @@ export function runDesignLoop(analysis, rules, input = {}, options = {}) {
       for (const d of DOWNSTREAM[k]) blocked.add(d);
     }
     // Reddedilen düzeltme: hangi yeni hata/uyarıyı doğurduğu kaydedilir (kural çatışmasını kullanıcıya göstermek için)
-    const reject = (c, ev, why) => {
+    const reject = (c, ev, why, envelope = null) => {
       if (tabu.has(c.tabuKey)) return;
       const ids = new Set(cur.findings.map((fd) => fd.id));
       const introduced = ev ? [...new Set(ev.findings.filter((fd) => !fd.waived && (fd.level === 'error' || fd.level === 'warn') && !ids.has(fd.id)).map((fd) => fd.rule))] : [];
-      rejected.push({ iter, rule: c.rule, key: c.key, from: c.from, to: c.to, why, introduced, ...triggerOf(c.finding) });
+      rejected.push({ iter, rule: c.rule, key: c.key, from: c.from, to: c.to, why, introduced, ...triggerOf(c.finding), ...(envelope ? { envelope: cloneEnv(envelope) } : {}) });
       tabu.add(c.tabuKey);
     };
     let acc = null;
     let osc = false;
     const tb = tryApply(batch);
+    // V2.20: kilitli dış ölçüyü aşan geçiş puanı düşürse de kabul edilmez; tek üyeliyse üye "envelope" nedeniyle reddedilir,
+    // çok üyeliyse üyeler aşağıda tek tek denenir
+    const tbBreach = tb.osc ? null : envelopeBreach(cur.design, tb.ev.design);
     if (tb.osc) { osc = true; if (batch.length === 1) reject(batch[0], null, 'oscillation'); }
+    else if (tbBreach) { if (batch.length === 1) reject(batch[0], tb.ev, 'envelope', tbBreach); }
     else if (tb.ev.score < cur.score) acc = { list: batch, ...tb };
     else if (batch.length === 1) reject(batch[0], tb.ev, 'no-gain');
     if (!acc) {
@@ -320,11 +354,17 @@ export function runDesignLoop(analysis, rules, input = {}, options = {}) {
           if (!t1.osc) n++;
         }
         if (t1.osc) { osc = true; reject(c, null, 'oscillation'); continue; }
+        const br = envelopeBreach(cur.design, t1.ev.design);
+        if (br) { reject(c, t1.ev, 'envelope', br); continue; }
         if (t1.ev.score < cur.score) { acc = { list: [c], ...t1 }; break; }
         reject(c, t1.ev, 'no-gain');
       }
     }
-    if (!acc) { lastFailed = { osc }; continue; }
+    if (!acc) {
+      const passRej = rejected.slice(rej0);
+      lastFailed = { osc, env: passRej.length > 0 && passRej.every((c) => c.why === 'envelope') };
+      continue;
+    }
     // Bedavacı ayıklama: kendi bulgusu iyileşmeyen üye çıkarıldığında puan bozulmuyorsa geri alınır
     if (acc.list.length > 1) {
       for (const c of [...acc.list].sort(bySeverity).reverse()) {
@@ -332,7 +372,7 @@ export function runDesignLoop(analysis, rules, input = {}, options = {}) {
         if (findingImproved(c, acc.ev)) continue;
         const without = acc.list.filter((x) => x !== c);
         const t = tryApply(without);
-        if (!t.osc && t.ev.score <= acc.ev.score) {
+        if (!t.osc && !envelopeBreach(cur.design, t.ev.design) && t.ev.score <= acc.ev.score) {
           rejected.push({ iter, rule: c.rule, key: c.key, from: c.from, to: c.to, why: 'no-effect', introduced: [], ...triggerOf(c.finding) });
           tabu.add(c.tabuKey);
           acc = { list: without, ...t };
@@ -358,7 +398,7 @@ export function runDesignLoop(analysis, rules, input = {}, options = {}) {
     const unapplied = open.filter((fd) => fd.fix);
     const isTabu = (fd) => AUTO_KEYS.includes(fd.fix.key) && typeof fd.fix.value === 'number' && tabu.has(tabuKeyOf(fd.rule, fd.fix.key, quant(fd.fix.value)));
     if (!unapplied.length) stop = 'converged';
-    else if (lastFailed && unapplied.some(isTabu)) stop = lastFailed.osc ? 'oscillation' : 'stalled';
+    else if (lastFailed && unapplied.some(isTabu)) stop = lastFailed.osc ? 'oscillation' : lastFailed.env ? 'envelope' : 'stalled';
     else stop = 'needs-user';
   }
 

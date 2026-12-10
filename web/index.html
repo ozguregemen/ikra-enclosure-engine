@@ -11,7 +11,7 @@
   <!-- Tema ve görünüm düzeyi ilk boyamadan önce uygulanır (açık/koyu ya da Temel/Gelişmiş arasında yanıp sönmesin) -->
   <script>try { var t = localStorage.getItem('ikra.theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); if (localStorage.getItem('ikra.uiMode') === 'advanced') document.documentElement.setAttribute('data-mode', 'advanced'); } catch (e) { /* depolama kapalı */ }</script>
   <!-- CSS adresi sürümlü (APP_VERSION, js/main.js): Pages dosyaları 10 dakika önbellekte tutar; yeni sayfa eski CSS'le açılmasın -->
-  <link rel="stylesheet" href="css/style.css?v=0.40.3">
+  <link rel="stylesheet" href="css/style.css?v=0.41.0">
   <script type="importmap">
     {
       "imports": {
@@ -241,6 +241,11 @@
                   <p class="field-msg" id="req-temp-msg"></p>
                 </div>
                 <div class="req-temp">
+                  <label class="field-label" for="req-tmin">En düşük çalışma sıcaklığı <span class="muted">(isteğe bağlı)</span></label>
+                  <div class="input-wrap short"><input type="text" id="req-tmin" inputmode="numeric" autocomplete="off" aria-describedby="req-tmin-msg" placeholder="ör. -20"><span class="unit">°C</span></div>
+                  <p class="field-msg" id="req-tmin-msg"></p>
+                </div>
+                <div class="req-temp">
                   <label class="field-label" for="req-heat">Isı yükü <span class="muted">(isteğe bağlı)</span></label>
                   <div class="input-wrap short"><input type="text" id="req-heat" inputmode="decimal" autocomplete="off" aria-describedby="req-heat-msg" placeholder="ör. 5"><span class="unit">W</span></div>
                   <p class="field-msg" id="req-heat-msg"></p>
@@ -284,6 +289,22 @@
                   </div>
                   <div class="tol-result" id="mount-info"></div>
                   <p class="muted small">Anında tasarım bu değerleri yalnızca bir uyarıyı gidermek için değiştirir.</p>
+                </div>
+                <!-- Kurulum sınırları (V2.20): en çok dış ölçü ve mevcut montaj deliği koordinatları; kilit kullanıcı kararıdır -->
+                <div class="install-lims" id="install-lims">
+                  <h4 class="sub-title" id="env-lim-lbl">Kurulum sınırları <span class="muted">(isteğe bağlı)</span></h4>
+                  <p class="muted small">Kurulum yerinin en çok dış ölçüsü: kulaklar, lastik ayak ve DIN klipsi dahil; dışa taşan rakor ve konnektörler hariç. Boş ölçü kilitsizdir; otomatik düzeltme kilitli ölçüyü sınırın üstüne büyütmez.</p>
+                  <div class="tol-grid" id="env-grid" role="group" aria-labelledby="env-lim-lbl"></div>
+                  <div class="btn-pair">
+                    <button type="button" class="btn sm" id="env-lock-now">Mevcut ölçüleri kilitle</button>
+                    <button type="button" class="btn sm" id="env-clear">Ölçü kilitlerini kaldır</button>
+                  </div>
+                  <h4 class="sub-title" id="holes-lock-lbl">Montaj deliği koordinatları</h4>
+                  <p class="muted small" id="holes-lock-desc"></p>
+                  <div class="btn-pair">
+                    <button type="button" class="btn sm" id="holes-lock">Delikleri kilitle</button>
+                    <button type="button" class="btn sm" id="holes-unlock">Delik kilidini kaldır</button>
+                  </div>
                 </div>
               </div>
             </section>

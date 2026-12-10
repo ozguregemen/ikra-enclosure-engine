@@ -56,7 +56,11 @@
           "types": [
             { "id": "lightpipe", "kind": "lightpipe", "code": "Işık borusu", "name": "Yuvarlak ışık borusu, kapaktan LED'e (akrilik/PC)", "short": "LED ışık borusu",
               "faces": ["auto"], "sizes": { "Ø3": { "d": 3, "hole": 3.1 }, "Ø5": { "d": 5, "hole": 5.1 } },
-              "note": "Kartta adında LED geçen her bileşenin üstüne kapakta delik açılır; boru boyu LED üstünden kapak yüzeyine hesaplanır." }
+              "note": "Kartta adında LED geçen her bileşenin üstüne kapakta delik açılır; boru boyu LED üstünden kapak yüzeyine hesaplanır. Çubuk kapağa sıkı geçer ve conta değildir: IP sınıfında contalı tip seçin." },
+            { "id": "lightpipe-ip67", "kind": "lightpipe", "code": "Işık borusu IP67", "name": "Contalı ışık borusu, Ø3,5 baş, M3 dişli gövde (PC; conta, pul ve naylon somunla; IP67)", "short": "LED ışık borusu, contalı IP67",
+              "ip": 67, "seal": "gasket", "material": "PC", "hardware": "conta, pul ve M3×0,5 naylon somun; somun 6–7 in-oz ≈ 0,04–0,05 N·m", "faces": ["auto"], "sizes": { "Ø3,5": { "d": 3, "hole": 3.3, "head": 3.5, "innerD": 7, "panelMin": 1.19, "panelMax": 2.36 } },
+              "lengths": [6.4, 8, 12.7, 16, 24, 25.4, 32, 38.1, 40, 48, 50.8, 56, 63.5, 64, 72, 76.2],
+              "note": "Bivar PLTR2 müşteri çiziminden (rev. F): panel deliği Ø3,30 +0,05/−0,03 mm, panel 1,19–2,36 mm; conta dışta başın altında, içte pul ve M3×0,5 naylon somun (Ø7, 6–7 in-oz; titreşimde diş kilitleyici). Boy baş altından uca standart boylardan, LED'e değmeyen en uzunu seçilir. Kapak 2,36 mm'den kalınsa somun tarafı lamba ile inceltilir. Veri sayfası IP67 der; su jeti (IPX5/IPX6) için ayrıca doğrulanmadı." }
           ]
         },
         {

@@ -30,7 +30,7 @@ import { ruleInfo } from './dfm/catalog.js';
 import { treatmentFor } from './treat.js';
 import { appearanceFor } from './appearance.js';
 import { ctrlCat, worstOf, DEFAULT_MATERIAL, stepStatus, PROCESS_CARDS, envCards, materialChoices, materialSummary, defaultMaterialId, summaryChips, instantButton, connectionGroups } from './steps.js';
-import { fixList, canShowFinding, buildChecklist } from './checklist.js';
+import { fixList, canShowFinding, buildChecklist, ipStatus } from './checklist.js';
 import { zipStore, safeStem } from './zip.js';
 import { sealRingOf } from './oring.js';
 import { panelTypeFor, USAGES, USAGE_LABEL, usageChoices, plugEnvelope, FACE_USAGES } from './ipport.js';
@@ -66,6 +66,25 @@ const parseInput = (s) => {
   return t === '' || !/^[-+]?\d*\.?\d+$/.test(t) ? NaN : Number(t);
 };
 const dims = (a, b, c) => `${f2(a)} × ${f2(b)} × ${f2(c)} mm`;
+/** Kurulum kilitleri (V2.20) proje dosyasından: dış ölçü sınırları (0 < mm ≤ 5000; hiçbiri yoksa null) */
+const normEnvelope = (e) => {
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return null;
+  const out = {};
+  for (const k of ['L', 'W', 'H']) {
+    const v = Number(e[k]);
+    out[k] = e[k] !== null && e[k] !== '' && Number.isFinite(v) && v > 0 && v <= 5000 ? Math.round(v * 100) / 100 : null;
+  }
+  return out.L === null && out.W === null && out.H === null ? null : out;
+};
+/** Montaj deliği kilidi: kart eksenlerinde 1–64 delik merkezi (mm) ve isteğe bağlı vida (M…); geçersizse null */
+const normMountHoles = (m) => {
+  if (!m || typeof m !== 'object' || !Array.isArray(m.holes)) return null;
+  const holes = m.holes.map((h) => ({ x: Number(h?.x), y: Number(h?.y) }))
+    .filter((h) => Number.isFinite(h.x) && Number.isFinite(h.y) && Math.abs(h.x) < 1e4 && Math.abs(h.y) < 1e4)
+    .map((h) => ({ x: Math.round(h.x * 100) / 100, y: Math.round(h.y * 100) / 100 }));
+  if (!holes.length || holes.length > 64 || holes.length !== m.holes.length) return null;
+  return { holes, size: /^M\d+(\.\d+)?$/.test(String(m.size || '')) ? m.size : null };
+};
 /** Proje dosyasındaki kenar payı (sideRoom): yalnız geçerli kenar ve pozitif mm, 0,1 mm'ye yuvarlanır */
 const roomOf = (o) => Object.fromEntries(Object.entries(o && typeof o === 'object' && !Array.isArray(o) ? o : {})
   .filter(([k, v]) => ['-X', '+X', '-Y', '+Y'].includes(k) && Number(v) > 0).map(([k, v]) => [k, Math.round(Number(v) * 10) / 10]));
@@ -123,7 +142,7 @@ const STATUS_LABEL = { ready: 'Hazır', advisories: 'Uyarılarla hazır', blocke
 const STATUS_ICON = { ready: 'ok', advisories: 'warn', blocked: 'error' };
 const STOP_SHORT = {
   converged: 'yakınsadı', 'needs-user': 'kullanıcı kararı gerekiyor', 'max-iter': 'tur sınırına ulaşıldı',
-  oscillation: 'salınım', stalled: 'ilerleme yok',
+  oscillation: 'salınım', stalled: 'ilerleme yok', envelope: 'kilitli dış ölçü',
 };
 const STOP_TEXT = {
   converged: 'Açık hata ve uyarıların hiçbirinde uygulanmamış düzeltme kalmadı; tasarım kuralların izin verdiği en iyi noktada.',
@@ -131,8 +150,12 @@ const STOP_TEXT = {
   'max-iter': 'Döngü en fazla 8 kabul edilen düzeltme turu (toplam 24 deneme) çalışır; kalan düzeltmeler gözden geçirilmelidir.',
   oscillation: 'Düzeltmeler birbirini geri aldığı için döngü durduruldu; ilgili parametrelerden biri kilitlenmelidir.',
   stalled: 'Denenen düzeltmeler bulguları azaltmadı ve geri alındı; kalan bulgular için kullanıcı kararı gerekir.',
+  envelope: 'Kalan düzeltmeler kilitli dış ölçüyü (kurulum yeri) aşacağı için uygulanmadı; kilidi gevşetmek ya da tasarımı başka yoldan değiştirmek kullanıcı kararıdır.',
 };
-const REJECT_WHY = { 'no-gain': 'bulguları azaltmadı', oscillation: 'salınıma yol açtı', 'no-effect': 'tasarımda etkisi olmadı' };
+const REJECT_WHY = { 'no-gain': 'bulguları azaltmadı', oscillation: 'salınıma yol açtı', 'no-effect': 'tasarımda etkisi olmadı', envelope: 'kilitli dış ölçüyü aşardı' };
+/** Kilitli dış ölçü reddi (V2.20, loop.js envelopeBreach): hangi ölçü, ne kadar, hangi katkı büyüdü */
+const envRejectText = (e) => (e ? `${e.label || e.dim} ${fx(e.value)} mm olurdu, kilitli sınır ${fx(e.limit)} mm (${fx(e.over)} mm fazla)` +
+  `${(e.cause || []).length ? `; büyüyen: ${e.cause.map((q) => `${q.what} +${fx(q.mm)} mm`).join(', ')}` : ''}` : '');
 // Bulgunun ve kenar işlemi satırının parçası (port kapağı bulguları part 'cover'; drawing.js PART_TR ile aynı adlar)
 export const PART_LABEL = { base: 'Gövde', lid: 'Kapak', clip: 'DIN klipsi', cover: 'Port kapağı', coverSeal: 'Port kapağı', coverFix: 'Port kapağı', all: 'Tüm muhafaza' };
 // Freze takım çapı (CNC): tasarım seçeneği toolDiameter (mm; null = kural dosyasındaki process_params.tool_diameter)
@@ -265,7 +288,9 @@ export function createDesignUI({ viewer, ui }) {
     locks: new Set(), // kullanıcının yazdığı (kilitli) anahtarlar: tasarım döngüsü bunları değiştirmez
     toolDiameter: null, // CNC freze takım çapı (mm); null: kural dosyasının değeri. Yazılınca "Kilitli" sayılır
     waivers: {}, // { bulguId: { reason, date, rule, title, text, measured, limit, op, unit } } — kullanıcı muafiyetleri (proje dosyasına yazılır)
-    req: { tempMax: null, heatW: null }, // gereksinimler: en yüksek çalışma sıcaklığı (°C), kartın ısı yükü (W; IP-THERMAL)
+    // gereksinimler: en yüksek ve (V2.20) en düşük çalışma sıcaklığı (°C), kartın ısı yükü (W; IP-THERMAL); kurulum kilitleri (V2.20):
+    // envelope { L, W, H } en çok dış ölçü (mm, null = kilitsiz), mountHoles { holes: [{ x, y }], size } kart eksenlerinde delik merkezleri
+    req: { tempMax: null, tempMin: null, heatW: null, envelope: null, mountHoles: null },
     loop: null, // son tasarım döngüsü sonucu (dfm/loop.js)
     post: null, // son inceleme bulguları (güncel katı model için)
     review: null, // birleşik inceleme (ön + son)
@@ -711,20 +736,61 @@ export function createDesignUI({ viewer, ui }) {
       msg.textContent = `${r.label} (≈ ${r.max_service_temp_c ?? '?'} °C) bu gereksinimi karşılıyor; sıcaklıkta sünme ve uzun süreli yaşlanma ayrıca doğrulanmalı.`;
     }
   }
+  /** En düşük çalışma sıcaklığı (V2.20): farklı malzemeden kapağın ısıl genleşme payı ve O-ring malzemesi aralıktan */
+  function renderTempMinReq() {
+    const input = $('#req-tmin');
+    const msg = $('#req-tmin-msg');
+    if (!input) return;
+    const tmin = state.req.tempMin;
+    if (document.activeElement !== input && input.getAttribute('aria-invalid') !== 'true') input.value = Number.isFinite(tmin) ? String(tmin) : '';
+    if (input.getAttribute('aria-invalid') === 'true') return;
+    const tr = state.design?.tolerance?.tempRange;
+    msg.className = 'field-msg';
+    msg.textContent = Number.isFinite(tmin) && tr
+      ? `Ölçüler 20 °C'de tanımlı (ISO 1); farklı malzemeden kapakta ısıl genleşme payı ve dil–ağız zinciri ${String(tr.lo).replace('-', '−')}…${String(tr.hi).replace('-', '−')} °C aralığından, O-ring malzemesi alt sınırına göre seçilir.`
+      : '';
+  }
+  /** Sıcaklık girişi: −60…400 °C, en düşük ≤ en yüksek; boş = girilmedi. Değer ya da hata metni döner */
+  function tempInput(raw, other, isMin) {
+    if (raw === '') return { v: null };
+    const v = parseInput(raw.replace(/[−–]/g, '-'));
+    if (!Number.isFinite(v) || v < -60 || v > 400) return { err: 'Sıcaklık −60 ile 400 °C arasında bir sayı olmalı; değer uygulanmadı.' };
+    const r = Math.round(v);
+    if (Number.isFinite(other) && (isMin ? r > other : r < other)) {
+      return { err: isMin ? `En düşük çalışma sıcaklığı en yüksekten (${other} °C) büyük olamaz; değer uygulanmadı.` : `En yüksek çalışma sıcaklığı en düşükten (${String(other).replace('-', '−')} °C) küçük olamaz; değer uygulanmadı.` };
+    }
+    return { v: r };
+  }
+  $('#req-tmin').addEventListener('change', (e) => {
+    const input = e.target;
+    const msg = $('#req-tmin-msg');
+    const t = tempInput(String(input.value).trim(), state.req.tempMax, true);
+    if (t.err) {
+      input.setAttribute('aria-invalid', 'true');
+      msg.className = 'field-msg error';
+      msg.textContent = t.err;
+      return;
+    }
+    input.setAttribute('aria-invalid', 'false');
+    state.req = { ...state.req, tempMin: t.v };
+    if (state.rules && state.analysis) refreshAutoParams();
+    state.actionLabel = 'Sıcaklık gereksinimi';
+    update();
+  });
   $('#req-temp').addEventListener('change', async (e) => {
     const input = e.target;
     const raw = String(input.value).trim();
     const msg = $('#req-temp-msg');
     if (raw === '') { input.setAttribute('aria-invalid', 'false'); state.req = { ...state.req, tempMax: null }; renderSelectors(); state.actionLabel = 'Sıcaklık gereksinimi'; update(); return; }
-    const v = parseInput(raw);
-    if (!Number.isFinite(v) || v < -60 || v > 400) {
+    const t = tempInput(raw, state.req.tempMin, false);
+    if (t.err) {
       input.setAttribute('aria-invalid', 'true');
       msg.className = 'field-msg error';
-      msg.textContent = 'Sıcaklık −60 ile 400 °C arasında bir sayı olmalı; değer uygulanmadı.';
+      msg.textContent = t.err;
       return;
     }
     input.setAttribute('aria-invalid', 'false');
-    state.req = { ...state.req, tempMax: Math.round(v) };
+    state.req = { ...state.req, tempMax: t.v };
     try { await ensureProcessRules(state.process); if (state.lidSel) await ensureProcessRules(state.lidSel.process); } catch { /* yalnızca işaretleme */ }
     renderSelectors();
     state.actionLabel = 'Sıcaklık gereksinimi';
@@ -864,6 +930,10 @@ export function createDesignUI({ viewer, ui }) {
     mating: state.mating || null,
     mateOverrides: state.mateOverrides,
     tempMax: state.req?.tempMax ?? null,
+    // V2.20: en düşük çalışma sıcaklığı; kurulum kilitleri (dış ölçü, montaj deliği koordinatları)
+    tempMin: state.req?.tempMin ?? null,
+    envelope: state.req?.envelope ?? null,
+    mountHoles: state.req?.mountHoles ?? null,
     heatW: state.req?.heatW ?? null,
     toolbox: { types: toolboxTypes(), inserts: insertTypes(), washers: washerTypes(), nuts: nutTypes(), standoffs: standoffTypes(), panel: panelTypes(), materials: state.fmaterials?.materials || [], model: state.fmaterials?.model || null },
     screwSpec: state.screwSpec,
@@ -1297,7 +1367,24 @@ export function createDesignUI({ viewer, ui }) {
       if (!t) return false;
       changePanel(() => {
         if (['lightpipe', 'foot'].includes(t.kind) && state.panelParts.some((x) => x.type === t.id)) return;
+        // Işık borusu türünden bağımsız tek (V2.20): başka türde boru varsa türü değişir
+        const lpOld = t.kind === 'lightpipe' ? state.panelParts.find((x) => panelTypes().find((y) => y.id === x.type)?.kind === 'lightpipe') : null;
+        if (lpOld) {
+          state.panelParts = state.panelParts.map((x) => (x === lpOld ? { ...x, type: t.id, size: t.defaultSize || (t.sizes ? Object.keys(t.sizes)[0] : null) } : x));
+          return;
+        }
         state.panelParts = [...state.panelParts, { uid: newPanelUid(), type: t.id, size: t.defaultSize || (t.sizes ? Object.keys(t.sizes)[0] : null), face: null, u: null, v: null, custom: t.kind === 'custom' ? { ...t.custom } : undefined }];
+      });
+      return true;
+    }
+    // Panel parçasının tipini değiştir (V2.20; ör. IP'de sıkı geçme ışık borusu → contalı ışık borusu): "uid:tip"
+    if (key === 'panelSwap') {
+      const [uid, typeId] = String(value).split(':');
+      const t = panelTypes().find((x) => x.id === typeId);
+      if (!t || !state.panelParts.some((x) => x.uid === uid)) return false;
+      changePanel(() => {
+        state.panelParts = state.panelParts.map((x) => (x.uid !== uid ? x
+          : { ...x, type: t.id, size: t.defaultSize || (t.sizes ? Object.keys(t.sizes)[0] : null), custom: t.kind === 'custom' ? { ...t.custom } : undefined }));
       });
       return true;
     }
@@ -2544,12 +2631,17 @@ export function createDesignUI({ viewer, ui }) {
     const sc = d.screws?.find((s) => s.lid) || d.screws?.[0];
     const clr = d.lidTubes?.[0]?.holeD ?? d.geometry?.lidHoles?.[0]?.holeD ?? null;
     const lp = (d.panel?.items || []).find((it) => it.kind === 'lightpipe');
+    // Dil–ağız tolerans zinciri (V2.20, LID-FIT-STACK): en kötü eksen, kenar başına
+    const sw = tol.stack?.worst;
     const rows = [
       ['Kapak dili boşluğu', `${f2(tol.lidGap)} mm / kenar`],
+      sw ? ['Dil–ağız zinciri (kenar başına)', `en az ${f2(sw.min)} / anma ${f2(sw.nom)} / en çok ${f2(sw.max)} mm`] : null,
+      sw ? ['İstatistiksel en küçük (RSS)', `${f2(sw.rss)} mm${sw.min < 0 ? ' · en kötü durumda sıkışma riski' : ''}`] : null,
+      sw && tol.stack.dAlpha && tol.tempRange ? ['Isıl genleşme aralığı', `${f2(tol.tempRange.lo)}…${f2(tol.tempRange.hi)} °C (ölçüler 20 °C'de)`] : null,
       clr ? [`${sc?.size || ''} geçiş deliği (kapakta)`, `Ø${f2(clr)}`] : null,
       st0 ? [`Gövde deliği (${{ insert: 'insert', helicoil: 'Helicoil matkabı', tapped: 'kılavuz matkabı', self_tap: 'ön delik', nut: 'geçiş', standoff: 'geçiş' }[d.fasteningMethod] || 'delik'})`, `Ø${f2(st0.holeD)}`] : null,
       st0?.insert?.kind === 'nut' ? ['Somun cebi', `SW ${f2(st0.insert.pocket ?? st0.insert.s)}`] : null,
-      lp?.hole ? [`${lp.size} ışık borusu deliği`, `Ø${f2(lp.hole.d)} (sıkı)`] : null,
+      lp?.hole ? [`${lp.size} ${lp.pd?.seal === 'gasket' ? 'contalı ' : ''}ışık borusu deliği`, `Ø${f2(lp.hole.d)} (${lp.pd?.seal === 'gasket' ? 'geçiş, veri sayfası' : 'sıkı'})`] : null,
       [`Genel tolerans (${f2(Math.max(d.outer.L, d.outer.W))} mm)`, `±${f2(tol.general + (tol.per_100mm * Math.max(d.outer.L, d.outer.W)) / 100)}`],
     ].filter(Boolean);
     $('#tol-result').innerHTML = `<table class="kv">${rows.map(([a, b]) => `<tr><th scope="row">${esc(a)}</th><td>${esc(b)}</td></tr>`).join('')}</table>`;
@@ -2693,6 +2785,93 @@ export function createDesignUI({ viewer, ui }) {
   $('#mount-axis').addEventListener('click', (e) => { const b = e.target.closest('[data-maxis]'); if (b) setMount({ axis: b.dataset.maxis }); });
   $('#mount-hole').addEventListener('click', (e) => { const b = e.target.closest('[data-mhole]'); if (b) setMount({ hole: b.dataset.mhole }); });
 
+  /* ---------- Kurulum sınırları (V2.20): en çok dış ölçü ve montaj deliği koordinatları ---------- */
+
+  const ENV_DIMS = [['L', 'Uzunluk (X)'], ['W', 'Genişlik (Y)'], ['H', 'Yükseklik (Z)']];
+  const n2i = (v) => String(Math.round(v * 100) / 100).replace('.', ',');
+  /** Kurulum deliklerinin kısa tanımı: adet, vida, iki eksendeki aralık */
+  const holesText = (hs, size) => {
+    const xs = hs.map((h) => h.x);
+    const ys = hs.map((h) => h.y);
+    return `${hs.length} delik${size ? ` ${size}` : ''}, aralık ${n2i(Math.max(...xs) - Math.min(...xs))} × ${n2i(Math.max(...ys) - Math.min(...ys))} mm`;
+  };
+  const installHoles = (d) => (d?.mount?.holes || []).filter((h) => h.kind === 'ear' || h.kind === 'floor');
+
+  function renderInstallLims(d = state.design) {
+    const env = d?.envelope;
+    const lim = state.req.envelope || {};
+    const active = document.activeElement?.closest?.('#env-grid input');
+    if (!active) {
+      $('#env-grid').innerHTML = ENV_DIMS.map(([k, label]) => {
+        const e = env?.[k];
+        const locked = Number.isFinite(lim[k]);
+        const over = locked && e && e.value > lim[k] + 0.005;
+        return `<div class="tol-row${locked ? ' changed' : ''}"><label for="env-${k}">${esc(label)}</label>
+          <span class="input-wrap"><input type="text" inputmode="decimal" id="env-${k}" data-env="${k}" value="${locked ? inputText(lim[k]) : ''}" placeholder="kilitsiz" aria-describedby="env-${k}-eff env-${k}-msg" aria-invalid="false"><span class="unit">mm</span></span>
+          <span class="eff${over ? ' over' : ''}" id="env-${k}-eff">${e ? `şimdi ${n2i(e.value)} mm${over ? ` · ${n2i(e.value - lim[k])} mm fazla` : ''}` : ''}</span>
+          <span class="field-msg error" id="env-${k}-msg"></span></div>`;
+      }).join('');
+    }
+    $('#env-lock-now').disabled = !env;
+    $('#env-clear').disabled = !state.req.envelope;
+    const mh = state.req.mountHoles;
+    const cur = installHoles(d);
+    $('#holes-lock-desc').textContent = mh
+      ? `Kilitli: ${holesText(mh.holes, mh.size)}${cur.length ? `; tasarımda ${holesText(cur, state.mount.size)}` : '; tasarımda kurulum deliği yok'}. Uyum Kontrol panelinde (REQ-MOUNT-HOLES).`
+      : cur.length ? `Kilitli değil. Kutu mevcut deliklere bağlanacaksa o deliklerin tasarımını açıp kilitleyin (${holesText(cur, state.mount.size)}); sonraki tasarımlar bu koordinatlarla karşılaştırılır.`
+        : 'Kilitli değil. Delik kilitlemek için kulaklı ya da tabandan vidalı sabitleme seçilmeli.';
+    $('#holes-lock').disabled = !cur.length;
+    $('#holes-unlock').disabled = !mh;
+  }
+
+  function setInstallReq(patch, label) {
+    state.req = { ...state.req, ...patch };
+    if (state.rules && state.analysis) refreshAutoParams();
+    state.actionLabel = label;
+    update();
+  }
+  $('#env-grid').addEventListener('change', (e) => {
+    const inp = e.target.closest('[data-env]');
+    if (!inp) return;
+    const k = inp.dataset.env;
+    const raw = String(inp.value).trim();
+    const v = raw === '' ? null : parseInput(raw);
+    const msg = document.getElementById(`env-${k}-msg`);
+    if (v !== null && (!Number.isFinite(v) || v <= 0 || v > 5000)) {
+      inp.setAttribute('aria-invalid', 'true');
+      if (msg) msg.textContent = 'Ölçü 0 ile 5000 mm arasında bir sayı olmalı; uygulanmadı.';
+      return;
+    }
+    inp.setAttribute('aria-invalid', 'false');
+    if (msg) msg.textContent = '';
+    const next = { L: null, W: null, H: null, ...(state.req.envelope || {}), [k]: v === null ? null : Math.round(v * 100) / 100 };
+    inp.blur();
+    setInstallReq({ envelope: ENV_DIMS.some(([q]) => Number.isFinite(next[q])) ? next : null }, 'Kurulum sınırı');
+  });
+  $('#env-lock-now').addEventListener('click', () => {
+    const env = state.design?.envelope;
+    if (!env) return;
+    setInstallReq({ envelope: { L: env.L.value, W: env.W.value, H: env.H.value } }, 'Dış ölçüler kilitlendi');
+    toastUndo(`Dış ölçüler kilitlendi: ${n2i(env.L.value)} × ${n2i(env.W.value)} × ${n2i(env.H.value)} mm.`);
+  });
+  $('#env-clear').addEventListener('click', () => {
+    if (!state.req.envelope) return;
+    setInstallReq({ envelope: null }, 'Dış ölçü kilitleri kaldırıldı');
+    toastUndo('Dış ölçü kilitleri kaldırıldı.');
+  });
+  $('#holes-lock').addEventListener('click', () => {
+    const hs = installHoles(state.design);
+    if (!hs.length) return;
+    const holes = hs.map((h) => ({ x: Math.round(h.x * 100) / 100, y: Math.round(h.y * 100) / 100 }));
+    setInstallReq({ mountHoles: { holes, size: state.mount.size || null } }, 'Montaj delikleri kilitlendi');
+    toastUndo(`Montaj delikleri kilitlendi: ${holesText(holes, state.mount.size)}.`);
+  });
+  $('#holes-unlock').addEventListener('click', () => {
+    if (!state.req.mountHoles) return;
+    setInstallReq({ mountHoles: null }, 'Delik kilidi kaldırıldı');
+    toastUndo('Montaj deliği kilidi kaldırıldı.');
+  });
+
   /* ---------- Panel elemanları ---------- */
 
   const newPanelUid = () => `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -2785,7 +2964,7 @@ export function createDesignUI({ viewer, ui }) {
       const rfWarn = rfNoLink ? { level: 'warn', text: `kartta uyumlu RF çıkışı doğrulanmadı (${rfUnlinkedWhy(it.rfFail, it.pd?.mates)}); kablo malzeme listesine eklenmedi` } : null;
       const first = it ? (it.autoFail ? { level: 'error', text: 'çakışmasız yer bulunamadı (Kontrol panelindeki bulguya bakın)' }
         : it.issues.find((q) => q.level === 'error') || rfWarn || it.issues.find((q) => q.level === 'warn')) : null;
-      const info = !it ? '' : it.kind === 'lightpipe' ? `${it.positions.length} LED · L ${[...new Set(it.positions.map((q) => n2(q.L)))].join(' / ')} mm`
+      const info = !it ? '' : it.kind === 'lightpipe' ? `${it.positions.length} LED · L ${[...new Set(it.positions.map((q) => n2(q.L)))].join(' / ')} mm${it.spot ? ` · iç lamba Ø${n2(it.spot.d)} × ${n2(it.spot.depth)}` : ''}`
         : it.kind === 'foot' ? `taban köşeleri · Ø${n2(it.pd.d)} × ${n2(it.pd.h)}`
           : `${holeText(it.hole)}${it.spot ? ` · lamba Ø${n2(it.spot.d)} × ${n2(it.spot.depth)}` : ''}${it.pigtail ? ` · pigtail ${it.pigtail} mm` : ''}${it.rfLink ? ` · kart tarafı ${it.rfLink.name}${it.rfLink.manual ? ' (elle seçildi)' : ''}` : ''}` +
             `${it.wallNeed ? ` · duvara almak için üst boşluk ${n2(it.wallNeed)} mm` : ''}`;
@@ -3055,6 +3234,8 @@ export function createDesignUI({ viewer, ui }) {
     renderPanelCard(d);
     renderTolerance(d);
     renderMount(d);
+    renderInstallLims(d);
+    renderTempMinReq();
     renderEdgeHold(d);
     syncParamInputs();
     renderSummaries();
@@ -3348,7 +3529,8 @@ export function createDesignUI({ viewer, ui }) {
     const intro = (c.introduced || []).filter(Boolean);
     return `<li class="chg rejected"><span class="chg-main">${esc(PARAM_LABEL[c.key] || c.key)} <span class="chg-val">${fx(c.from)} → ${fx(c.to)} mm</span></span>
       <span class="chg-sub"><span class="rule-id">${esc(c.rule || '')}</span> ${esc(info?.title || '')} · tur ${c.iter + 1} · ${esc(REJECT_WHY[c.why] || c.why || '')}` +
-      `${intro.length ? ` · yeni bulgu doğururdu: ${intro.map((r) => `${esc(r)} (${esc(ruleInfo(r)?.title || '')})`).join(', ')}` : ''}</span>${changeCause(c)}</li>`;
+      `${intro.length ? ` · yeni bulgu doğururdu: ${intro.map((r) => `${esc(r)} (${esc(ruleInfo(r)?.title || '')})`).join(', ')}` : ''}` +
+      `${c.envelope ? ` · ${esc(envRejectText(c.envelope))}` : ''}</span>${changeCause(c)}</li>`;
   }
 
   function renderReview() {
@@ -3824,7 +4006,7 @@ export function createDesignUI({ viewer, ui }) {
     }
     if (rej.length) {
       items.push(`<li class="tl-item"><span class="tl-dot warn">!</span><div class="tl-body"><strong>Denendi, uygulanmadı (${rej.length})</strong>
-        <p>Bu düzeltmeler bulguları azaltmadığı ya da salınım yarattığı için geri alındı.</p><ul class="rv-list">${rej.map(rejectedRow).join('')}</ul></div></li>`);
+        <p>Bu düzeltmeler bulguları azaltmadığı, salınım yarattığı${rej.some((c) => c.why === 'envelope') ? ' ya da kilitli dış ölçüyü aştığı' : ''} için geri alındı.</p><ul class="rv-list">${rej.map(rejectedRow).join('')}</ul></div></li>`);
     }
     const s = STATUS_ICON[loop.status];
     items.push(`<li class="tl-item"><span class="tl-dot ${s}" aria-hidden="true">${{ ok: '✓', warn: '!', error: '×' }[s] || ''}</span><div class="tl-body"><strong>Durdu · ${esc(STOP_SHORT[loop.stop] || loop.stop)}</strong>
@@ -4079,7 +4261,12 @@ export function createDesignUI({ viewer, ui }) {
       ['Bağlantı', `${d.screws.length} vida`, d.standoffs.length ? `${d.standoffs.length} standoff · ${d.lidTubes.length} kapak borusu` : 'montaj deliği yok'],
       ['Port açıklığı', `${d.geometry.cutouts.length}`, ports.length ? ports.map((p) => `${p.side} ${p.style === 'notch' ? 'çentik' : 'pencere'}`).join(' · ') : 'yok'],
       ['Panel elemanı', `${(d.panel?.items || []).length}`, (d.panel?.items || []).length ? d.panel.items.map((it) => it.title).slice(0, 3).join(' · ') : 'yok'],
-      ['Sızdırmazlık', d.sealing ? d.sealing.label : 'Yok', ''],
+      // V2.20: tasarımın geometrik IP kontrolleri ile tamamlanmış kutunun fiziksel IP testi ayrı (checklist.js ipStatus)
+      ...(() => {
+        const ip = ipStatus(d, state.review?.findings || []);
+        return ip ? [['Sızdırmazlık', ip.label, `${ip.geoText} (tasarım)`], ['Fiziksel IP testi', 'Yapılmadı', `${ip.label} ancak tamamlanmış kutunun IEC 60529 testiyle kanıtlanır`]]
+          : [['Sızdırmazlık', 'Yok', '']];
+      })(),
     ];
     $('#design-stats').innerHTML = `<table class="spec-table"><caption class="vh">Final tasarım özeti</caption>${rows.map(([a, b, c]) =>
       `<tr><th scope="row">${esc(a)}</th><td>${esc(b)}${c ? `<span class="sub">${esc(c)}</span>` : ''}</td></tr>`).join('')}</table>`;
@@ -4412,7 +4599,8 @@ export function createDesignUI({ viewer, ui }) {
         // Tetikleyen bulgunun ölçüsü (loop.js verirse)
         ...(c.measured !== undefined || c.limit !== undefined ? { measured: c.measured ?? null, limit: c.limit ?? null, op: c.op ?? null, unit: c.unit ?? null } : {}),
       })),
-      rejected: r.rejected.map((c) => ({ rule: c.rule, key: c.key, from: c.from, to: c.to, why: REJECT_WHY[c.why] || c.why || '', introduced: c.introduced || [] })),
+      rejected: r.rejected.map((c) => ({ rule: c.rule, key: c.key, from: c.from, to: c.to, why: REJECT_WHY[c.why] || c.why || '', introduced: c.introduced || [],
+        ...(c.envelope ? { envelope: { dim: c.envelope.dim, label: c.envelope.label || '', value: c.envelope.value, limit: c.envelope.limit, over: c.envelope.over, grow: c.envelope.grow, cause: (c.envelope.cause || []).map((q) => ({ ...q })) } } : {}) })),
       findings: r.findings.map((fd) => ({
         id: fd.id, rule: fd.rule, title: fd.title, level: fd.level, cat: fd.cat, text: fd.text,
         measured: fd.measured ?? null, limit: fd.limit ?? null, op: fd.op ?? null, unit: fd.unit ?? null, part: fd.part,
@@ -4774,6 +4962,8 @@ export function createDesignUI({ viewer, ui }) {
         },
       } : {}),
       sealing: d.sealing,
+      // V2.20: geometrik IP kontrolleri ile fiziksel IP testi (IEC 60529; uygulama testi yapmaz) ayrı
+      ipStatus: ipStatus(d, state.review?.findings || []),
       fastening: d.fasteningMethod,
       standoffs: d.standoffs.map((s) => ({ x: s.x, y: s.y, od: s.od, holeD: s.holeD, depth: s.depth, screw: s.screw })),
       lidTubes: d.lidTubes.map((t) => ({ x: t.x, y: t.y, od: t.od, holeD: t.holeD, length: t.length })),
@@ -4890,8 +5080,17 @@ export function createDesignUI({ viewer, ui }) {
     state.insertRoom = s.insertRoom && typeof s.insertRoom === 'object' && !Array.isArray(s.insertRoom) ? { ...s.insertRoom } : {};
     state.sideRoom = roomOf(s.sideRoom);
     state.usageAll = USAGES.includes(s.usageAll) ? s.usageAll : null;
-    state.req = { tempMax: Number.isFinite(s.requirements?.tempMax) ? s.requirements.tempMax : null,
-      heatW: Number.isFinite(s.requirements?.heatW) && s.requirements.heatW > 0 && s.requirements.heatW <= 1000 ? s.requirements.heatW : null };
+    const tMaxIn = Number.isFinite(s.requirements?.tempMax) ? s.requirements.tempMax : null;
+    // V2.20: en düşük çalışma sıcaklığı (−60…400 °C, en yüksekten büyük olamaz) ve kurulum kilitleri; eski projelerde alan yoktur → yok
+    const tMinRaw = s.requirements?.tempMin;
+    const tMinIn = Number.isFinite(tMinRaw) && tMinRaw >= -60 && tMinRaw <= 400 && !(tMaxIn !== null && tMinRaw > tMaxIn) ? Math.round(tMinRaw) : null;
+    if (project && tMinRaw !== undefined && tMinRaw !== null && tMinIn === null) warnings.push(`Projedeki en düşük çalışma sıcaklığı (${tMinRaw}) geçersiz; kullanılmadı.`);
+    const envIn = normEnvelope(s.requirements?.envelope);
+    const holesIn = normMountHoles(s.requirements?.mountHoles);
+    if (project && s.requirements?.mountHoles && !holesIn) warnings.push('Projedeki montaj deliği kilidi okunamadı; kullanılmadı.');
+    state.req = { tempMax: tMaxIn, tempMin: tMinIn,
+      heatW: Number.isFinite(s.requirements?.heatW) && s.requirements.heatW > 0 && s.requirements.heatW <= 1000 ? s.requirements.heatW : null,
+      envelope: envIn, mountHoles: holesIn };
     // Freze takım çapı: yoksa ya da geçersizse kural değeri (eski projeler değişmeden açılır)
     const td = s.toolDiameter === null || s.toolDiameter === undefined || s.toolDiameter === '' ? null : Number(s.toolDiameter);
     state.toolDiameter = td !== null && validToolD(td) ? Math.round(td * 100) / 100 : null;
@@ -4970,6 +5169,13 @@ export function createDesignUI({ viewer, ui }) {
       rejected: state.loop ? state.loop.rejected : [],
       buildMs: r && Number.isFinite(r.buildMs) ? Math.round(r.buildMs) : null,
       phase: phase(),
+      // Kurulum ölçüleri (V2.20): dış ölçü (kulaklar dahil) ve kilit, kurulum delikleri (kart eksenlerinde), dil–ağız zinciri (en kötü eksen)
+      install: state.design?.envelope ? {
+        envelope: Object.fromEntries(['L', 'W', 'H'].map((k) => [k, { value: state.design.envelope[k].value, limit: state.design.envelope[k].limit }])),
+        holes: installHoles(state.design).map((h) => ({ x: h.x, y: h.y, d: h.d })),
+        stack: state.design.tolerance?.stack?.worst || null,
+        tempRange: state.design.tolerance?.tempRange || null,
+      } : null,
       // Anında tasarım (selftest &instant=1): kararlar, kalanlar ve süre
       instant: state.instant ? {
         ms: state.instant.ms, evaluations: state.instant.res.evaluations, extended: !!state.instant.res.extended, exhausted: state.instant.res.exhausted,
