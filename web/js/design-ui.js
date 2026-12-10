@@ -1702,10 +1702,11 @@ export function createDesignUI({ viewer, ui }) {
       return `Önerilen çözüm denendi; toplamda daha iyi sonuç vermedi. Seçilen port kullanımı korunur (kullanıcı kararı: ${what}).`;
     }
     // "Yalnız kullanıcıya" düzeltme (manual: true; ör. FAS-COLLIDE hazır aralayıcı) aramada hamle olmaz (dfm/instant.js
-    // movesOf): aralayıcı tipi bütün deliklere uygulanır, karar kullanıcınındır (V2.14)
+    // movesOf): aralayıcı tipi bütün deliklere uygulanır, karar kullanıcınındır (V2.14). Gerekçe düzeltmenin manualWhy
+    // alanından (V2.19.3, RF-METAL-BODY "Açıklığı aç": açıklığı kullanıcı kapattı); yoksa aralayıcınınki
     const manual = fixes.filter((x) => x?.manual);
     const manualNote = manual.length
-      ? `${manual.map((x) => x.label || describeMove(x)).join('; ')} önerisini arama denemez (bütün deliklere uygulanır); karar kullanıcınındır.` : '';
+      ? `${manual.map((x) => x.label || describeMove(x)).join('; ')} önerisini arama denemez (${manual.map((x) => x.manualWhy).find(Boolean) || 'bütün deliklere uygulanır'}); karar kullanıcınındır.` : '';
     if (manual.length && manual.length === fixes.length) return manualNote;
     const plus = manualNote ? ` ${manualNote}` : '';
     if (fixes.some((x) => x?.key === 'holeOff') && state.selectedHoles.size <= minHolesKept(mountHoleIdx().length)) {

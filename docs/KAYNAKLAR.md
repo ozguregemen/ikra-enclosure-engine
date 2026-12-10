@@ -389,7 +389,7 @@ Bu kaynaklar yalnızca 3B önizlemedeki varsayılan renkler için kullanıldı (
 - **[R19]** Würth Elektronik — *WR-SMA PCB THT Jack Rear Mount Bulkhead 60312042641504* veri sayfası. <https://www.we-online.com/components/products/datasheet/60312042641504.pdf>
   Kullanım: arkadan takılan SMA için panel deliği ve kalınlığı. Durum: doğrulandı.
 - **[R20]** Hirose Electric — *U.FL Series* katalogu (Digi-Key kopyası). <https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/8850/PdfFile_828479.pdf>
-  Kullanım: takılı U.FL fiş yüksekliği. Durum: doğrulandı.
+  Kullanım: takılı U.FL fiş yüksekliği; V2.19.3'ten beri antensiz kartta u.FL'nin duvar ya da kapak açıklığından dış antene bağlanmadığı gerekçesinde (RF-METAL-BODY: takılı yükseklik en çok 2,5 mm; kart içi bağlantı olduğu varsayımdır, V). Durum: doğrulandı (yükseklik).
 - **[R21]** TE Connectivity — *UMCC cable assemblies* veri sayfası (üçüncü taraf kopyası, DESY). <https://www.zeuthen.desy.de/~sulanke/Projects/ICECUBE/mDOM/PMT_base/datasheets/cable_assembly_UMCC_TE.pdf>
   Kullanım: 1,13 mm koaksiyelde bükme yarıçapı. Durum: doğrulandı.
 - **[R22]** Professional Plastics — *Electrical Properties of Plastic Materials*. <https://www.professionalplastics.com/professionalplastics/content/downloads/ElectricalPropertiesofPlastics.pdf>
@@ -629,6 +629,8 @@ Var olan iki kaynak da kullanıldı: [N6] IEC 60529 (kapak ya da tabandaki açı
 | Takma yönü ve kapak açıklığı (V2.18) | Y1 `klcF36`, Y2 `jstXh`, Y3 `ipexMate`, Y4 `refDes`, Y5 `yapp`, Y7 `rpi4Case`, Y9 `prnPi`, Y11 `pololuHousing`, Y12 `rpiCamCable`, Y13 `flirBend`, Y14 `mil1472`, Y15 `spyridi` |
 
 ## Sürüm geçmişi
+
+- **V2.19.3 (Aralık 2026):** antensiz kartta RF çıkışının denetlenmesi. Yeni kaynak yok; [R20] Hirose U.FL katalogunun kullanımına RF-METAL-BODY'nin antensiz dalı eklendi (takılı yükseklik doğrulandı; u.FL'nin kart içi bağlantı sayılması V). Katalog anahtarı eklenmedi; kural sayısı değişmedi (157).
 
 - **V2.19.1 (Aralık 2026):** panel RF konnektörünün kart tarafı için kaynak. [R25] GCT u.FL / I-PEX MHF I takılabilirlik karşılaştırması eklendi ve okundu; katalogda `uflMhf` anahtarı (PNL-RF-CABLE, RF-METAL-BODY). Kural sayısı değişmedi (157).
 

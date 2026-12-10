@@ -5384,6 +5384,122 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     J(g10));
 }
 
+// ---------- V2.19.3 RF antensiz dal: kartın RF konnektörü metal gövdeden bir yolla çıkmalı ----------
+// Hata: kartta adıyla tanınan anten ya da kablosuz modül yokken (antensiz dal) adıyla tanınan RF konnektörü (ör.
+// "J3_Conn_Coaxial_U.FL") metal gövdede koşulsuz geçiyordu ("konnektörle dışarı veriliyor"), konnektör kutunun içinde kalsa da.
+// Çıkış yolları: panel RF konnektörüne bağlantı (V2.19.1), duvar ya da kapaktaki açık port (u.FL değil), IP'de kalıcı kablo
+// rakoru. Kart tarafı elle seçilen parça (V2.19.2) da kartın RF çıkışı sayılır
+{
+  const J = (v) => JSON.stringify(v);
+  const al = await rulesFor('cnc/al6061');
+  const pcR = await rulesFor('cnc/pc');
+  const petg = await rulesFor('fdm/petg');
+  const ip65 = sealing.levels.find((l) => l.id === 'IP65');
+  const room = { userParams: { pcbClearance: 4, topClearance: 12 } };
+  const boxMesh = (bx) => {
+    const [x0, y0, z0] = bx.min; const [x1, y1, z1] = bx.max;
+    return { position: new Float32Array([x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1]),
+      index: new Uint32Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]) };
+  };
+  // Antensiz kart: kart, kondansatör ve alttaki pin başlığı (Module_PCB_Antenna yok) + verilen parçalar (kimlik 3'ten)
+  const anOf = (defs) => {
+    const all = [...partsDef.slice(0, 3), ...defs];
+    return { ...analysis, parts: all.map((p, i) => ({ id: i, name: p.name, meshIdx: [i], box: p.box, isBoard: !!p.isBoard, edges: p.edges || [] })),
+      meshBoxes: all.map((p) => p.box), meshes: all.map((p) => boxMesh(p.box)) };
+  };
+  const sma = (extra = {}) => ({ uid: 'rf1', type: 'sma-bh', size: null, face: null, u: null, v: null, ...extra });
+  const run = (an, extra = {}, rules = al) => runDesignLoop(an, rules, room, opts(extra));
+  const rfOf = (L) => L.findings.find((x) => x.rule === 'RF-METAL-BODY');
+  // Düzeltme anahtarları sırayla (fixes varsa fixes[0] === fix)
+  const keys = (fd) => (fd?.fixes?.length ? fd.fixes : [fd?.fix]).filter(Boolean).map((x) => `${x.key}:${x.value}`);
+  const show = (fd) => (fd ? [fd.level, fd.text, keys(fd), fd.focus] : null);
+  const UFL = { name: 'J3_Conn_Coaxial_U.FL', box: { min: [50, 30, 1.6], max: [53, 33, 2.85] } }; // kartın ortasında, duvardan uzak
+  const SMA = { name: 'SMA_Edge_Mount', box: { min: [76, 22, 0], max: [86, 28, 6.4] }, edges: [{ side: '+X', kind: 'overhang', value: 6 }] };
+  const KS = '3|+X';
+  const anU = anOf([UFL]);
+  const anS = anOf([SMA]);
+
+  // 1) Kutunun içindeki u.FL: çıkış yok
+  const r1 = rfOf(run(anU));
+  check('v2193: antensiz kart, kutunun içindeki u.FL (J3_Conn_Coaxial_U.FL), Al gövde: RF-METAL-BODY hata, odak konnektör; tek düzeltme pigtail\'li SMA panel konnektörü (sma-bh)',
+    r1?.level === 'error' && r1.text.includes('J3_Conn_Coaxial_U.FL') && r1.focus?.partId === 3 && J(keys(r1)) === J(['panelAdd:sma-bh']),
+    J(show(r1)));
+
+  // 2) Aynı kart + SMA panel konnektörü: kablo u.FL'ye bağlanır (V2.19.1)
+  const L2 = run(anU, { panelParts: [sma()] });
+  const r2 = rfOf(L2);
+  check('v2193: aynı kart + SMA panel konnektörü: u.FL\'ye bağlanır, RF-METAL-BODY geçer (panel konnektörü üzerinden dış anten), listede pigtail',
+    r2?.level === 'ok' && r2.text.includes('J3_Conn_Coaxial_U.FL') && r2.text.includes('üzerinden dış antene') && L2.design.bom.some((l) => /pigtail/i.test(l)),
+    J(show(r2)));
+
+  // 3) Kenardan taşan SMA, açıklığı açık (IP'siz): duvardaki açıklıktan çıkar
+  const L3 = run(anS);
+  const r3 = rfOf(L3);
+  check('v2193: kenar SMA (+X\'ten taşan, açıklığı açık, IP\'siz): RF-METAL-BODY geçer, "+X duvarındaki açıklıktan" der, odak SMA',
+    (L3.design.ports || []).some((q) => q.key === KS && q.enabled) && r3?.level === 'ok' && r3.text.includes('SMA_Edge_Mount') &&
+    r3.text.includes('+X duvarındaki açıklıktan') && r3.focus?.partId === 3,
+    J(show(r3)));
+
+  // 4) Aynı SMA, açıklığı kapatılmış: hata. Açıklığı aç yalnız kullanıcıya (kapatma kullanıcının kararı, arama geri açmaz)
+  const r4 = rfOf(run(anS, { portOverrides: new Map([[KS, { enabled: false }]]) }));
+  const pe4 = (r4?.fixes || []).find((x) => x.key === 'portEnable');
+  check('v2193: kenar SMA\'nın açıklığı kapalı: RF-METAL-BODY hata ("kapalı"); düzeltmeler açıklığı aç (portEnable, yalnız kullanıcıya) ve SMA kablo takımı (sma-bh-ip67)',
+    r4?.level === 'error' && r4.text.includes('SMA_Edge_Mount') && /kapalı/.test(r4.text) && J(keys(r4)) === J([`portEnable:${KS}`, 'panelAdd:sma-bh-ip67']) && pe4?.manual === true && /kullanıcı kapattı/.test(pe4.manualWhy || ''),
+    J(show(r4)));
+
+  // 5) IP65: varsayılan "Sahada tak-çıkar" IP67 SMA panel parçasına bağlı geçer; "Dışarıdan servis"te anten port kapağı
+  // kapalıyken takılı kalamaz → hata, düzeltme "Sahada tak-çıkar"; "Kalıcı kablo" rakordan, "Açık (IP yok)" açıklıktan geçer
+  const ipRun = (usage) => run(anS, { sealing: ip65, ...(usage ? { portOverrides: new Map([[KS, { usage }]]) } : {}) });
+  const r5a = rfOf(ipRun(null));
+  const r5b = rfOf(ipRun('access'));
+  const r5c = rfOf(ipRun('cable'));
+  const r5d = rfOf(ipRun('open'));
+  check('v2193: IP65 kenar SMA: varsayılan (sahada tak-çıkar) geçer; dışarıdan servis hata, düzeltme portUsage field; kalıcı kablo "kablo rakorundan", açık "+X duvarındaki açıklıktan" geçer',
+    r5a?.level === 'ok' && r5b?.level === 'error' && J(keys(r5b)) === J([`portUsage:${KS}|field`]) &&
+    r5c?.level === 'ok' && r5c.text.includes('kablo rakorundan') && r5d?.level === 'ok' && r5d.text.includes('+X duvarındaki açıklıktan'),
+    J({ a: show(r5a), b: show(r5b), c: show(r5c), d: show(r5d) }));
+
+  // 6) Kartın ortasında dik SMA: kapak açıklığı yokken hata; açılınca kapaktaki açıklıktan çıkar
+  const anV = anOf([{ name: 'SMA_Vertical', box: { min: [48, 28, 1.6], max: [54.35, 34.35, 10.6] } }]);
+  const r6a = rfOf(run(anV));
+  const L6b = run(anV, { portOverrides: new Map([['3|+Z', { add: true }]]) });
+  const r6b = rfOf(L6b);
+  check('v2193: kartın ortasındaki dik SMA: kapak açıklığı yokken hata (SMA kablo takımı önerilir); kapak açıklığı açılınca "kapaktaki açıklıktan" geçer',
+    r6a?.level === 'error' && keys(r6a).includes('panelAdd:sma-bh-ip67') &&
+    (L6b.design.facePorts || []).some((q) => q.key === '3|+Z' && q.cut) && r6b?.level === 'ok' && r6b.text.includes('kapaktaki açıklıktan'),
+    J({ a: show(r6a), b: show(r6b), fp: (L6b.design.facePorts || []).map((q) => [q.key, q.cut, q.blocked]) }));
+
+  // 7) Al gövde + PC kapak, kutunun içindeki u.FL: kapak RF geçirir ama kartta anten yok
+  const RFL = { id: 'cnc/pc', label: pcR.label };
+  const r7a = rfOf(run(anU, { lidRules: pcR, rfLid: RFL }));
+  const r7b = rfOf(run(anU, { rfLid: RFL }));
+  check('v2193: Al gövde + PC kapak, kutunun içindeki u.FL: RF-METAL-BODY hata kalır, metin kartta anten olmadığını söyler; RF geçirgen kapak (lidSel) antensiz kartta önerilmez',
+    r7a?.level === 'error' && /anten yok/.test(r7a.text) && !keys(r7a).some((k) => k.startsWith('lidSel')) && r7b?.level === 'error' && !keys(r7b).some((k) => k.startsWith('lidSel')),
+    J({ a: show(r7a), b: show(r7b) }));
+
+  // 8) Plastik gövde: değişmez
+  check('v2193: plastik gövde (PETG): kutunun içindeki u.FL ve kenar SMA\'da RF-METAL-BODY yok',
+    !run(anU, {}, petg).findings.some((x) => x.rule === 'RF-METAL-BODY') && !run(anS, {}, petg).findings.some((x) => x.rule === 'RF-METAL-BODY'), '');
+
+  // 9) Kart tarafı elle seçilen parça (V2.19.2) kartın RF çıkışı sayılır: adından tanınmayan J5 u.FL onaylanınca bağlanır;
+  // onaylanmadıysa hata (bilgi değil), neden onay, düzeltme kart tarafı seçimi. Seçim yoksa adıyla RF parçası olmadığından bilgi
+  const anJ = anOf([{ name: 'J5', box: { min: [8, 1, 1.6], max: [11, 4, 2.85] } }]);
+  const r9a = rfOf(run(anJ, { panelParts: [sma({ rfBoard: { id: 3, name: 'J5', family: 'ufl' } })] }));
+  const r9b = rfOf(run(anJ, { panelParts: [sma({ rfBoard: { id: 3, name: 'J5', family: null } })] }));
+  const r9c = rfOf(run(anJ, { panelParts: [sma()] }));
+  check('v2193: antensiz kartta elle seçilen J5: u.FL onaylı geçer ("J5, elle seçildi"); onaysız hata, J5 kartın RF çıkışı, neden onay, tek düzeltme kart tarafını seç; seçim yoksa bilgi',
+    r9a?.level === 'ok' && r9a.text.includes('J5, elle seçildi') &&
+    r9b?.level === 'error' && r9b.text.includes('J5') && /onay/.test(r9b.text) && J(keys(r9b)) === J(['panelBoard:rf1']) &&
+    r9c?.level === 'info' && !r9c.fix,
+    J({ a: show(r9a), b: show(r9b), c: show(r9c) }));
+
+  // 10) SMA kılıflı diyot (D_SMA, DO-214AC) adıyla RF ve konnektör sayılır ama RF çıkışı değildir (V2.19.1 rfOutputFamily ile
+  // aynı ölçüt): antensiz kartta ne geçer ne hata verir, adıyla tanınan RF parçası olmayan kart gibi bilgi kalır
+  const r10 = rfOf(run(anOf([{ name: 'D_SMA', box: { min: [50, 30, 1.6], max: [54.3, 32.6, 3.9] } }])));
+  check('v2193: SMA kılıflı diyot (D_SMA) RF çıkışı sayılmaz: antensiz kartta RF-METAL-BODY bilgi (ne "dışarı veriliyor" ne hata)',
+    r10?.level === 'info' && !r10.fix && !/D_SMA/.test(r10.text), J(show(r10)));
+}
+
 // ---------- Sonuç ----------
 const failed = results.filter((r) => !r.pass);
 document.getElementById('sum').innerHTML = failed.length

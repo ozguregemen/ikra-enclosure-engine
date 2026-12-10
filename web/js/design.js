@@ -32,17 +32,23 @@ export const isRfName = (name) => RF_SUBSTR.test(name) || RF_FAMILY.test(name) |
  * SMA ve RP-SMA soketi kablo takımıyla panele taşınır. SMA kılıflı diyot (D_SMA, DO-214AC) RF çıkışı değildir (V). Adıyla
  * tanınmayan çıkış bağlantı sayılmaz: metal gövdede RF-METAL-BODY geçmez
  */
+// SMA kılıflı diyot (D_SMA, DO-214AC; TVS): adında SMA geçse de RF çıkışı değildir (V). Antensiz RF-METAL-BODY dalı da bunu
+// kartın RF konnektörü saymaz (V2.19.3)
+const SMA_DIODE_RE = /diode|tvs|do-?214|(^|[^a-z0-9])d[-_ ]?sma($|[^a-z])/i;
+// Kart içi mikro koaksiyel konnektör (u.FL, I-PEX MHF ve küçük kuşakları, W.FL; V2.19.3): takılı yüksekliği en çok 2,5 mm
+// [R20]; pigtail kutunun içinde takılır, dış anten duvardaki ya da kapaktaki açıklıktan buna takılmaz (V)
+const MICRO_COAX_RE = /(^|[^a-z0-9])(u\.?fl|w\.?fl|i-?pex|mhf)/i;
 export function rfOutputFamily(name) {
   const s = String(name || '').toLowerCase();
   if (/(^|[^a-z0-9])rp[-_ ]?sma($|[^a-z])/.test(s)) return 'rpsma';
-  if (/(^|[^a-z0-9])sma($|[^a-z])/.test(s)) return /diode|tvs|do-?214|(^|[^a-z0-9])d[-_ ]?sma($|[^a-z])/.test(s) ? null : 'sma';
+  if (/(^|[^a-z0-9])sma($|[^a-z])/.test(s)) return SMA_DIODE_RE.test(s) ? null : 'sma';
   if (/mhf[-_ ]?(ii|iv|[2-9])|(^|[^a-z0-9])w\.?fl($|[^a-z])/.test(s)) return null;
   return /(^|[^a-z0-9])(u\.?fl|i-?pex|mhf([-_ ]?(1|i))?)($|[^a-z])/.test(s) ? 'ufl' : null;
 }
 
 import { detectPorts, isConnectorName, isPortName, manualPort, partWallGap, PORT_SIDES } from './ports.js';
 import { compileFamilies, mateFor, applyUserMate, needsMate, mateLabel, dirLabel } from './mating.js';
-import { planPanel, panelData, FACE_LABEL, holeText, rfUnlinkedWhy } from './panel.js';
+import { planPanel, panelData, FACE_LABEL, holeText, rfUnlinkedWhy, normRfBoard } from './panel.js';
 import { planMount } from './mount.js';
 import { planEdgeHold, holdSpreadCheck } from './edgehold.js';
 import { planSnap } from './snap.js';
@@ -3267,7 +3273,8 @@ export function computeDesign(analysis, rules, params, options = {}) {
   // --- RF / anten: parçalar ad belirteçleriyle (isAntennaName/isRfName) tanınır ---
   const antennaParts = analysis.parts.filter((pt) => !pt.isBoard && pt.box && isAntennaName(pt.name) && !isConnectorName(pt.name));
   const rfModules = analysis.parts.filter((pt) => !pt.isBoard && pt.box && isRfName(pt.name) && !isConnectorName(pt.name) && !antennaParts.includes(pt));
-  const rfConnectors = analysis.parts.filter((pt) => !pt.isBoard && isRfName(pt.name) && isConnectorName(pt.name));
+  // Adıyla tanınan RF konnektörleri (antensiz dalda kartın RF çıkışı); SMA kılıflı diyot RF konnektörü değildir (V2.19.3)
+  const rfConnectors = analysis.parts.filter((pt) => !pt.isBoard && isRfName(pt.name) && isConnectorName(pt.name) && !SMA_DIODE_RE.test(pt.name));
   // Ayrı anten parçası yoksa RF modülü (ör. Wi-Fi/Bluetooth kalkanı) anten bölgesi sayılır (rfZoneParts ile aynı)
   const antZone = antennaParts.length ? antennaParts : rfModules;
   const antNames = antZone.map((pt) => pt.name).slice(0, 2).join(', ');
@@ -3287,6 +3294,46 @@ export function computeDesign(analysis, rules, params, options = {}) {
   // Kart tarafı elle seçildiyse (V2.19.2) bulgu bunu söyler: bağlantı adından değil kullanıcının seçiminden
   const linkText = (lk) => `kartın RF çıkışı (${lk.name}${lk.manual ? ', elle seçildi' : ''}) ${lk.title} (${FACE_LABEL[lk.face]}) üzerinden dış antene bağlanıyor`;
   const linkFocus = (lk) => (lk.partId != null ? { partId: lk.partId } : null);
+  // Panel RF konnektörü bağlı değilse nedeni (V2.19.1–V2.19.2; anten dalı ve antensiz dal ortak): önce bağlı ama yerleşmemiş
+  // parça; bağlanmayanlarda neden parça başına (kart tarafı otomatikse adıyla tanınan boşta çıkış yok; elle seçildiyse seçilen
+  // parçanın durumu: bulunamadı, başka konnektöre bağlı, port, aile onaylanmadı ya da uyumsuz; panel.js rfUnlinkedWhy).
+  // boardFix: bağlanmayan elle eklenmiş parçanın kart tarafı Gelişmiş'teki panel satırından seçilir (porttan eklenen parçanın
+  // kart tarafı portun kendisidir)
+  const rfPanelWhy = () => {
+    const unplaced = rfItems.find((it) => it.rfLink);
+    const unlinked = rfItems.filter((it) => !it.rfLink);
+    let why = '';
+    if (unplaced) {
+      why = ` ${unplaced.title} kartın ${unplaced.rfLink.name} çıkışına bağlanır ama yerleşmedi; Panel elemanları bulgusu giderilmeli.`;
+    } else if (unlinked.length) {
+      const autoU = unlinked.filter((it) => !it.rfFail);
+      const mates = [...new Set(autoU.flatMap((it) => it.pd?.mates || []))];
+      const whys = [...new Set([...(autoU.length ? [rfUnlinkedWhy(null, mates)] : []),
+        ...unlinked.filter((it) => it.rfFail).map((it) => rfUnlinkedWhy(it.rfFail, it.pd?.mates))])];
+      why = ` Kartta uyumlu RF çıkışı doğrulanmadı: ${[...new Set(unlinked.map((it) => it.title))].join(', ')} kartın radyosuna bağlanamaz (${whys.join('; ')}); kablo malzeme listesine eklenmedi.`;
+    }
+    const boardIt = unplaced ? null : unlinked.find((it) => !it.autoPort);
+    return { why, boardFix: boardIt ? { key: 'panelBoard', value: boardIt.uid, label: 'Kart tarafını seç' } : null };
+  };
+  // Panel RF konnektörü önerisi (V2.11): tipi kartın RF çıkışının ailesinden (V2.19.1; u.FL → pigtail'li SMA, kenar SMA / RP-SMA
+  // → kablo takımı, V); aile yoksa pigtail'li SMA
+  const rfFamOf = (list) => ['ufl', 'sma', 'rpsma'].find((fm) => list.some((q) => q.family === fm)) || null;
+  const smaFixFor = (fam) => ({ key: 'panelAdd', value: { ufl: 'sma-bh', sma: 'sma-bh-ip67', rpsma: 'rpsma-bh-ip67' }[fam] || 'sma-bh',
+    label: `${fam === 'rpsma' ? 'RP-SMA' : 'SMA'} panel konnektörü ekle` });
+  const RF_NO_FAMILY = ' Kartta u.FL ya da SMA çıkışı adıyla tanınmadı: panel konnektörü ancak kartın radyosu ona bağlanabiliyorsa işe yarar.';
+  // Antensiz dalda (V2.19.3) kartın RF çıkışları: adıyla tanınan RF konnektörleri, adından RF çıkışı ailesi tanınan parçalar
+  // (rfOutputFamily) ve Gelişmiş › Panel elemanları'nda kart tarafı olarak elle seçilen, kartta bulunan parçalar (V2.19.2;
+  // adından tanınmasa da kullanıcı RF çıkışı dedi). Aile adından, yoksa bağlantıdan ya da kullanıcının onayından; manual:
+  // bulgu adın yanında "elle seçildi" der
+  const rfOuts = analysis.parts.filter((pt) => !pt.isBoard && (rfConnectors.includes(pt) || rfOutputFamily(pt.name)))
+    .map((pt) => ({ id: pt.id, name: pt.name, family: rfOutputFamily(pt.name), manual: false }));
+  for (const it of rfItems) {
+    const pid = it.rfLink?.manual ? it.rfLink.partId : it.rfFail?.partId;
+    const pt = pid == null ? null : partById.get(String(pid));
+    if (!pt || rfOuts.some((o) => String(o.id) === String(pt.id))) continue;
+    const sel = normRfBoard((options.panelParts || []).find((sp) => sp?.uid === it.uid)?.rfBoard);
+    rfOuts.push({ id: pt.id, name: pt.name, family: rfOutputFamily(pt.name) || it.rfLink?.family || it.rfFail?.family || sel?.family || null, manual: true });
+  }
   if (antZone.length) {
     if (conductiveBody && rfLinked) {
       add('ok', `Metal muhafaza RF sinyalini keser; ${linkText(rfLinks[0])}. Kartta anten seçimi varsa (0 Ω köprü, anten anahtarı) radyo bu çıkışa alınmalı.`,
@@ -3297,31 +3344,13 @@ export function computeDesign(analysis, rules, params, options = {}) {
       // Kullanıcı kapak malzemesi seçmediyse çağıranın önerdiği RF geçirgen kapak (options.rfLid: { id, label }, aynı süreçten
       // RF_LID_ORDER ile) birinci düzeltmedir: anten kapak yönünde yayın yapar (yukarıdaki bilgi dalı). Panel RF konnektörü yoksa
       // SMA seçenek olarak kalır (V2.11); tipi kartın RF çıkışından (u.FL → pigtail'li SMA, kenar SMA / RP-SMA → kablo takımı, V).
-      // Panelde RF konnektörü varsa yeniden önerilmez: hata kart tarafı ya da yerleşim giderilince kalkar
-      const fam = ['ufl', 'sma', 'rpsma'].find((fm) => rfOutputs.some((q) => q.family === fm)) || null;
-      const smaType = { ufl: 'sma-bh', sma: 'sma-bh-ip67', rpsma: 'rpsma-bh-ip67' }[fam] || 'sma-bh';
-      const sma = rfItems.length ? null : { key: 'panelAdd', value: smaType, label: `${fam === 'rpsma' ? 'RP-SMA' : 'SMA'} panel konnektörü ekle` };
+      // Panelde RF konnektörü varsa yeniden önerilmez: hata kart tarafı ya da yerleşim giderilince kalkar (neden ve kart tarafı
+      // düzeltmesi rfPanelWhy)
+      const fam = rfFamOf(rfOutputs);
+      const sma = rfItems.length ? null : smaFixFor(fam);
       const lidFix = !mixedLid && options.rfLid?.id ? { key: 'lidSel', value: options.rfLid.id, label: `${options.rfLid.label} kapak seç`, auto: false } : null;
-      let why = '';
-      const unplaced = rfItems.find((it) => it.rfLink);
-      const unlinked = rfItems.filter((it) => !it.rfLink);
-      if (unplaced) {
-        why = ` ${unplaced.title} kartın ${unplaced.rfLink.name} çıkışına bağlanır ama yerleşmedi; Panel elemanları bulgusu giderilmeli.`;
-      } else if (unlinked.length) {
-        // Neden parça başına (V2.19.2): kart tarafı otomatikse adıyla tanınan boşta çıkış yok; elle seçildiyse seçilen parçanın
-        // durumu (bulunamadı, başka konnektöre bağlı, port, aile onaylanmadı ya da uyumsuz; panel.js rfUnlinkedWhy)
-        const autoU = unlinked.filter((it) => !it.rfFail);
-        const mates = [...new Set(autoU.flatMap((it) => it.pd?.mates || []))];
-        const whys = [...new Set([...(autoU.length ? [rfUnlinkedWhy(null, mates)] : []),
-          ...unlinked.filter((it) => it.rfFail).map((it) => rfUnlinkedWhy(it.rfFail, it.pd?.mates))])];
-        why = ` Kartta uyumlu RF çıkışı doğrulanmadı: ${[...new Set(unlinked.map((it) => it.title))].join(', ')} kartın radyosuna bağlanamaz (${whys.join('; ')}); kablo malzeme listesine eklenmedi.`;
-      } else if (!fam) {
-        why = ' Kartta u.FL ya da SMA çıkışı adıyla tanınmadı: panel konnektörü ancak kartın radyosu ona bağlanabiliyorsa işe yarar.';
-      }
-      // Bağlanmayan elle eklenmiş panel RF konnektörü: kart tarafı Gelişmiş'teki panel satırından seçilir (V2.19.2; porttan
-      // eklenen parçanın kart tarafı portun kendisidir)
-      const boardIt = unplaced ? null : unlinked.find((it) => !it.autoPort);
-      const boardFix = boardIt ? { key: 'panelBoard', value: boardIt.uid, label: 'Kart tarafını seç' } : null;
+      const { why: panelWhy, boardFix } = rfPanelWhy();
+      const why = panelWhy || (fam ? '' : RF_NO_FAMILY);
       const fx = [lidFix, sma, boardFix].filter(Boolean);
       add('error', `${rules.label} gövde kartın dahili antenini (${antNames}) tamamen perdeler: panel RF konnektörüyle dış anten, plastik kapak ya da RF penceresi gerekir.${why}${lidFix ? ` Kapak ${options.rfLid.label} yapılırsa anten kapak yönünde yayın yapar.` : ''}`,
         fx[0] || null, antFocus, 'RF-METAL-BODY', fx.length > 1 ? { fixes: fx } : null);
@@ -3420,8 +3449,62 @@ export function computeDesign(analysis, rules, params, options = {}) {
     }
   } else if (conductiveBody && rfLinked) {
     add('ok', `Metal muhafaza RF sinyalini keser; ${linkText(rfLinks[0])}.`, null, linkFocus(rfLinks[0]), 'RF-METAL-BODY');
-  } else if (conductiveBody && rfConnectors.length) {
-    add('ok', `Kartın RF çıkışı (${rfConnectors.slice(0, 2).map((pt) => pt.name).join(', ')}) konnektörle dışarı veriliyor; metal gövde dış anteni etkilemez.`, null, { partId: rfConnectors[0].id }, 'RF-METAL-BODY');
+  } else if (conductiveBody && rfOuts.length) {
+    // Antensiz dal (V2.19.3): kartın RF çıkışı metal gövdeden bir yolla çıkmalı; biri yeter (V, V2.19.1 ile tutarlı). Yollar:
+    // panel RF konnektörüne bağlantı (yukarıdaki dal); duvardaki açık port (IP'siz açık ya da IP'de "Açık"; port kapağının
+    // altındaki açıklıkta kapak kapalıyken anten takılı kalamaz) ya da kapak/taban açıklığı (V2.18): dış anten konnektöre
+    // dışarıdan takılır, mikro koaksiyel (u.FL) sayılmaz; IP'de "Kalıcı kablo": koaksiyel kablo porta eklenen rakordan geçer,
+    // rakor hatasız yerleşmeli. RF geçirgen kapak çözüm sayılmaz: kartta anten yok (V)
+    const onPart = (q, o) => String(q.partId) === String(o.id);
+    const microCoax = (o) => o.family === 'ufl' || MICRO_COAX_RE.test(o.name);
+    const outName = (o) => `${o.name}${o.manual ? ', elle seçildi' : ''}`;
+    const exitOf = (o) => {
+      if (!microCoax(o)) {
+        const wp = ports.find((q) => onPart(q, o) && q.enabled && q.cut !== false && q.seal !== 'cover');
+        if (wp) return { o, how: `${FACE_LABEL[wp.side]}ndaki açıklıktan dışarı çıkıyor: dış anten kutunun dışından takılır` };
+        const fp = facePorts.find((q) => onPart(q, o) && q.cut);
+        if (fp) return { o, how: `${fp.part === 'lid' ? 'kapaktaki' : 'tabandaki'} açıklıktan dışarı çıkıyor: dış anten kutunun dışından takılır` };
+      }
+      const gp = ports.find((q) => onPart(q, o) && q.enabled && q.seal === 'gland');
+      const gi = gp && panel.items.find((it) => it.autoPort && it.portKey === gp.key && it.kind === 'gland' && !it.autoFail && !it.issues.some((q) => q.level === 'error'));
+      return gi ? { o, how: `${FACE_LABEL[gi.face]}ndaki ${gi.title}ndan koaksiyel kabloyla dışarı çıkıyor` } : null;
+    };
+    const exit = rfOuts.map(exitOf).find(Boolean);
+    if (exit) {
+      add('ok', `Metal muhafaza RF sinyalini keser; kartın RF çıkışı (${outName(exit.o)}) ${exit.how}.`, null, { partId: exit.o.id }, 'RF-METAL-BODY');
+    } else {
+      // Neden sırası: panel RF konnektörü (yerleşmedi, bağlanmadı) > SMA / RP-SMA portunun yolu > açıklıktan erişilen u.FL >
+      // aile yok. Düzeltmeler: SMA portu IP'de "Sahada tak-çıkar" (IP67 panel parçası kendiliğinden eklenir; arama yalnız
+      // kullanıcı kullanımı seçmediyse uygular), IP'siz kapatılmış portta "Açıklığı aç" (kapatma kullanıcının kararı: yalnız
+      // kullanıcıya, arama denemez); panel RF konnektörü yalnız panelde RF konnektörü yokken ve kartta duvardan açılmamış çıkış
+      // varken (açılan portun konnektörüne panel parçası bağlanamaz, V2.19.1 rfOutputs); kart tarafı seçimi (rfPanelWhy)
+      const { why: panelWhy, boardFix } = rfPanelWhy();
+      const USE_WHY = { none: 'duvarda açıklık yok', service: 'duvarda açıklık yok', cable: 'rakor yerleşmedi; Panel elemanları bulgusu giderilmeli',
+        access: 'açıklık port kapağının altında, kapak kapalıyken dış anten takılı kalamaz' };
+      const smaPort = rfOuts.filter((o) => o.family === 'sma' || o.family === 'rpsma')
+        .map((o) => ({ o, pt: ports.find((q) => onPart(q, o)) })).find((x) => x.pt && (!seal || x.pt.usage !== 'field'));
+      let portFix = null;
+      let portWhy = '';
+      if (smaPort && seal) {
+        const { o, pt } = smaPort;
+        portWhy = ` ${o.name} portu (${FACE_LABEL[pt.side]}) "${USAGE_LABEL[pt.usage] || pt.usage}" kullanımında: ${USE_WHY[pt.usage] || 'dış antene yol yok'}.`;
+        if (panelTypeFor(o.name, 'panel')) portFix = { key: 'portUsage', value: `${pt.key}|field`, label: USAGE_LABEL.field };
+      } else if (smaPort) {
+        portWhy = ` ${smaPort.o.name} portunun (${FACE_LABEL[smaPort.pt.side]}) açıklığı kapalı.`;
+        portFix = { key: 'portEnable', value: smaPort.pt.key, label: 'Açıklığı aç', manual: true, manualWhy: 'açıklığı kullanıcı kapattı' };
+      }
+      const microOpen = rfOuts.find((o) => microCoax(o) &&
+        (ports.some((q) => onPart(q, o) && q.enabled && q.cut !== false) || facePorts.some((q) => onPart(q, o) && q.cut)));
+      const microWhy = microOpen ? ` ${microOpen.name} açıklıktan erişilir ama u.FL kart içi bağlantıdır, dış anten buna takılmaz: açıklık kapatılıp kart içinde pigtail'li SMA panel konnektörüne bağlanmalı.` : '';
+      const free = rfOuts.filter((o) => !portIds.has(o.id));
+      const sma = rfItems.length || !free.length ? null : smaFixFor(rfFamOf(free));
+      const why = panelWhy || portWhy || microWhy || (rfFamOf(rfOuts) ? '' : RF_NO_FAMILY);
+      const lidNote = mixedLid && !lidConductive ? ` ${lr.label} kapak RF geçirir ama kartta anten yok: kablolu iç anten kapağın altına alınmadıkça sinyal dışarı çıkmaz.` : '';
+      const outsText = rfOuts.length === 1 ? outName(rfOuts[0]) : rfOuts.slice(0, 2).map((o) => o.name).join(', ');
+      const fx = [portFix, sma, boardFix].filter(Boolean);
+      add('error', `${rules.label} gövde kartın RF çıkışını (${outsText}) kapalı kutuda bırakır: sinyal gövdeden çıkamaz. Dış anten panel RF konnektörüyle (u.FL'ye pigtail'li SMA, kenar SMA'ya kablo takımı) ya da duvardan açık port olarak çıkan SMA ile bağlanmalı.${why}${lidNote}`,
+        fx[0] || null, { partId: rfOuts[0].id }, 'RF-METAL-BODY', fx.length > 1 ? { fixes: fx } : null);
+    }
   } else if (conductiveBody) {
     // RF tanıma parça adına dayanır (V2.11, görülmemiş kartlar: radyo yongası yalnız parça numarasıyla adlandırılabilir); adıyla
     // tanınan parça yoksa metal gövdede addan bağımsız bilgi verilir
