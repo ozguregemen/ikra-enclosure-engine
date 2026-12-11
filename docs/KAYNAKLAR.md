@@ -619,6 +619,86 @@ Dil–ağız tolerans zinciri (`design.js` `lidFitStack`, LID-FIT-STACK), çalı
 - **[Z4]** Engineers Edge — *GD&T Fixed Fastener Condition Tolerance Calculator* (ASME Y14.5 Ek B). <https://engineersedge.com/fixed_fastener.htm>
   Kullanım: sabit bağlantı elemanı formülü H = F + T1 + T2; mevcut delikler tam yerinde (T2 = 0) sayılınca kutunun geçiş deliğinde konum sapması izni kenar başına (H − F)/2; uzun delikte uzun eksende uzamanın yarısı eklenir (REQ-MOUNT-HOLES; eşleme ve ortak kayma ayrımı proje kararı, V). Durum: arama özeti (V2.20); formül ASME Y14.5 Ek B'deki biçimiyle tutarlı, standart metni okunmadı.
 
+## Teknik resim (V2.21)
+
+Bu kaynaklar teknik resim paftası, görünüş yerleşimi, ölçü, balon ve yazı içindir (`web/js/drawing.js`, `drawing-layout.js`, `drawing-label.js`, `drawing-audit.js`; TASARIM §6.11).
+- Standartların baskıları ve durumları 2026-12-11'de iso.org katalog sayfalarından doğrulandı.
+- Standart metinleri satın alınmadı ve okunmadı. Değerler katalog özetinden, ikincil alıntılardan ve ücretsiz önizlemelerden alındı; tam metinden doğrulanamayanlar TASARIM'da (V) ile işaretlidir.
+- Literatür arama aracıyla, özet ve kaynakça kaydı üzerinden okundu; tam metinler açılmadı.
+
+- **[P1]** ISO — *ISO 5457:1999 Technical product documentation — Sizes and layout of drawing sheets* ve *Amd 1:2010*. <https://www.iso.org/standard/29017.html>; değişiklik <https://www.iso.org/standard/46218.html>
+  - Kullanım: A3 yatay pafta (420 × 297), sol kenar 20 mm, öteki kenarlar 10 mm, çerçeve 0,7 mm, ortalama işaretleri, ızgara.
+  - Durum: katalog sayfası (2026'da teyit edildi, güncel). Ortalama işaretinin uzunluğu, ızgaranın ve ölçek çubuğunun ayrıntıları ikincil alıntılardan (V).
+- **[P2]** ISO — *ISO 7200:2004 Technical product documentation — Data fields in title blocks and document headers*. <https://www.iso.org/standard/35446.html>
+  - Kullanım: antet alanları (yasal sahip, hazırlayan, onaylayan, belge türü, başlık, tanıtım numarası, revizyon, yayın tarihi, pafta numarası, dil); antet genişliği 180 mm.
+  - Durum: katalog sayfası (2. baskı, 2025'te teyit; 1984 baskısının yerine). Hangi alanların zorunlu olduğu tam metinden doğrulanmadı (V).
+- **[P3]** ISO — *ISO 128-1:2020 Technical product documentation (TPD) — General principles of representation — Part 1: Introduction and fundamental requirements*. <https://www.iso.org/standard/65296.html>
+  - Kullanım: genel ilkeler.
+  - Durum: katalog sayfası (2. baskı, 2003 baskısının yerine).
+- **[P4]** ISO — *ISO 128-2:2022 … Part 2: Basic conventions for lines*. <https://www.iso.org/standard/83355.html>
+  - Kullanım: çizgi grubu 0,35 / 0,18 (2:1); öncü çizgisi ve malzemede biten nokta ucu (eski ISO 128-22'nin öncü kuralları bu baskıdadır).
+  - Durum: katalog sayfası (2020 baskısının yerine).
+- **[P5]** ISO — *ISO 128-3:2022 … Part 3: Views, sections and cuts*. <https://www.iso.org/standard/83356.html>
+  - Kullanım: birinci açı düzeni, ok yöntemi, en az görünüş, gizli çizgiden kaçınma, kesit adları (eski ISO 128-30'un görünüş kuralları bu baskıdadır).
+  - Durum: katalog sayfası (2020 baskısının yerine).
+- **[P6]** ISO — *ISO 5456-2:1996 Technical drawings — Projection methods — Part 2: Orthographic representations*. <https://www.iso.org/standard/11502.html>
+  - Kullanım: birinci açı yöntemi ve antetteki simgesi.
+  - Durum: katalog sayfası (2025'te teyit). Simgenin orantıları (V).
+- **[P7]** ISO — *ISO 129-1:2018 Technical product documentation (TPD) — Presentation of dimensions and tolerances — Part 1: General principles* ve *Amd 1:2020*. <https://www.iso.org/standard/64007.html>; değişiklik <https://www.iso.org/standard/75971.html>
+  - Kullanım:
+    - toplam ölçüler;
+    - ölçü değeri ölçü çizgisine koşut, üstünde ve ortasına yakın;
+    - uzatma çizgisi ölçülen geometriden;
+    - tabloyla koordinat ölçülendirme ve başlangıç.
+  - Durum: katalog sayfası. Yeni baskı hazırlık aşamasında (ISO/AWI 129-1, <https://www.iso.org/standard/89306.html>).
+- **[P8]** ISO — *ISO 5455:1979 Technical drawings — Scales*. <https://www.iso.org/standard/11500.html>
+  - Kullanım: ölçek dizisi 2:1, 1:1, 1:2, 1:5, 1:10.
+  - Durum: katalog sayfası (2025'te teyit; sistematik gözden geçirmede).
+- **[P9]** ISO — *ISO 6433:2012 Technical product documentation — Part references*. <https://www.iso.org/standard/51527.html>
+  - Kullanım: balonlar satır ve sütunda; öncüler kısa ve kesişmez; paftadaki bütün balonlar aynı boyda.
+  - Durum: katalog sayfası (2023'te teyit).
+- **[P10]** ISO — *ISO 3098-1:2015 Technical product documentation — Lettering — Part 1: General requirements*. <https://www.iso.org/standard/65679.html>
+  - Kullanım: büyük harf yüksekliği h dizisi 1,8 / 2,5 / 3,5 / 5 / 7 mm. DejaVu Sans'ta büyük harf yüksekliği 0,729 em olduğundan yazı tipi boyu h / 0,729'dur (yazı tipinin ölçüsü; standart dışı).
+  - Durum: katalog sayfası (2. baskı, ISO 3098-0:1997'nin yerine, 2025'te teyit).
+- **[P11]** ISO — *ISO 2768-1:1989 General tolerances — Part 1: Tolerances for linear and angular dimensions without individual tolerance indications*. <https://www.iso.org/standard/7748.html>
+  - Kullanım: CNC paftasının notu "ISO 2768-m (ISO 2768-1:1989)".
+  - Durum: **2026-11'de geri çekildi**, yerine [P12]. Not eski baskıyı adıyla anar.
+- **[P12]** ISO — *ISO 2768:2026 Geometrical product specifications (GPS) — Dimensional tolerancing — Tolerance limits for general specification of linear and angular sizes*. <https://www.iso.org/standard/85741.html>
+  - Kullanım: yok (bilgi).
+  - Durum: katalog sayfası. Sınıf adları ve resim üstü gösterimi doğrulanamadı: ISO'nun çevrimiçi önizlemesi kullanım koşullarının kabulünü istiyor ve kullanıcı onayı olmadan açılmadı. Notlar sınıf eşlemesi doğrulanınca bu baskıya geçecek.
+- **[P13]** ISO — *ISO 20457:2018 Plastics moulded parts — Tolerances and acceptance conditions*. <https://www.iso.org/standard/68097.html>
+  - Kullanım: enjeksiyon paftasının notu "ISO 20457 TG6 (ISO 20457:2018)".
+  - Durum: 2026-08'de 2. baskısı çıktı ([P14]). Not eski baskıyı adıyla anar.
+- **[P14]** ISO — *ISO 20457:2026* (2. baskı). <https://www.iso.org/standard/90304.html>
+  - Kullanım: yok (bilgi).
+  - Durum: katalog sayfası. TG derecelerinin eşlemesi doğrulanamadı ([P12] ile aynı neden).
+- **[P15]** ISO 22081:2021 — genel geometrik ve genel boyut belirtimleri; ISO 2768-2:1989'un yerine.
+  - Kullanım: yok (bilgi).
+  - Durum: arama özeti (SIS ve DIN kayıtları); bağlantı kaydedilmedi.
+- **[P16]** M. A. Bekos, M. Kaufmann, A. Symvonis, A. Wolff — *Boundary labeling: Models and efficient algorithms for rectangular maps*, Computational Geometry: Theory and Applications 36(3), 2007, s. 215–236. <https://dblp.org/rec/journals/comgeo/BekosKSW07>
+  - Kullanım:
+    - dış etiketleme modeli: etiketler görünüşü çevreleyen bantlarda, düz öncülerle (`drawing-label.js`);
+    - toplam öncü uzunluğunu en aza indiren ikili eşlemede öncüler kesişmez, çünkü kesişen iki öncünün uçları takas edilince toplam üçgen eşitsizliğiyle kısalır;
+    - Ikra eşlemeyi Macar yöntemiyle çözer, engel yüzünden kalan kesişmeyi ayrıca giderir.
+  - Durum: özet ve kaynakça kaydı.
+- **[P17]** M. A. Bekos, B. Niedermann, M. Nöllenburg — *External Labeling Techniques: A Taxonomy and Survey*, Computer Graphics Forum 38(3), 2019, s. 833–860. doi:10.1111/cgf.13729; arXiv:1902.01454.
+  - Kullanım: dış etiketleme yöntemlerinin sınıflaması; kalite ölçütleri (öncü uzunluğu, kesişme, bükülme, etiket düzeni).
+  - Durum: özet ve kaynakça kaydı.
+- **[P18]** J. Christensen, J. Marks, S. Shieber — *An empirical study of algorithms for point-feature label placement*, ACM Transactions on Graphics 14(3), 1995.
+  - Kullanım: noktaya etiket yerleştirme NP-zordur; büyük problemlerde tavlama benzetimi en iyi sonucu verir. Ikra'nın görünüş başına en çok birkaç düzine balonunda kesin eşleme yeterli olduğundan sezgisel arama kullanılmadı.
+  - Durum: özet.
+- **[P19]** K. Hartmann, T. Götzelmann, K. Ali, T. Strothotte — *Metrics for Functional and Aesthetic Label Layouts*, Smart Graphics 2005, LNCS 3638, s. 115–126. doi:10.1007/11536482_10.
+  - Kullanım: denetimin ölçütleri (okunurluk, belirsizlik olmaması, çakışma, öncü uzunluğu); `drawing.html` özeti toplam ve en uzun öncüyü raporlar.
+  - Durum: özet.
+- **[P20]** W.-S. Ruy, Y.-S. Yang — *Overlap-avoidance algorithm for automatic generation of ship assembly drawings*, Journal of Marine Science and Technology 15, 2010, s. 386–394. doi:10.1007/s00773-010-0103-0.
+  - Kullanım: üretim resimlerinde balon çakışmasının bilinen bir sorun olduğu ve sonradan (genetik algoritma ve tavlamayla) düzeltilmesinin pahalı olduğu; Ikra balonları baştan çakışmasız yerleştirir.
+  - Durum: özet.
+- **[P21]** Dassault Systèmes — SOLIDWORKS yardımı, *Auto Balloon PropertyManager*. <https://help.solidworks.com/2017/English/SolidWorks/Sldworks/HIDD_DVE_AUTO_BALLOON.htm>
+  - Kullanım: balon düzenleri (kare, dairesel, üst, alt, sol, sağ) ve mıknatıslı çizgiler; ISO 6433'teki satır ve sütun düzeninin CAD karşılığı.
+  - Durum: arama özeti.
+
+ISO 273 ([N2]) teknik resimde değişmeden kullanılır (1979, 2024'te teyit).
+
 ## Kullanılmayan ya da erişilemeyen kaynaklar
 
 - GlobalSpec'in Ensinger veri sayfası listesi güvenlik denetimi (403) gösterdi; okunmadı. Yerine Ensinger'in kendi ürün sayfaları okundu ([V1]–[V5]).
@@ -626,6 +706,7 @@ Dil–ağız tolerans zinciri (`design.js` `lidFitStack`, LID-FIT-STACK), çalı
 - aPriori, DFMPro ve Xometry'nin DFM özellik açıklamaları (403 ve DNS hataları), Silicon Labs AN1088 ve modül veri sayfaları ile Semtech sayfaları (403 ve yönlendirme) okunamadı; atıf yapılmadı.
 - Enjeksiyonda et düzgünlüğü için anılan PT Online makalesi açılamadı; ±%10 düzgünlük hedefi bu yüzden kullanılmadı.
 - FDM'de damla biçimli yatay delik ve 8 mm'ye kadar desteksiz yatay delik bilgisi doğrulayıcının andığı Makerverse FDM kılavuzundadır; bağlantısı kayıtlı olmadığından atıf yapılmadı.
+- ISO'nun çevrimiçi önizleme platformu (OBP) ISO 2768:2026 ve ISO 20457:2026 için kullanım koşullarının kabulünü istiyor; kullanıcı onayı olmadan açılmadı (V2.21, [P12], [P14]). PTC Creo'nun balon ve ölçü temizleme ile çakışma denetimi düzeyleri arama özetinde görüldü; bağlantısı kayıtlı olmadığından atıf yapılmadı.
 
 ## Katalog anahtarları
 
@@ -647,6 +728,12 @@ Dil–ağız tolerans zinciri (`design.js` `lidFitStack`, LID-FIT-STACK), çalı
 | Takma yönü ve kapak açıklığı (V2.18) | Y1 `klcF36`, Y2 `jstXh`, Y3 `ipexMate`, Y4 `refDes`, Y5 `yapp`, Y7 `rpi4Case`, Y9 `prnPi`, Y11 `pololuHousing`, Y12 `rpiCamCable`, Y13 `flirBend`, Y14 `mil1472`, Y15 `spyridi` |
 
 ## Sürüm geçmişi
+
+- **V2.21 (Aralık 2026):** teknik resim için kaynaklar; yeni "Teknik resim" bölümü ([P1]–[P21]).
+  - Standartlar: pafta, antet, çizgi, görünüş, izdüşüm, ölçü, ölçek, balon ve yazı ([P1]–[P10]); baskı ve durumları iso.org'dan doğrulandı, metinleri okunmadı.
+  - Tolerans notlarındaki iki standardın durumu: ISO 2768-1:1989 geri çekildi ([P11] → [P12]); ISO 20457'nin 2. baskısı çıktı ([P13] → [P14]); ayrıca ISO 22081 ([P15]).
+  - Etiket yerleştirme literatürü ([P16]–[P20]) ve SOLIDWORKS balon düzenleri ([P21]).
+  - Katalog anahtarı eklenmedi; kural sayısı değişmedi (161).
 
 - **V2.20 (Aralık 2026):** mekanik gözden geçirme. IP67 kapak geçişi için [M58] Bivar PLTR2 müşteri çizimi (kullanıcı izniyle indirilip okundu) ve [M59] Schneider Electric SSS (daldırma sınıfı su jetini kapsamaz; arama özeti); yeni "Tolerans zinciri ve kurulum ölçüleri" bölümü ([Z1] ISO 1:2022 referans sıcaklığı, [Z2] tolerans analizi (okundu), [Z3] PTC yığma türleri, [Z4] ASME Y14.5 Ek B sabit bağlantı elemanı). Aynı malzemede boy payının dörtte birinin ilişkisiz sayılması, bulgu düzeyi eşikleri, girilmeyen aralığın −20…60 °C alınması ve delik eşlemesi varsayımdır (V). Katalogda altı kaynak anahtarı ve dört kural eklendi (IP-PANEL-PASS, LID-FIT-STACK, REQ-ENVELOPE, REQ-MOUNT-HOLES): 161 kural.
 

@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teknik resim testi</title>
+<style>
+  :root { --bg: #fff; --fg: #1d1f24; --muted: #667; --ok: #1a7f37; --bad: #c62828; --line: #dde; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #15171b; --fg: #e8e8ea; --muted: #99a; --ok: #4cc26b; --bad: #ff6b6b; --line: #333; } }
+  body { background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; margin: 16px; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  .sum { margin: 8px 0 16px; font-weight: 600; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: left; vertical-align: top; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .muted { color: var(--muted); }
+  code { font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>Teknik resim: örnek kartlarda pafta denetimi</h1>
+<p class="muted">Her örnek kart uygulamada (<code>index.html?selftest=…</code>) iki yapılandırmayla açılır: varsayılan ve IP67 (iki kulak,
+  RF konnektörü, rakor). Katı model hazır olunca teknik resim istenir; rapor dışındaki her pafta çakışma denetiminden
+  (<code>js/drawing-audit.js</code>) geçer, Gövde ve Kapak ölçeği V2.20'deki ölçekle karşılaştırılır. Sonuçta pafta başına özet
+  (<code>summary</code>: ölçek, ok yöntemindeki görünüşler, balon sayısı, öncü uzunlukları) yer alır.
+  Pencere ilk açıldığında yakınlaştırma düğmeleri de denenir. Başsız çalıştırma:
+  <code>tools/testpage.ps1 -Page test/drawing.html -TimeoutSec 900</code>; tek durum için
+  <code>?board=pico-w&amp;cfg=IP67</code> eklenir.</p>
+<div class="sum" id="sum">Çalışıyor…</div>
+<table><thead><tr><th>Sonuç</th><th>Test</th><th>Ayrıntı</th></tr></thead><tbody id="rows"></tbody></table>
+<script type="module">
+import { auditSheet } from '../js/drawing-audit.js';
+
+const results = [];
+const check = (name, pass, detail = '') => results.push({ name, pass: !!pass, detail: String(detail).slice(0, 600) });
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const J = (v) => JSON.stringify(v);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms, step = 250) {
+  const t0 = performance.now();
+  for (;;) {
+    let v = null;
+    try {
+      v = fn();
+    } catch {
+      v = null;
+    }
+    if (v) return v;
+    if (performance.now() - t0 > ms) return null;
+    await sleep(step);
+  }
+}
+
+const BOARDS = ['arduino-uno-r3', 'beaglebone-black', 'esp32-devkitc', 'jetson-nano', 'nucleo-64', 'olimex-esp32-evb', 'ornek-kart',
+  'pico-w', 'raspberry-pi-4b'];
+// IP67: spec'in Amaç bölümündeki ölçümün yapılandırması (iki kulak, +X'te IP67 SMA, +Y'de M12 rakor)
+const IP67 = { process: 'fdm', material: 'petg', sealing: 'IP67', mount: { type: 'ears', size: 'M4', count: 2, axis: 'auto', hole: 'round' },
+  panelParts: [{ uid: 'r1', type: 'sma-bh-ip67', face: '+X' }, { uid: 'g1', type: 'gland', size: 'M12', face: '+Y' }] };
+const CFGS = [{ id: 'varsayılan', cfg: null }, { id: 'IP67', cfg: IP67 }];
+// V2.20'deki Gövde/Kapak ölçekleri [varsayılan, IP67] (spec eki): yeni yerleşim bunlardan küçük ölçek seçmez
+const BASE = {
+  'arduino-uno-r3': ['1:1/1:2', '1:2/1:2'], 'beaglebone-black': ['1:1/1:2', '1:2/1:5'], 'esp32-devkitc': ['1:1/1:1', '1:2/1:2'],
+  'jetson-nano': ['1:2/1:2', '1:2/1:2'], 'nucleo-64': ['1:2/1:2', '1:2/1:2'], 'olimex-esp32-evb': ['1:2/1:2', '1:2/1:2'],
+  'ornek-kart': ['1:1/1:1', '1:2/1:2'], 'pico-w': ['1:1/1:1', '1:2/1:2'], 'raspberry-pi-4b': ['1:1/1:2', '1:2/1:2'],
+};
+const ratio = (s) => {
+  const m = /(\d+):(\d+)/.exec(s || '');
+  return m ? +m[1] / +m[2] : NaN;
+};
+const GATE = /hazır|uygun değil|son inceleme/i;
+const summary = [];
+let zoomDone = false; // yakınlaştırma testi pencere ilk açıldığında bir kez koşar
+
+async function runCase(board, c) {
+  const tag = `çizim ${board} ${c.id}`;
+  const fr = document.createElement('iframe');
+  fr.style.cssText = 'position:fixed;left:-4000px;top:0;width:1280px;height:900px;border:0;';
+  fr.src = `../index.html?selftest=${encodeURIComponent(board)}&build=1&instant=1${c.cfg ? `&cfg=${encodeURIComponent(J(c.cfg))}` : ''}`;
+  document.body.appendChild(fr);
+  try {
+    const doc = () => fr.contentDocument;
+    const $ = (sel) => doc()?.querySelector(sel);
+    // Hazır: düğme etkin ve geçit kartı "hazır / uygun değil / son inceleme" der. İlk durumda OCCT derlenir: 120 s beklenir.
+    // Tıklama, o anda anında tasarımın tetiklediği yeni katı model oluşuyorsa uygulamaca düşürülür ("Hazırlanıyor…" olmaz):
+    // o zaman hazır olması yeniden beklenir ve en çok dört kez denenir
+    const isReady = () => {
+      const b = $('#drawing-main');
+      return b && !b.disabled && GATE.test($('#export-gate')?.textContent || '');
+    };
+    const yineDe = () => [...(doc()?.querySelectorAll('#confirm-actions button') || [])].find((b) => /^Yine de/.test(b.textContent) && b.closest('dialog')?.open);
+    const busy = () => /Hazırlanıyor/.test($('#drawing-main .btn-label')?.textContent || '');
+    let opened = false;
+    for (let attempt = 0; attempt < 4 && !opened; attempt++) {
+      if (!(await until(isReady, attempt ? 60000 : 120000))) break;
+      await sleep(2500);
+      $('#drawing-main').click();
+      const first = await until(() => $('#sheet-tab-0') || yineDe() || busy(), 8000, 100);
+      if (first && first !== true && first.id !== 'sheet-tab-0') first.click(); // açık hata: "Yine de indir"
+      if (await until(() => $('#sheet-tab-0') || busy(), 5000, 100)) opened = !!(await until(() => $('#sheet-tab-0'), 60000));
+    }
+    if (!opened) {
+      check(`${tag}: paftalar açıldı`, false, `pafta sekmesi açılmadı; geçit: ${($('#export-gate')?.textContent || '').trim().slice(0, 200)}`);
+      return;
+    }
+    const labels = [...doc().querySelectorAll('#dd-tabs [data-sheet]')].map((t) => t.textContent.replace(/^\d+\s*·\s*/, '').trim());
+    const sheets = [];
+    for (let i = 0; i < labels.length; i++) {
+      if (/DFM İnceleme Raporu/.test(labels[i])) continue;
+      // Sekme tıklanınca sekmeler yeniden çizilir: düğme her seferinde yeniden bulunur
+      doc().getElementById(`sheet-tab-${i}`)?.click();
+      await until(() => $('#dd-body')?.getAttribute('aria-labelledby') === `sheet-tab-${i}`, 3000, 50);
+      const m = /\((\d+:\d+)\)\s*$/.exec(labels[i]);
+      sheets.push({ title: labels[i].replace(/\s*\(\d+:\d+\)\s*$/, ''), scale: m ? m[1] : null, svg: $('#dd-body svg')?.outerHTML || '' });
+    }
+    check(`${tag}: paftalar açıldı`, sheets.length >= 3, J(sheets.map((s) => `${s.title}${s.scale ? ` (${s.scale})` : ''}`)));
+    for (const s of sheets) {
+      const r = auditSheet(s.svg);
+      const bad = Object.entries(r.counts).filter(([, v]) => v);
+      check(`${tag} ${s.title}: çakışma yok`, bad.length === 0, J({ counts: Object.fromEntries(bad), issues: r.issues.slice(0, 5) }));
+      const holder = document.createElement('div');
+      holder.innerHTML = s.svg;
+      const moved = [...new Set([...holder.querySelectorAll('[data-role="viewarrow"]')].map((e) => e.getAttribute('data-letter')).filter(Boolean))];
+      summary.push({ board, cfg: c.id, sheet: s.title, scale: s.scale, moved, balloons: r.metrics.balloons,
+        leaderTotal: Math.round(r.metrics.leaderTotal * 10) / 10, leaderMax: Math.round(r.metrics.leaderMax * 10) / 10 });
+    }
+    const base = BASE[board][c.cfg ? 1 : 0];
+    const want = base.split('/').map(ratio);
+    const got = ['Gövde', 'Kapak'].map((t) => sheets.find((s) => s.title === t)?.scale || null);
+    check(`${tag}: Gövde ve Kapak ölçeği bugünkünden küçük değil`, got.every((g, i) => ratio(g) >= want[i] - 1e-9),
+      J({ önce: base, şimdi: got.join('/') }));
+    if (!zoomDone) {
+      zoomDone = true;
+      await zoomCheck(fr, $);
+    }
+  } finally {
+    fr.remove();
+  }
+}
+
+// Pencere başlığındaki "−", "Sığdır", "+" ve Ctrl + tekerlek: pafta genişliği ×1,25 adımla büyür, "Sığdır" ilk genişliğe
+// döner, sekme değişince yakınlaştırma korunur, tekerlek olayı tarayıcının sayfa yakınlaştırmasına geçmez (preventDefault)
+async function zoomCheck(fr, $) {
+  const w = () => $('#dd-body svg')?.getBoundingClientRect().width || 0;
+  const zin = $('#dd-zoom-in');
+  const zfit = $('#dd-zoom-fit');
+  const w0 = w();
+  if (!zin || !zfit || !$('#dd-zoom-out') || !w0) {
+    check('çizim yakınlaştırma', false, `düğmeler ya da pafta yok: ${J({ in: !!zin, fit: !!zfit, out: !!$('#dd-zoom-out'), w0 })}`);
+    return;
+  }
+  zin.click();
+  await sleep(60);
+  const w1 = w();
+  fr.contentDocument.getElementById('sheet-tab-0')?.click(); // başka pafta: yakınlaştırma korunur
+  await sleep(60);
+  const w1b = w();
+  $('#dd-zoom-fit').click();
+  await sleep(60);
+  const w2 = w();
+  const body = $('#dd-body');
+  const r = body.getBoundingClientRect();
+  const ev = new fr.contentWindow.WheelEvent('wheel', { ctrlKey: true, deltaY: -100, bubbles: true, cancelable: true,
+    clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 });
+  body.dispatchEvent(ev);
+  await sleep(60);
+  const w3 = w();
+  $('#dd-zoom-fit').click();
+  const ok = Math.abs(w1 / w0 - 1.25) <= 0.02 && Math.abs(w1b - w1) <= 1 && Math.abs(w2 - w0) <= 1 && w3 > w0 + 1 && ev.defaultPrevented;
+  check('çizim yakınlaştırma', ok, J({ w0, w1, w1b, w2, w3, preventDefault: ev.defaultPrevented }));
+}
+
+// İsteğe bağlı süzgeç (hızlı koşu): ?board=<kart>&cfg=<varsayılan|IP67>
+const QS = new URLSearchParams(location.search);
+for (const board of BOARDS.filter((b) => !QS.get('board') || b === QS.get('board'))) {
+  for (const c of CFGS.filter((x) => !QS.get('cfg') || x.id === QS.get('cfg'))) {
+    try {
+      await runCase(board, c);
+    } catch (e) {
+      check(`çizim ${board} ${c.id}: durum istisnasız çalışır`, false, String(e?.stack || e));
+    }
+  }
+}
+
+// ---------- Sonuç ----------
+const failed = results.filter((r) => !r.pass);
+document.getElementById('sum').innerHTML = failed.length
+  ? `<span class="bad">${failed.length} / ${results.length} test başarısız</span>`
+  : `<span class="ok">${results.length} testin tümü geçti</span>`;
+document.getElementById('rows').innerHTML = results.map((r) => `<tr><td class="${r.pass ? 'ok' : 'bad'}">${r.pass ? 'geçti' : 'KALDI'}</td><td>${esc(r.name)}</td><td class="muted">${esc(r.detail)}</td></tr>`).join('');
+console.log('IKRA-TEST-RESULT ' + J({ total: results.length, failed: failed.length, failures: failed, summary }));
+console.log('IKRA-TEST-DONE');
+</script>
+<script>
+  window.addEventListener('error', (e) => console.log('IKRA-TEST-ERROR ' + (e.message || e.error)));
+  window.addEventListener('unhandledrejection', (e) => console.log('IKRA-TEST-ERROR ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason)));
+</script>
+</body>
+</html>

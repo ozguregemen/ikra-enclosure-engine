@@ -11,7 +11,7 @@
   <!-- Tema ve görünüm düzeyi ilk boyamadan önce uygulanır (açık/koyu ya da Temel/Gelişmiş arasında yanıp sönmesin) -->
   <script>try { var t = localStorage.getItem('ikra.theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); if (localStorage.getItem('ikra.uiMode') === 'advanced') document.documentElement.setAttribute('data-mode', 'advanced'); } catch (e) { /* depolama kapalı */ }</script>
   <!-- CSS adresi sürümlü (APP_VERSION, js/main.js): Pages dosyaları 10 dakika önbellekte tutar; yeni sayfa eski CSS'le açılmasın -->
-  <link rel="stylesheet" href="css/style.css?v=0.41.0">
+  <link rel="stylesheet" href="css/style.css?v=0.42.0">
   <script type="importmap">
     {
       "imports": {
@@ -654,6 +654,11 @@
       <div class="seg" id="dd-tabs" role="tablist" aria-label="Paftalar"></div>
       <span class="spacer"></span>
       <span class="muted small" id="dd-status"></span>
+      <div class="dd-zoom" role="group" aria-label="Yakınlaştırma">
+        <button type="button" class="btn sm" id="dd-zoom-out" aria-label="Uzaklaştır" title="Uzaklaştır (Ctrl + tekerlek)">−</button>
+        <button type="button" class="btn sm" id="dd-zoom-fit" title="Paftayı pencere genişliğine sığdır">Sığdır</button>
+        <button type="button" class="btn sm" id="dd-zoom-in" aria-label="Yakınlaştır" title="Yakınlaştır (Ctrl + tekerlek)">+</button>
+      </div>
       <button type="button" class="btn primary" id="dd-pdf">PDF indir</button>
       <button type="button" class="btn" id="dd-close">Kapat</button>
     </div>

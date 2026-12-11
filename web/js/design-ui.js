@@ -4648,6 +4648,7 @@ export function createDesignUI({ viewer, ui }) {
       return;
     }
     state.sheetIdx = 0;
+    if (!dialog.open) zoom = 1; // yeni açılan pencerede pafta sığdırılmış gelir
     renderSheet();
     $('#dd-status').textContent = `${state.sheets.length} pafta · ${Math.round(msg.ms)} ms`;
     if (!dialog.open) dialog.showModal();
@@ -4661,7 +4662,46 @@ export function createDesignUI({ viewer, ui }) {
       `<button type="button" role="tab" data-sheet="${i}" id="sheet-tab-${i}" aria-selected="${i === state.sheetIdx}" tabindex="${i === state.sheetIdx ? 0 : -1}">${i + 1} · ${esc(s.title)}${scaleOf(s)}</button>`).join('');
     $('#dd-body').innerHTML = state.sheets[state.sheetIdx].svg;
     $('#dd-body').setAttribute('aria-labelledby', `sheet-tab-${state.sheetIdx}`);
+    applyZoom(); // sekme değişince yakınlaştırma ve kaydırma yeri korunur
   }
+
+  // Yakınlaştırma (V2.21): 1 = pafta pencere genişliğine sığar; düğmelerle × 1,25 adım, 1…4 kat.
+  // Ctrl + tekerlek (dokunmatik yüzeyde kıstırma) tarayıcının sayfa yakınlaştırması yerine paftayı büyütür.
+  const ZOOM = { min: 1, max: 4, step: 1.25 };
+  let zoom = 1;
+  function applyZoom() {
+    const svg = $('#dd-body svg');
+    if (svg) svg.style.width = `${Math.round(zoom * 1000) / 10}%`;
+    // Düğmeler yoksa (önbellekteki eski index.html, yeni betik) yakınlaştırma sessizce devre dışı kalır
+    const [zOut, zIn] = [$('#dd-zoom-out'), $('#dd-zoom-in')];
+    if (zOut) zOut.disabled = zoom <= ZOOM.min + 1e-6;
+    if (zIn) zIn.disabled = zoom >= ZOOM.max - 1e-6;
+  }
+  /** Yakınlaştırmayı değiştirir; pencerede yeri değişmeyen nokta imlecin altı (tekerlek) ya da görünen alanın ortasıdır */
+  function setZoom(z, at = null) {
+    const next = Math.min(ZOOM.max, Math.max(ZOOM.min, z));
+    if (Math.abs(next - zoom) < 1e-6) return;
+    const body = $('#dd-body');
+    const r = body.getBoundingClientRect();
+    const ax = at ? at.clientX - r.left - body.clientLeft : body.clientWidth / 2;
+    const ay = at ? at.clientY - r.top - body.clientTop : body.clientHeight / 2;
+    const fx = (body.scrollLeft + ax) / body.scrollWidth;
+    const fy = (body.scrollTop + ay) / body.scrollHeight;
+    zoom = next;
+    applyZoom();
+    body.scrollLeft = fx * body.scrollWidth - ax;
+    body.scrollTop = fy * body.scrollHeight - ay;
+  }
+  $('#dd-zoom-in')?.addEventListener('click', () => setZoom(zoom * ZOOM.step));
+  $('#dd-zoom-out')?.addEventListener('click', () => setZoom(zoom / ZOOM.step));
+  $('#dd-zoom-fit')?.addEventListener('click', () => setZoom(1));
+  $('#dd-body').addEventListener('wheel', (e) => {
+    if (!e.ctrlKey || !state.sheets) return;
+    e.preventDefault();
+    // Bir tekerlek çentiği (100 px) bir adım; satır ve sayfa kipindeki tekerlekler piksele çevrilir, tek olayda en çok 3 adım
+    const px = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 800 : 1);
+    setZoom(zoom * ZOOM.step ** (-Math.max(-300, Math.min(300, px)) / 100), e);
+  }, { passive: false });
 
   $('#drawing-btn').addEventListener('click', () => { drawingOpener = $('#drawing-btn'); gated(requestDrawing); });
   $('#drawing-main').addEventListener('click', () => { drawingOpener = $('#drawing-main'); gated(requestDrawing); });

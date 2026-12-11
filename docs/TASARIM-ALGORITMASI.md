@@ -338,9 +338,9 @@ Sorun satırında düzeltmenin ilk seçeneği ve "Göster" bulunur; düzeltmesi 
 
 ### 6.9 DFM rapor paftası
 
-İnceleme varsa teknik resim setine "DFM İnceleme Raporu" paftası (sözleşme C) eklenir; çizim paftalarıyla aynı çerçeve ve anteti taşır, ölçek "—" yazılır ve taşan tablolar başlığı yinelenerek yeni paftada sürer. İçerik: karar kutusu (ÜRETİME HAZIR / UYARILARLA HAZIR / ÜRETİME UYGUN DEĞİL), beş sayım hücresi (hata, uyarı, bilgi, uygun, muaf), döngü satırı (inceleme turu, otomatik düzeltme sayısı, durma nedeni), oluşturma zamanı ve sürüm, otomatik düzeltmeler (kural, parametre, değişim, açıklama ve "Neden: ölçülen …, gerekli …"), reddedilen düzeltmeler (kilitli dış ölçü yüzünden reddedilende ölçü, olacağı değer, kilitli sınır, fazlalık ve büyüyen katkı, V2.20), açık bulgular (hata, uyarı, bilgi; kural kimliği, parça, ölçülen / sınır ve kaynak numaraları), muaf bulgular ve gerekçeleri, uygun kontrol sayısı, numaralı kaynak listesi ve her paftada sorumluluk notu. Sayımlar ve karar listelenen bulgulardan yeniden türetilir; verilen karar yalnızca ağırlaştırılabilir, tablo ile karar kutusu hiçbir zaman çelişmez.
+İnceleme varsa teknik resim setine "DFM İnceleme Raporu" paftası (sözleşme C) eklenir; A4 yatay kalır ve V2.20'deki çerçeveyi ve anteti taşır (çizim paftaları V2.21'den beri A3 ve ISO 7200 antetlidir, §6.11), ölçek "—" yazılır ve taşan tablolar başlığı yinelenerek yeni paftada sürer. İçerik: karar kutusu (ÜRETİME HAZIR / UYARILARLA HAZIR / ÜRETİME UYGUN DEĞİL), beş sayım hücresi (hata, uyarı, bilgi, uygun, muaf), döngü satırı (inceleme turu, otomatik düzeltme sayısı, durma nedeni), oluşturma zamanı ve sürüm, otomatik düzeltmeler (kural, parametre, değişim, açıklama ve "Neden: ölçülen …, gerekli …"), reddedilen düzeltmeler (kilitli dış ölçü yüzünden reddedilende ölçü, olacağı değer, kilitli sınır, fazlalık ve büyüyen katkı, V2.20), açık bulgular (hata, uyarı, bilgi; kural kimliği, parça, ölçülen / sınır ve kaynak numaraları), muaf bulgular ve gerekçeleri, uygun kontrol sayısı, numaralı kaynak listesi ve her paftada sorumluluk notu. Sayımlar ve karar listelenen bulgulardan yeniden türetilir; verilen karar yalnızca ağırlaştırılabilir, tablo ile karar kutusu hiçbir zaman çelişmez.
 
-**Çizim paftalarının yerleşimi (V2.20).** Yazı genişliği PDF'in yazı tipinin (DejaVu Sans 2.37.3) karakter genişlikleriyle ölçülür (`textwidth.js`); her yazı sol çapalıdır, çerçeveden taşmaz ve antete binmez. Sağ sütundaki tablolar (panel delikleri, bağlantı elemanları ve öteki listeler) ile notlar (conta: kanal ve O-ring ölçüleri, tolerans, üretim notları) kısaltılmaz ve atlanmaz: uzun hücre sütun genişliğine sığan satırlara bölünür (boşluksuz parça adı alt çizgi ya da tireden), satır yüksekliği satır sayısıyla büyür. Notlar her şey paftaya sığıyorsa sığan en büyük boyla (2,2–1,6 mm), sığmıyorsa 2,0 mm ile yazılır. Sığmayan tablo satırı ya da not maddesi (bölünmeden) parçanın devam paftasına geçer: devam paftası ait olduğu paftanın hemen ardından gelir ("Gövde (devam)"), blok başlığı "(devam)" ile yinelenir. Pafta numarası her paftada sıra / toplamdır (devam ve rapor paftaları dahil). Antet hücresindeki yazı 1,8 mm'ye kadar küçülür, yine sığmazsa yalnız antette sonu "…" ile kısaltılır. IP'li tasarımda montaj paftasına bir kez "Fiziksel IP testi yapılmadı … IEC 60529" notu yazılır; geometrik kontrollerin sonucu ayrı söylenir (§9.2).
+**Çizim paftalarının yerleşimi (V2.20).** Yazı genişliği PDF'in yazı tipinin (DejaVu Sans 2.37.3) karakter genişlikleriyle ölçülür (`textwidth.js`); her yazı sol çapalıdır, çerçeveden taşmaz ve antete binmez. Sağ sütundaki tablolar (panel delikleri, bağlantı elemanları ve öteki listeler) ile notlar (conta: kanal ve O-ring ölçüleri, tolerans, üretim notları) kısaltılmaz ve atlanmaz: uzun hücre sütun genişliğine sığan satırlara bölünür (boşluksuz parça adı alt çizgi ya da tireden), satır yüksekliği satır sayısıyla büyür. Notlar ve tablo hücreleri V2.21'den beri h 1,8 ile yazılır (ISO 3098, §6.11); V2.20'de yazı tipi boyu 2,2–1,6 mm arasından seçiliyordu. Sığmayan tablo satırı ya da not maddesi (bölünmeden) parçanın devam paftasına geçer: devam paftası ait olduğu paftanın hemen ardından gelir ("Gövde (devam)"), blok başlığı "(devam)" ile yinelenir. Pafta numarası her paftada sıra / toplamdır (devam ve rapor paftaları dahil). Antet değeri h 1,8'e kadar küçülür, yine sığmazsa yalnız antette sonu "…" ile kısaltılır. IP'li tasarımda montaj paftasına bir kez "Fiziksel IP testi yapılmadı … IEC 60529" notu yazılır; geometrik kontrollerin sonucu ayrı söylenir (§9.2).
 
 ### 6.10 Anında tasarım
 
@@ -388,6 +388,86 @@ Yeni kartta sabitleme 4 kulak, M4 ile başlar. Proje dosyasında sabitleme alan�
 **Rapor.** Gelişmiş görünümde 3. adımın başındaki "Anında tasarım" kutusu her kararı nedeniyle listeler: giderdiği bulgunun kuralı ve metninin ilk cümlesi, önleyici kararda giderdiği kurallar. Kalan hata ve uyarılar gerekçesiyle yazılır: katı modelde denetlenir; gereksinimden gelir (REQ-TEMP: malzeme kullanıcıya kalır); kullanıcı girdisi gerekir (ör. fiş ölçüsü); kullanıcı kararı gerekir (seçilen port kullanımı korunur, V2.11); kart için en az N delik korunur; önerilen çözüm denendi, toplamda daha iyi sonuç vermedi; yalnız kullanıcıya önerilen düzeltmeyi (ör. hazır aralayıcı) arama denemez, karar kullanıcınındır (V2.14, önceki iki gerekçeye eklenir); bu kararlarla giderilemiyor (gereksinim ya da kart geometrisi). Alt satırda varsayılan kararlarla ön incelemenin sayımları, değerlendirilen aday sayısı ve süre bulunur. Kutu yalnızca uygulandığı tasarım durumunda görünür: başka bir değişiklikte ya da geri almada gizlenir, yinelenince geri gelir.
 
 **Sınırlar.** Yalnızca ön inceleme bulguları aranır; katı model sonrası (GEO) bulgular aramaya girmez. Uyarılar eşit sayılır: bir uyarıyı başka bir uyarıyla değiştiren karar yapılmaz. Örneğin FDM'de antene yakın iki delik varsa PA66 vida pirinç insertleri kaldırmaz, doğrudan diş FAS-INSERT-PROCESS uyarısı doğurur ve 4 delikten 3'ü korunduğu için RF-KEEPOUT-METAL kalır. Arama yereldir: hiçbir bulgunun önermediği bir karara (ör. naylon aralayıcı) gidemez. Sonuç kural kataloğu kadar iyidir ve mühendis incelemesinin yerini tutmaz (§12).
+
+### 6.11 Teknik resim düzeni
+
+V2.21'den beri gövde, kapak, montaj ve port kapağı paftaları teknik resim standartlarına göre çizilir. Standartlar, baskıları ve durumları KAYNAKLAR [P1]–[P15]'tedir; standart metinleri satın alınmadı. Değerler katalog sayfalarından, ikincil alıntılardan ve ücretsiz önizlemelerden alındı; tam metinden doğrulanamayanlar (V) ile işaretlidir. İlgili kod `web/js/drawing.js` (paftalar), `drawing-layout.js` (birinci açı dizilişi, hiza, ok yöntemi), `drawing-label.js` (balon yuvaları ve eşleme) ve `drawing-audit.js`'tir (denetim, yalnız testlerde). DFM rapor paftası (§6.9) A4 yatay kalır.
+
+**Pafta [P1], [P2], [P6].**
+- A3 yatay, 420 × 297 mm. Çerçeve x 20–410, y 10–287 (sol kenar 20 mm, öteki kenarlar 10 mm), çizgi 0,7 mm.
+- Dört ortalama işareti var; kenar şeridinde 50 mm'lik ızgara bulunur, sütunlar rakamla, satırlar harfle adlanır.
+- Ölçek çubuğu çerçevenin içinde, sol alttadır.
+- Antet ISO 7200 alanlarıyla x 230–410, y 251–287'dedir (180 mm, üç sıra). Alanlar: yasal sahip, hazırlayan, onaylayan, malzeme, üretim, koruma, başlık, tanıtım numarası, revizyon, izdüşüm simgesi, ölçek, boyut, birim, tarih, pafta numarası (sıra / toplam), dil ve belge türü.
+- Alan adı h 1,8, değer h 2,5 ile yazılır. Sığmayan değer h 1,8'e dek küçülür, yine sığmazsa sonu "…" ile kısaltılır.
+- Antette birinci açı simgesi (ISO 5456-2) vardır.
+- ISO 7200'de hangi alanların zorunlu olduğu, simgenin orantıları ve ISO 5457'deki ortalama işareti, ızgara ve ölçek çubuğu ayrıntıları ikincil kaynaklardandır (V).
+
+**Yazı ve çizgi [P4], [P10].**
+- Yazı boyu büyük harf yüksekliği h ile verilir:
+  - ölçü değeri ve açıklamalar h 2,5;
+  - görünüş başlığı h 3,5 kalın;
+  - tablo hücresi ve notlar h 1,8;
+  - blok başlıkları h 2,5 kalın;
+  - antet başlığı h 5 kalın.
+- PDF'in yazı tipinde (DejaVu Sans) büyük harf yüksekliği 0,729 em'dir. SVG'ye yazılan yazı tipi boyu bu yüzden h / 0,729'dur (1,8 → 2,469; 2,5 → 3,429; 3,5 → 4,801; 5 → 6,859).
+- Yazı kutusu taban çizgisinin 0,928 em üstünden 0,236 em altına uzanır; yatay genişlik `textwidth.js` ile ölçülür.
+- Çizgi grubu 0,35 / 0,18 mm'dir (ISO 128-2'nin 2:1 oranı).
+
+**Görünüşler [P5], [P6].**
+- *Birinci açı.* ÖN ortadadır. SAĞ (+X'ten bakış) ÖN'ün solunda, SOL sağında, ARKA en sağda, ÜST ÖN'ün altında durur. Kapakta ALT (iç yüz) ÖN'ün üstünde, ÜST altındadır.
+- *Hiza.* Aynı X değeri ÖN'de ve ÜST'te aynı kâğıt x'ine, bir satırdaki görünüşlerde aynı Z aynı y'ye düşer. Denetim bunu sayar.
+- *En az görünüş.* Gövdede ÖN ve ÜST her zaman çizilir. SAĞ, SOL ve ARKA yalnız o yüzde port, panel deliği ya da geçme penceresi varsa çizilir.
+- *Gizli çizgi* hiçbir paftada çizilmez.
+- *Görünüş kutusu* yol parçalarının uç noktalarından değil, yay ve Bézier tepelerini de kapsayan gerçek eğri kutusundan hesaplanır. V2.20'de 1:2'de kulak yayı kutudan 3 mm taşıyor, başlık yayın üstüne düşüyordu.
+- *Ok yöntemi.* Tam birinci açı paftaya sığmazsa 1:1 ve altındaki ölçeklerde bir ya da daha çok yükselti ÜST'ün yanına taşınır. ÜST'te harfli ok (A, B, …) bakış yönünü gösterir; taşınan görünüşün başlığı "A (ARKA, +Y)" olur.
+
+**Ölçüler ve koordinat başlangıcı [P7].**
+- Toplam L, W ve H ölçülür; ölçü çizgisi görünüş kutusundan 8 mm uzaktadır.
+- Uzatma çizgileri ölçülen geometriden başlar; yuvarlatılmış köşede kenarların kesişiminden çıkar.
+- Ölçü değeri ölçü çizgisine koşut, üstünde ve ortasına yakın yazılır. Önceden çizilmiş bir yazıya 0,6 mm'den yakınsa oklar arasında 0,25 mm adımla ortaya en yakın boş yere kayar.
+- Delik ve açıklık yerleri tablolardadır (koordinat ölçülendirme). Koordinat başlangıcı (Ø 2,5 daire, X ve Y okları) gövdenin her görünüşünde, kapakta yalnız ÜST'te gösterilir.
+
+**Balonlar [P9], [P16]–[P21].**
+- Balon yuvaları görünüşü çevreleyen bantlardadır; balonlar ISO 6433'teki gibi satır ve sütunda durur ve görünüşün içine girmez.
+- Her öğe bir yuvaya atanır. Atama, toplam öncü uzunluğunu en aza indiren ikili eşlemedir (Macar yöntemi, `placeLabels`).
+- Bekos ve arkadaşlarının dış etiketleme modelinde bu eşlemede öncüler kesişmez [P16]. Engeller yüzünden kesişen öncü kalırsa uzun olanın eşleşmesi yasaklanır ve eşleme yeniden çözülür.
+- Öncü öğenin içinde, kenarının 0,6 mm ötesinde, malzemede biter (ISO 128-2'deki nokta ucu). Kenara açık öğede (çentik port, kenara açık kapak açıklığı) uç aynı doğru üzerinde karşı kapalı kenara alınır.
+- Paftadaki bütün halkalar aynı çaptadır: Ø = max(7; en geniş etiket + 1,6) mm.
+- Halka engellerden ve bölge kenarından en az 0,5 mm uzak durur. Engeller çizilmiş SVG parçalarından okunur: yazı kutuları, ölçüler, tablolar ve antet.
+- Açıklığı açılmayan port (IP'de servis, rakor ya da panel yolu; `cut: false`) balon ve tablo satırı almaz. V2.20 bu portlara, duvarda delik olmayan yere balon koyuyordu.
+
+**Yerleşim döngüsü ve ölçek [P8].**
+- Ölçek dizisi 2:1, 1:1, 1:2, 1:5 ve 1:10'dur; en büyük ölçekten başlanır.
+- Her ölçekte önce tam birinci açı, sonra ok yöntemli düzenler denenir. Sığan düzende balonlar atanır; yerleşemeyen görünüşe ikinci sıra açılır.
+- Hiçbir ölçeğe sığmayan kutu en küçük ölçekte yine çizilir; hata verilmez.
+- Görünüş bloğu bölgede ortalanır; antet çentiğine girerse önce yukarı, sonra sola kayar.
+
+**Port kapağı paftası.** A3'tür ve yazıları ISO 3098 boylarındadır. Görünüş, kesit ve detayın yerleri yazı kutuları ve ölçülen çizim kutularından hesaplanır. Detay ana çizimin sağında ya da altında durur. Kesit harfleri kesit çizgisinin uçlarının 0,8 mm ötesindedir; harfin tarafındaki toplam ölçü harfin ötesine alınır.
+
+**Tolerans notları [P11]–[P14].**
+- Notlar standardın baskısını adıyla anar: "ISO 2768-m (ISO 2768-1:1989)" ve "ISO 20457 TG6 (ISO 20457:2018)".
+- ISO 2768-1 2026-11'de geri çekildi, ISO 20457'nin 2. baskısı 2026-08'de çıktı. Yeni baskıların sınıf adları ve resim üstü gösterimi doğrulanamadı (V). Notlar sınıf eşlemesi doğrulanınca yeni baskıya geçecek.
+
+**Önizleme.** Teknik resim penceresinin başlık satırında "−", "Sığdır" ve "+" düğmeleri vardır: × 1,25 adımla 1–4 kat. Ctrl + tekerlek (dokunmatik yüzeyde kıstırma) da paftayı büyütür; pencere düğmelerle ortasından, tekerlekle imlecin altından sabit kalır. Sekme değişince yakınlaştırma korunur.
+
+**Denetim [P19].**
+- `drawing-audit.js` paftayı rol gruplarından okur (`data-role`: `geo`, `title`, `dim`, `balloon`, `leader`, `axis`, `table`, `tb`, `frame`, `viewarrow`, `projection`) ve şunları sayar:
+  - şekle, görünüş kutusuna, yazıya ya da başka balona binen balon;
+  - kesişen öncü; balondan, ölçüden, yazıdan ya da başka görünüşten geçen öncü;
+  - geometriye binen başlık; yazıya binen yazı;
+  - çerçeve dışındaki öğe; antete ya da ortalama işaretine binen öğe;
+  - hiza hatası;
+  - görünür çizgiye 1,5 mm'den uzak öncü ucu;
+  - rolsüz çizim.
+- Toplam ve en uzun öncü raporlanır ama koşul değildir.
+- `web/test/drawing.html` dokuz örnek kartı varsayılan ve IP67 yapılandırmasıyla açar. 18 durumda rapor dışındaki bütün paftalarda bütün sayılar 0 olmalı, Gövde ve Kapak ölçeği V2.20'dekinden küçük olmamalıdır.
+
+**Uygulamada netleşen kararlar** (plan, "Spec'e göre netleşen kararlar"):
+1. Ölçek çubuğu çerçevenin içinde, sol alttadır. Alt kenar boşluğunda ızgara rakamlarıyla çakışırdı.
+2. Koordinat başlangıcı gövdenin bütün görünüşlerinde, kapakta yalnız ÜST'tedir. Kapak tabloları yalnız X ve Y verir. Kapak ÖN'ünde Z başlangıcı (gövde tabanı) parçanın dışında kalır. ALT'ta başlangıç üst köşededir ve X harfi başlıkla çakışır.
+3. Eksen okları dış çizgi üstündedir; harfler ok ucunun yanında, dış çizginin 1 mm dışındadır. Bu, CAD delik tablolarındaki datum işaretinin biçimidir. Kenara koşut dış oklar L ve H ölçülerinin uzatma çizgilerini keserdi.
+4. 2:1'de ok yöntemi denenmez. Büyütmek için standart düzeni bozmak okunurluğu azaltır.
+5. Rol adları spec'teki adlardır (`geo`, `title`, `dim`, `balloon`, `leader`, `axis`, `table`, `tb`); eklenenler `frame`, `viewarrow` ve `projection`'dır. Antet `<g class="title-block" data-role="tb">` içindedir.
 
 ## 7. Kenar işlemleri politikası
 
@@ -790,6 +870,7 @@ Ikra'nın RF kuralları yalnızca geometrik ön koşulları denetler; kutunun an
 | Plaka kalınlığı (V2.13) | Kalınlık plakanın en büyük iki karşılıklı düz yüzünden ölçülür (plate.js). Her yüz kartın sınır kutusu alanının en az %30'u olmalı (V); tutmazsa sınır kutusu kullanılır. Plakadan 0,2 mm'den az taşan yüz (bakır, lehim maskesi, ince pad) plakaya sayılır (V). Çıkıntının türü ayırt edilmez; hepsi "lehim/pad çıkıntısı" adıyla engeldir. Kart tespiti sınır kutusuyla yapılır: çıkıntılarla 6 mm'yi aşan gövde kart sayılmaz. Kapak borusu sınaması kartın üstündeki her engeli sayar; deliğin yanında boru ucundan alçak bir lehim olsa da boru kurulmaz (güvenli taraf). | Çıkıntıyı türüne göre ayırmak (lehim, pin ucu, pad); boru ucunun altında kalan alçak çıkıntıyı engel saymamak. |
 | Anında tasarım | Yalnızca ön inceleme bulguları; uyarılar eşit ağırlıklı; hamleler yalnızca bulguların düzeltme seçeneklerinden; karar bedelleri ve en az delik sayısı proje varsayımı; budama sezgisel. Seçtiği port kullanımı (V2.11) port girdisine yazılır; sonraki çalıştırmada kullanıcının seçimi gibi korunur. | Kural önceliğine göre uyarı ağırlığı; katı model sonrası bulguların aramaya alınması; aralayıcı malzemesi gibi yeni seçenekler; aramanın seçtiği kullanımın kullanıcı seçiminden ayrı tutulması. |
 | Korpus (V2.11) | 9 örnek kart, yayımlanmış belgelerden kutu gövdeli basit modeller; parça adları belgelerdeki etiketlerdir, gerçek ECAD dışa aktarımı değildir. Dört görülmemiş kart kural yazımında görüldü; şu an görülmemiş kart yok. | Gerçek ECAD dışa aktarımlarıyla korpus; her sürümde yeni görülmemiş kart. |
+| Teknik resim (V2.21) | Standart metinleri satın alınmadı. Antetin zorunlu alanları, izdüşüm simgesinin orantıları, ortalama işareti, ızgara ve ölçek çubuğu ikincil kaynaklardandır (V). Tolerans notları geri çekilen ISO 2768-1:1989'u ve eski ISO 20457:2018'i adıyla anar. Kesit ve detay görünüşü yalnız port kapağı paftasında var; datum ve geometrik tolerans (GD&T) yok. | Standart metinleriyle doğrulama; ISO 2768:2026 ve ISO 20457:2026 sınıf eşlemesi [P12], [P14]; gövde kesiti ve detay görünüşü; datum ve geometrik toleranslar. |
 | Titreşim, DFA | Yok. | Steinberg yaklaşımı [M23]; parça sayısı ve tek yönlü montaj [A28, M24]. |
 
 ## 12. Sorumluluk notu
@@ -800,6 +881,88 @@ Kurallar yayımlanmış kılavuzların tipik değerleridir; üretici (baskı ser
 
 ## 13. Sürüm geçmişi
 
+- **V2.21 (Aralık 2026):** Teknik resim ISO'ya göre: A3 pafta, ISO 7200 anteti, birinci açı yerleşimi ve hiza, balonlar görünüşün dışında, yazı boyları ve tolerans notlarında baskı (§6.9, §6.11, §11; KAYNAKLAR [P1]–[P21]).
+  - Sorun: kullanıcı canlı sürümdeki (0.41.0) IP67 Gövde paftasında dört şey gördü:
+    - balonlar şeklin içinde kalıp şekli örtüyordu, oysa sayfada boş yer vardı;
+    - ön, arka, sağ ve sol görünüşler hizalı değildi;
+    - resmin hangi ISO standardına dayandığı ve o standardın güncel olup olmadığı belli değildi;
+    - resimler daha temiz ve üst üste binmeyen olmalıydı.
+
+    Ölçüm 9 örnek kartta IP67 yapılandırmasıyla yapıldı (FDM PETG, 2 × M4 kulak, +X'te IP67 SMA, +Y'de M12 rakor):
+    - Gövde paftasında 163 balonun 85'i şekle biniyor, 104'ü görünüş kutusunun içinde kalıyordu.
+    - Kapakta 84 balonun 33'ü şekle biniyor, 53'ü kutunun içindeydi.
+    - 5 kartta kulak yayı "ÜST GÖRÜNÜŞ" başlığına biniyordu.
+
+    Kökler:
+    - balon yeri sabitti (öğenin 6–7 mm yanı, görünüşün içi) ve çakışma denetimi yoktu;
+    - izdüşüm karışıktı: ÜST birinci açı, SAĞ üçüncü açı, ARKA ve SOL hiçbir çizgiye hizasız, simge yok;
+    - görünüş kutusu yay ve eğri tepelerini kapsamıyordu;
+    - A4 yatayda balonları dışarı alacak yer yoktu;
+    - gizli çizgiler her görünüşte çiziliyordu.
+
+    Çizim üreteci teknik resim standartlarına açıkça dayandırılmamıştı: KAYNAKLAR'da ISO 128, 129, 3098, 5455, 5456, 5457, 6433 ve 7200 yoktu. Tolerans notlarının iki standardının yeni baskısı bu yıl çıktı: ISO 2768-1:1989 2026-11'de geri çekildi, ISO 20457'nin 2. baskısı 2026-08'de yayımlandı.
+  - Çözüm (§6.11): Standartlar iso.org katalog sayfalarından baskı ve durumuyla doğrulandı. Etiket yerleştirme literatürü tarandı (dış etiketleme [P16], [P17]; nokta etiketleme [P18]; düzen ölçütleri [P19]; gemi resimlerinde balon çakışması [P20]; CAD balon düzenleri [P21]).
+    - Pafta ve antet: A3 yatay pafta ve ISO 7200 anteti, birinci açı simgesiyle.
+    - Yazı: ISO 3098 yazı boyları (h 1,8 / 2,5 / 3,5 / 5).
+    - Görünüşler:
+      - birinci açı dizilişi ve hizası;
+      - gizli çizgisiz görünüşler;
+      - yay ve Bézier tepelerini kapsayan görünüş kutusu;
+      - sığmayınca ok yöntemi.
+    - Ölçüler:
+      - ölçülen geometriden başlayan toplam ölçüler;
+      - koordinat başlangıcı;
+      - çakışınca ölçü çizgisi boyunca kayan ölçü değeri.
+    - Balonlar: görünüşü çevreleyen bantlarda, toplam öncü uzunluğunu en aza indiren eşlemeyle (öncüler kesişmez), hepsi aynı çapta. Ucu malzemede.
+    - Yerleşim: ölçek, düzen ve ikinci sırayı birlikte arayan döngü.
+    - Port kapağı paftası: A3 ve yazı kutularından ölçülerek yerleşen.
+    - Önizleme: pencerede yakınlaştırma (−, Sığdır, +, Ctrl + tekerlek).
+    - Tolerans notları: baskıyı adıyla anar ("ISO 2768-m (ISO 2768-1:1989)", "ISO 20457 TG6 (ISO 20457:2018)").
+    - Düzeltmeler:
+      - açıklığı açılmayan port (IP'de kablo, panel ya da servis yolu) artık balon ve tablo satırı almaz;
+      - DFM rapor paftası A4 kalır.
+  - Doğrulama, birim testleri: `catalog.html` 874. V2.21 bölümü denetim, eğri kutusu, eşleme, yerleşim, pafta, görünüş, balon, ölçü ve tolerans testlerinden oluşur. Testler uygulamadan önce kırmızı görüldü. Yalnız balon 5 (öğesiz görünüşte balon bandı yok) önceden de geçiyordu; koruyucu olarak kaldı.
+  - Doğrulama, 18 durum (`web/test/drawing.html`, 9 örnek kart × varsayılan ve IP67): 100 test.
+    - Rapor dışındaki 63 paftanın (Gövde, Gövde (devam), Kapak, Montaj) hepsinde denetimin bütün sayıları 0.
+    - Gövde ve Kapak ölçeği hiçbir durumda V2.20'dekinden küçük değil.
+    - Yakınlaştırma testi de geçti.
+
+    IP67, 9 kart, 0.41.0 → V2.21:
+
+    | Pafta | Balon | Şekle binen | Görünüş kutusu içinde | Başlığa binen | Başka balona binen | Kesişen öncü çifti |
+    |---|---:|---:|---:|---:|---:|---:|
+    | Gövde | 163 → 154 | 85 → 0 | 104 → 0 | 14 → 0 | 19 → 0 | 5 → 0 |
+    | Kapak | 84 → 84 | 33 → 0 | 53 → 0 | 13 → 0 | 6 → 0 | 2 → 0 |
+    | Montaj | 88 → 88 | 0 → 0 | 0 → 0 | 0 → 0 | 0 → 0 | 0 → 0 |
+
+    Gövde'deki 9 balonun farkı açılmayan portlardandır. IP67'de bu kartların kullanılan portları kablo (rakor) ya da panel yolundan geçer ve duvara açıklık açmaz. 0.41.0 bu portlara (ornek-kart'ta 2, olimex-esp32-evb'de 0, öteki kartlarda 1) duvarda delik olmayan yere balon koyuyordu. Kulak yayının başlığa binmesi 5 karttan 0'a indi. Yeni denetimin öteki sayıları da 18 durumda 0:
+    - yazıya binen yazı;
+    - çerçeve dışı;
+    - antete binen;
+    - hiza;
+    - öncü ucu uzaklığı;
+    - öncünün yazı, ölçü ya da görünüşten geçmesi.
+
+    Öncü uzunluğu raporlanır: IP67'de Gövde toplam 1967 mm (en uzun 68,4), Kapak 1214 mm (48,4), Montaj 2994 mm (82,0).
+
+    Gövde / Kapak ölçekleri (V2.20 A4 → V2.21 A3):
+
+    | Kart | Varsayılan | IP67 |
+    |---|---|---|
+    | arduino-uno-r3 | 1:1 / 1:2 → 1:1 / 1:1 | 1:2 / 1:2 → 1:2 / 1:1 (ok yöntemi: ARKA) |
+    | beaglebone-black | 1:1 / 1:2 → 1:1 / 1:1 | 1:2 / 1:5 → 1:2 / 1:1 (ARKA) |
+    | esp32-devkitc | 1:1 / 1:1 → 2:1 / 2:1 | 1:2 / 1:2 → 1:2 / 1:1 (ARKA) |
+    | jetson-nano | 1:2 / 1:2 → 1:1 / 1:2 | 1:2 / 1:2 → 1:2 / 1:2 |
+    | nucleo-64 | 1:2 / 1:2 → 1:1 / 1:1 | 1:2 / 1:2 → 1:2 / 1:2 |
+    | olimex-esp32-evb | 1:2 / 1:2 → 1:1 / 1:1 | 1:2 / 1:2 → 1:2 / 1:2 |
+    | ornek-kart | 1:1 / 1:1 → 1:1 / 1:1 (ARKA) | 1:2 / 1:2 → 1:2 / 1:2 |
+    | pico-w | 1:1 / 1:1 → 2:1 / 2:1 | 1:2 / 1:2 → 1:2 / 1:1 |
+    | raspberry-pi-4b | 1:1 / 1:2 → 1:1 / 1:1 | 1:2 / 1:2 → 1:2 / 1:2 |
+
+    36 ölçekten 16'sı büyüdü, 20'si aynı kaldı, hiçbiri küçülmedi. IP67 gövdelerinde tablolar ve notlar "Gövde (devam)" paftasında sürer (9 kartta).
+  - Doğrulama, iki yerel gerçek kart (komut satırı, yalnız sayılar; varsayılan ve IP67): rapor dışındaki 14 paftanın hepsinde denetimin bütün sayıları 0. Kartlardan birinin tasarımında 1 açık hata olduğundan katı model "Hatalara rağmen oluştur" ile kuruldu (V2.20'deki kapı davranışı).
+  - Doğrulama, mevcut testler: mating 141, örnek kartlar 63, yön küpü 43, logo 17.
+  - Doğrulama, önizleme: arduino-uno-r3'te yakınlaştırma düğmeleri başlık satırında hizalı. "+" iki kez → pafta 1131 → 1768 px, ortası sabit; Ctrl + tekerlek dışa → 1414; "Sığdır" → 1131.
 - **V2.20 (Aralık 2026):** Mekanik gözden geçirme: IP'de kapaktan geçen ışık borusu, teknik resimde sarma ve devam paftası, dil–ağız tolerans zinciri ve kurulum sınırları (§5, §6.1, §6.3, §6.6, §6.9, §6.10, §9.1, §9.2; IP-PANEL-PASS, LID-FIT-STACK, REQ-ENVELOPE, REQ-MOUNT-HOLES).
   - Sorun: (1) IP67 kutuda kapaktan geçen standart ışık borusu (preste oturan, contasız) hiçbir IP bulgusu vermiyordu; kapak deliği sızdırmazlık yolunu açık bırakıyordu. Paftalar antette "IP67" yazıyor, bunun yalnız tasarımın geometrik denetimi olduğunu ve fiziksel IP testinin yapılmadığını söylemiyordu. (2) IP67 çiziminde uzun tablo hücreleri ve notlar sağ sütundan taşıyor, sığmayanlar paftaya girmiyordu. (3) Dil–ağız boşluğu yalnız anma değeriyle ve (farklı malzemede) sabit ΔT = 40 K ısıl payla değerlendiriliyordu; gövde ve kapak toleransları birlikte yığılmıyordu. Kurulum yerinin dış ölçüleri ve mevcut montaj delikleri girdi değildi; döngü dış ölçüyü sınırsız büyütebiliyordu.
   - Çözüm: (1) Contalı ışık borusu tipi (`lightpipe-ip67`; Bivar PLTR2 [M58]: üreticinin delik ölçüsü, somun ve conta, standart boylar). IP-PANEL-PASS: IP'de contasız boru hata, öneri contalı boru (`panelSwap`); contalı borunun sınıfı istenen düzeyi karşılamıyorsa uyarı (IEC 60529: IPX7/IPX8 su jetini kapsamaz, `ipCovers`; [N6], [M59]); aksi hâlde tamam. Montaj paftası "IP67 geometrik kontrolleri (tasarım)" sonucunu ve "Fiziksel IP testi yapılmadı" notunu ayrı ve bir kez yazar. (2) Yazı genişliği DejaVu Sans ölçüleriyle hesaplanır (`textwidth.js`). Hücreler sütun genişliğinde satırlara bölünür; sığmayan tablo ve notlar "(devam)" paftasında başlık yinelenerek sürer; pafta numarası sıra / toplam (§6.9). (3) LID-FIT-STACK (§9.1; [Z1]–[Z3]): her eksende ağız ve dil açıklıkları, gövde ve kapak toleransı (genel + 100 mm başına pay; aynı malzemede payın dörtte biri (V)) ve ISO 1 referansı 20 °C'den çalışma aralığının iki ucundaki ısıl fark yığılır: en az / anma / en çok ve RSS. Anma en kötü < 0 hata, RSS < 0 uyarı, en az < 0 bilgi; "bol geçme" yalnızca her eksende RSS ve anma ≥ 0 sağlıyorsa önerilir. En düşük çalışma sıcaklığı girdisi eklendi (varsayılan −20 °C; −20…60 °C eski ΔT = 40 K ile aynı). Kurulum sınırları (§5): en çok dış L / W / H (kulaklar, ayak ve DIN klipsi dahil) ve montaj deliği koordinatları. REQ-ENVELOPE aşılan ölçüyü fazlalık ve katkılarıyla bildirir; REQ-MOUNT-HOLES delikleri ASME Y14.5 sabit bağlantı payıyla eşler ([Z4]). Döngü kilitli ölçüyü sınırın (ya da o anki değerin) üstüne büyütecek düzeltmeyi uygulamaz (`envelopeBreach`); ret kaydı ölçüyü, olacağı değeri, sınırı, fazlalığı ve büyüyen katkıları taşır. Son geçişin bütün retleri bu yüzdense durma nedeni `envelope` (§6.6). Anında tasarımın karşılaştırması kilitli ölçü aşımını hatadan hemen sonra sayar.

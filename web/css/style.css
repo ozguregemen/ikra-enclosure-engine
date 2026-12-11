@@ -1223,8 +1223,12 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 1; }
 .dd-head .seg { display: flex; flex-wrap: wrap; padding: 2px; gap: 2px; background: var(--surface-2); border: 1px solid var(--border-control); border-radius: var(--r-md); }
 .dd-head .seg button { min-height: var(--h-sm); border: 1px solid transparent; background: transparent; padding: 0 10px; border-radius: var(--r-sm); cursor: pointer; font-size: var(--fs-sm); color: var(--text-2); }
 .dd-head .seg button[aria-selected="true"] { background: var(--surface); color: var(--accent); font-weight: 600; border-color: var(--accent); }
-.dd-body { padding: var(--sp-4); background: var(--surface-2); overflow: auto; }
-.dd-body svg { display: block; width: 100%; height: auto; background: #fff; box-shadow: var(--shadow-2); }
+.dd-zoom { display: flex; gap: 2px; }
+.dd-zoom .btn { min-width: var(--h-sm); }
+/* Açık pencere sütun düzeninde: pafta alanı kalan yüksekliği alır ve iki yönde kendi içinde kayar (yakınlaştırma, V2.21) */
+.drawing-dialog[open] { display: flex; flex-direction: column; }
+.dd-body { flex: 1 1 auto; min-height: 0; padding: var(--sp-4); background: var(--surface-2); overflow: auto; }
+.dd-body svg { display: block; width: 100%; max-width: none; height: auto; background: #fff; box-shadow: var(--shadow-2); }
 .help-body { padding: var(--sp-4) var(--sp-4) var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-4); overflow: auto; }
 .help-body section { display: grid; gap: 6px; }
 .help-body .sub-title { font-size: var(--fs-md); color: var(--text); }

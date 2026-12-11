@@ -3877,6 +3877,37 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     cvV.length >= 1 && (txV.match(/DIŞ YÜZ/g) || []).length === 2 && lsV.flat().filter((l) => l[0] === 'K').length === 2 && lsV.flat().filter((l) => l[0] === 'D').length === 2 &&
     lsV.every((ls) => new Set(ls.map((l) => l.slice(1))).size === ls.length) && !cvV.some((x) => /NaN|undefined|Infinity/.test(x.svg)) && /kordon conta/.test(txV),
     `${J(tl(shV))} · ${J(lsV)} · ${txV.replace(/\s+/g, ' ').slice(0, 500)}`);
+  // V2.21 (spec §9): port kapağı paftaları A3; çizim alanı A3'e göre, yazılar ISO 3098 boylarında (h 1,8 / 2,5 / 3,5 / 5 /
+  // 7 → yazı tipi h / 0,729); denetim yazı çakışması, çerçeve ve antet ihlali bulmaz
+  const au29 = await import('../js/drawing-audit.js').catch(() => ({}));
+  const ISO_FS = [1.8, 2.5, 3.5, 5, 7].map((h) => Math.round((h / 0.729) * 1000) / 1000);
+  const cv4 = [...(Array.isArray(sh5) ? sh5 : []), ...(Array.isArray(shV) ? shV : [])].filter((x) => /^Port kapakları/.test(x.title));
+  const bad4 = cv4.map((x) => {
+    const r = typeof au29.auditSheet === 'function' ? au29.auditSheet(x.svg) : null;
+    if (!r) return 'denetim yok';
+    const c = r.counts;
+    const fs = [...new Set([...x.svg.matchAll(/font-size="([\d.]+)"/g)].map((m) => +m[1]))].filter((v) => !ISO_FS.some((w) => Math.abs(v - w) < 0.001));
+    return x.size !== 'A3' || c.textOnText || c.outOfFrame || c.onTitleBlock || fs.length
+      ? `${x.title} ${x.size} ${J({ t: c.textOnText, f: c.outOfFrame, a: c.onTitleBlock, fs })} ${J(r.issues.filter((s) => /^(textOnText|outOfFrame|onTitleBlock)/.test(s)).slice(0, 4))}`
+      : null;
+  }).filter(Boolean);
+  check('v221 balon 4: port kapağı paftaları A3 (ISO 5457), yazılar ISO 3098 boylarında; yazı yazıya binmez, çerçeve içinde, antetin dışında (yatay ve dikey vidalı iki tasarım)',
+    cv4.length >= 2 && !bad4.length, J({ n: cv4.length, bad4 }));
+  // V2.21: açıklığı açılmayan port (cut: false; IP65'te kullanım "servis", kapak açılarak takılır) duvarda açıklık yok: gövde
+  // paftasında balonu ve port tablosu satırı da yok. Karşılığı: aynı port dışarıdan serviste (kapaklı pencere) balon ve satır alır
+  const DS = runDesignLoop(anU, petg, { userParams: {} }, opts({ sealing: ip65, portOverrides: new Map([['3|-X', { usage: 'service' }]]) }));
+  const pS = (DS.design.ports || []).find((p) => p.key === '3|-X');
+  const shS = sheetsOf(DS.design);
+  const pCount = (sheets) => {
+    const gv = (Array.isArray(sheets) ? sheets : []).filter((s) => /^Gövde/.test(s.title));
+    const n = (re) => gv.reduce((a, s) => a + (s.svg.match(re) || []).length, 0);
+    return { bal: n(/<g data-role="balloon" data-label="P\d+"/g), txt: n(/>P\d+<\/text>/g), sheets: gv.length };
+  };
+  const nCutOf = (d) => (d.ports || []).filter((p) => p.enabled && p.cut !== false).length;
+  const [cS, c5] = [pCount(shS), pCount(sh5)];
+  check('v221 balon 6: açıklığı açılmayan port (cut: false) gövde paftasında balon ve port tablosu satırı almaz; açılan her port birer balon ve birer satır alır',
+    !!pS?.enabled && pS.cut === false && cS.sheets > 0 && cS.bal === nCutOf(DS.design) && cS.txt === 2 * cS.bal &&
+    c5.bal === nCutOf(D5.design) && c5.bal > 0 && c5.txt === 2 * c5.bal, J({ enabled: pS?.enabled, cut: pS?.cut, cS, c5, nS: nCutOf(DS.design), n5: nCutOf(D5.design) }));
 
   // 20) Görev 8: Temel görünümün kontrol listesinde port başına sızdırmazlık satırı
   const rvP = (fs) => ({ findings: fs, ...summarize(fs), phase: 'post' });
@@ -5684,7 +5715,8 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     const [u0, u1, v0, v1] = [Math.min(...q.map((p) => p[0])), Math.max(...q.map((p) => p[0])), Math.min(...q.map((p) => p[1])), Math.max(...q.map((p) => p[1]))];
     return { visible: [`M${u0} ${v0}L${u1} ${v0}L${u1} ${v1}L${u0} ${v1}Z`], hidden: [] };
   };
-  const viewsOf = (d) => {
+  // f: kutular merkezlerinden f kat büyütülür (V2.21 görünüş 9: hiçbir ölçeğe sığmayan kutu)
+  const viewsOf = (d, f = 1) => {
     const g = d.geometry;
     const fL = d.mount?.footprint?.L ?? g.outer.L;
     const fW = d.mount?.footprint?.W ?? g.outer.W;
@@ -5692,9 +5724,13 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     const bmx = [g.center[0] + fL / 2, g.center[1] + fW / 2, g.cavTop];
     const lmn = [g.center[0] - g.outer.L / 2, g.center[1] - g.outer.W / 2, g.cavTop - 3];
     const lmx = [g.center[0] + g.outer.L / 2, g.center[1] + g.outer.W / 2, g.zTop];
-    const v = (keys, mn, mx) => Object.fromEntries(keys.map((k) => [k, boxView(k, mn, mx)]));
+    const big = (mn, mx) => {
+      const c = mn.map((v, i) => (v + mx[i]) / 2);
+      return [mn.map((v, i) => c[i] + f * (v - c[i])), mx.map((v, i) => c[i] + f * (v - c[i]))];
+    };
+    const v = (keys, mn, mx) => Object.fromEntries(keys.map((k) => [k, boxView(k, ...big(mn, mx))]));
     return { base: v(['top', 'front', 'right', 'back', 'left'], bmn, bmx), lid: v(['top', 'front', 'bottom'], lmn, lmx),
-      assembly: { iso: boxView('iso', bmn, [bmx[0], bmx[1], g.zTop + 20]) } };
+      assembly: { iso: boxView('iso', ...big(bmn, [bmx[0], bmx[1], g.zTop + 20])) } };
   };
   const LEDc = { name: 'LED_0805_2012Metric', box: { min: [55, 30, 1.6], max: [57, 31.25, 2.4] } };
   const defs = [...partsDef.slice(0, 3), LEDc];
@@ -5730,29 +5766,46 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     }
     return { x0: t.x + ax, x1: t.x + ax + w, y0: t.y - up, y1: t.y + dn, t };
   };
-  const tbSplit = (svg) => {
-    const s = String(svg);
-    const k = s.indexOf('<g class="title-block">');
-    return k < 0 ? { body: s, tb: '' } : { body: s.slice(0, k) + s.slice(s.indexOf('</g>', k) + 4), tb: s.slice(k, s.indexOf('</g>', k) + 4) };
+  // prefix ile başlayan <g> öğesini (içindeki <g>'lerle birlikte) metinden ayırır. V2.21: antetin içinde izdüşüm simgesi grubu var
+  const cutG = (s, prefix) => {
+    const k = s.indexOf(prefix);
+    if (k < 0) return { rest: s, part: '' };
+    const re = /<g[\s>]|<\/g>/g;
+    re.lastIndex = k;
+    let depth = 0;
+    let m;
+    while ((m = re.exec(s))) {
+      depth += m[0] === '</g>' ? -1 : 1;
+      if (!depth) break;
+    }
+    const end = m ? m.index + 4 : s.length;
+    return { rest: s.slice(0, k) + s.slice(end), part: s.slice(k, end) };
   };
-  const TB = { x0: 167, y0: 169, x1: 287, y1: 200 }; // antet ve üstündeki açıklama satırı
+  const tbSplit = (svg) => {
+    const c = cutG(String(svg), '<g class="title-block"');
+    return { body: c.rest, tb: c.part };
+  };
+  const TB = { x0: 230, y0: 247, x1: 410, y1: 287 }; // antet ve üstündeki açıklama satırı (V2.21: A3)
   const hit = (a, b, e = 0.05) => a.x0 < b.x1 - e && a.x1 > b.x0 + e && a.y0 < b.y1 - e && a.y1 > b.y0 + e;
   const audit = (sheets) => {
     const bad = [];
     if (!Array.isArray(sheets)) return [`pafta yok: ${String(sheets).slice(0, 300)}`];
     for (const sh of sheets) {
-      const { body, tb } = tbSplit(sh.svg);
+      const split = tbSplit(sh.svg);
+      const tb = split.tb;
+      // V2.21: ızgara yazıları kenar boşluğunda; pafta grubu (çerçeve, ortalama işaretleri, ızgara, ölçek çubuğu) denetim dışı
+      const body = cutG(split.body, '<g data-role="frame">').rest;
       const bodyB = textsOf(body).map(boxOf);
       const tbB = textsOf(tb).map(boxOf);
       if (!tb) bad.push(`${sh.title}: antet grubu yok`);
       // Çerçeve sınırında SVG koordinatının 3 basamağa yuvarlanması kadar (0,001 mm) pay
       for (const b of [...bodyB, ...tbB]) {
-        if (!(b.x0 >= 10 - 1e-3 && b.x1 <= 287 + 1e-3 && b.y0 >= 10 - 1e-3 && b.y1 <= 200 + 1e-3)) bad.push(`${sh.title}: çerçeve dışı "${b.t.str.slice(0, 40)}" [${b.x0.toFixed(1)}–${b.x1.toFixed(1)}, ${b.y0.toFixed(1)}–${b.y1.toFixed(1)}]`);
+        if (!(b.x0 >= 20 - 1e-3 && b.x1 <= 410 + 1e-3 && b.y0 >= 10 - 1e-3 && b.y1 <= 287 + 1e-3)) bad.push(`${sh.title}: çerçeve dışı "${b.t.str.slice(0, 40)}" [${b.x0.toFixed(1)}–${b.x1.toFixed(1)}, ${b.y0.toFixed(1)}–${b.y1.toFixed(1)}]`);
       }
       for (const b of bodyB) if (hit(b, TB)) bad.push(`${sh.title}: antede biniyor "${b.t.str.slice(0, 40)}" (y ${b.y0.toFixed(1)}–${b.y1.toFixed(1)})`);
       // Sağ sütun ve antet (devam paftasında bütün pafta): yazılar birbirine binmez
       const cont = /devam/.test(sh.title);
-      const pool = [...bodyB.filter((b) => cont || b.x0 >= 192), ...tbB];
+      const pool = [...bodyB.filter((b) => cont || b.x0 >= 290), ...tbB];
       for (let i = 0; i < pool.length; i++) {
         for (let j = i + 1; j < pool.length; j++) {
           if (hit(pool[i], pool[j], 0.1)) bad.push(`${sh.title}: yazılar biniyor "${pool[i].t.str.slice(0, 30)}" / "${pool[j].t.str.slice(0, 30)}"`);
@@ -5796,10 +5849,11 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
   const cols5 = [{ label: 'No', w: 8 }, { label: 'Duvar', w: 10 }, { label: 'Parça', w: 29 }];
   const rows5 = [['E1', '−X', 'M20×1,5 kablo rakoru · iç lamba Ø25×1,6'], ['E2', '+Y', 'PinSocket_1x10_D8-SCL_çok_uzun_parça_adı_ve_ek']];
   const lay5 = typeof dw.layoutTable === 'function' ? dw.layoutTable(cols5, rows5, 47) : null;
-  const cellOk = !!lay5 && lay5.cells.every((row, r) => row.every((lines, c) => lines.every((l) => tw.textWidth(l, 2.1) <= lay5.widths[c] - 1.6 + 1e-6) &&
+  // V2.21: hücre yazısı h 1,8 (yazı tipi boyu 2,469), satır 4,9 + her ek satır 3,1
+  const cellOk = !!lay5 && lay5.cells.every((row, r) => row.every((lines, c) => lines.every((l) => tw.textWidth(l, 2.469) <= lay5.widths[c] - 1.6 + 1e-6) &&
     squash(lines.join('')) === squash(rows5[r][c])));
   check('v220 çizim 5: layoutTable: uzun hücre (boşluksuz parça adı dahil) sütun genişliğine sığan satırlara bölünür, metin eksiksiz; satır yüksekliği satır sayısıyla büyür',
-    cellOk && lay5.heights[1] > lay5.heights[0] - 1e-9 && lay5.heights.every((h, r) => h >= 4.2 + (Math.max(...lay5.cells[r].map((l) => l.length)) - 1) * 2.6 - 1e-9),
+    cellOk && lay5.heights[1] > lay5.heights[0] - 1e-9 && lay5.heights.every((h, r) => h >= 4.9 + (Math.max(...lay5.cells[r].map((l) => l.length)) - 1) * 3.1 - 1e-9),
     J(lay5 && { w: lay5.widths, c: lay5.cells, h: lay5.heights }));
   // 6: IP durumu (madde 1): çizimde tamamlanmış kutunun fiziksel IP testi ayrı bir not (montaj paftasında, bir kez); tasarımın
   // geometrik IP sonucu inceleme bulgularından (açık hata ve uyarı sayısı) ayrıca yazılır; iç mekânda not yok
@@ -5831,8 +5885,8 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
   const cap8 = Array.isArray(sh67) ? textsOf(tbSplit(sh67[0].svg).tb).find((t) => /koordinatlar/.test(t.str)) : null;
   const capEnd8 = cap8 ? boxOf(cap8).x1 : NaN;
   const rot8 = all8.filter((t) => t.rot === -90);
-  check('v220 çizim 8: her yazı text-anchor="start" (çapa PDF yazı genişliğiyle hesaplanmış); antet açıklaması 287 mm\'de biter; döndürülmüş ölçü yazısının merkezi döndürme noktasında',
-    all8.length > 50 && nonStart8 === 0 && Math.abs(capEnd8 - 287) < 0.01 && rot8.length > 0 &&
+  check('v220 çizim 8: her yazı text-anchor="start" (çapa PDF yazı genişliğiyle hesaplanmış); antet açıklaması 410 mm\'de biter (V2.21 A3); döndürülmüş ölçü yazısının merkezi döndürme noktasında',
+    all8.length > 50 && nonStart8 === 0 && Math.abs(capEnd8 - 410) < 0.01 && rot8.length > 0 &&
     rot8.every((t) => { const b = boxOf(t); return Math.abs((b.y0 + b.y1) / 2 - t.cy) < 0.01; }),
     J({ n: all8.length, nonStart8, capEnd8, rot: rot8.length }));
   // 9: tablo başlığı sözcük ortasından bölünmez (görsel PDF kontrolünde bulundu: montaj paftasında "Adet" → "Ade" / "t"): sütun en
@@ -5855,6 +5909,483 @@ const plugsTable = await getJson('../rules/plugs.json').catch(() => null);
     tol10(sh67).length === 2 && tol10(sh67).every((s) => minus(s).includes(want10(z67))) &&
     tol10(shIn).length === 2 && tol10(shIn).every((s) => minus(s).includes(want10(zIn))),
     J({ z67, zIn, s: tol10(sh67).map((s) => s.slice(0, 400)) }));
+
+  // ---------- V2.21 pafta: A3 yatay (ISO 5457), ISO 7200 anteti, ISO 3098 yazı boyları, PDF sayfa biçimi ----------
+  // Rapor (DFM inceleme) A4 yatay kalır. Yazı boyu büyük harf yüksekliği h; DejaVu Sans'ta yazı tipi boyu h / 0,729
+  const drawingSheets = [...(Array.isArray(sh67) ? sh67 : []), ...(Array.isArray(shIn) ? shIn : [])];
+  let shRv;
+  try {
+    shRv = dw.buildSheets({ views: viewsOf(Lin.design), design: Lin.design, rules: petg, lidRules: null, explode: 20, preferred: [],
+      review: { findings: [], status: 'ready' }, info: info('Yok') });
+  } catch (e) { shRv = String(e?.stack || e); }
+  const rvSheets = Array.isArray(shRv) ? shRv : [];
+  const isRep = (sh) => /^DFM İnceleme Raporu/.test(sh.title);
+  const svgHead = (svg) => (/^<svg[^>]*>/.exec(String(svg)) || [''])[0];
+  const isA3 = (sh) => sh?.size === 'A3' && /width="420mm" height="297mm" viewBox="0 0 420 297"/.test(svgHead(sh.svg));
+  const isA4 = (sh) => sh?.size === 'A4' && /width="297mm" height="210mm" viewBox="0 0 297 210"/.test(svgHead(sh.svg));
+  const rep = rvSheets.filter(isRep);
+  check('v221 pafta 1: çizim paftaları A3 yatay (420 × 297 mm, size "A3"); inceleme verilince rapor sayfası A4 yatay kalır (297 × 210 mm, size "A4"); SHEET ölçüleri',
+    drawingSheets.length >= 6 && drawingSheets.every(isA3) && rep.length >= 1 && rep.every(isA4) && rvSheets.filter((s) => !isRep(s)).every(isA3) &&
+    J(dw.SHEET) === J({ A3: { W: 420, H: 297 }, A4: { W: 297, H: 210 } }),
+    J({ n: drawingSheets.length, bad: drawingSheets.filter((s) => !isA3(s)).map((s) => [s.title, s.size, svgHead(s.svg)]), rep: rep.map((s) => [s.size, svgHead(s.svg)]),
+      rv: Array.isArray(shRv) ? null : String(shRv).slice(0, 300) }));
+  const frameOf = (svg) => cutG(String(svg), '<g data-role="frame">').part;
+  const frameBad = (sh) => {
+    const fr = frameOf(sh.svg);
+    const ts = textsOf(fr).map((t) => t.str);
+    const cnt = (s) => ts.filter((x) => x === s).length;
+    const why = [];
+    if (!/<rect x="20" y="10" width="390" height="277"[^>]*stroke-width="0.7"/.test(fr)) why.push('çerçeve');
+    const marks = (fr.match(/<line [^>]*stroke-width="0.7"/g) || []).length;
+    if (marks !== 4) why.push(`ortalama ${marks}`);
+    const grid = ['1', '2', '3', '4', '5', '6', '7', '8', 'A', 'B', 'C', 'D', 'E', 'F'].filter((s) => cnt(s) !== 2);
+    if (grid.length) why.push(`ızgara ${grid.join('')}`);
+    if (!ts.includes('100')) why.push('ölçek çubuğu');
+    return why.length ? `${sh.title}: ${why.join(', ')}` : null;
+  };
+  const fb = drawingSheets.map(frameBad).filter(Boolean);
+  check('v221 pafta 2: her çizim paftasında ISO 5457 çerçevesi (x 20, y 10, 390 × 277, çizgi 0,7), dört ortalama işareti (0,7), ızgara 1–8 ve A–F (ikişer kez) ve ölçek çubuğu (100) pafta grubunda',
+    drawingSheets.length >= 6 && !fb.length, J(fb.slice(0, 8)));
+  const FIELDS = ['YASAL SAHİP', 'HAZIRLAYAN', 'ONAYLAYAN', 'BELGE TÜRÜ', 'TANITIM NO', 'REV', 'DİL', 'MALZEME', 'ÜRETİM', 'KORUMA', 'ÖLÇEK', 'BOYUT', 'BİRİM', 'TARİH', 'PAFTA'];
+  const valOf = (sh, label) => {
+    const s = textsOf(tbSplit(sh.svg).tb).map((t) => t.str);
+    const k = s.indexOf(label);
+    return k >= 0 ? s[k + 1] : undefined;
+  };
+  const tbBad = (sh) => {
+    const tb = tbSplit(sh.svg).tb;
+    const ts = textsOf(tb);
+    const strs = ts.map((t) => t.str);
+    const cap = ts.find((t) => /koordinatlar/.test(t.str));
+    const out = ts.filter((t) => t !== cap).map(boxOf).filter((b) => !(b.x0 >= 230 - 1e-3 && b.x1 <= 410 + 1e-3 && b.y0 >= 251 - 1e-3 && b.y1 <= 287 + 1e-3));
+    const why = FIELDS.filter((f) => !strs.includes(f)).map((f) => `alan ${f}`);
+    if (!/^<g class="title-block" data-role="tb">/.test(tb)) why.push('grup');
+    if ((cutG(tb, '<g data-role="projection">').part.match(/<circle /g) || []).length < 2) why.push('izdüşüm simgesi');
+    if (!cap || Math.abs(boxOf(cap).x1 - 410) > 0.01) why.push(`açıklama ${cap ? boxOf(cap).x1.toFixed(2) : 'yok'}`);
+    if (out.length) why.push(`antet dışı ${out.map((b) => `"${b.t.str}"`).join(' ')}`);
+    return why.length ? `${sh.title}: ${why.join(', ')}` : null;
+  };
+  const tbb = drawingSheets.map(tbBad).filter(Boolean);
+  const CODE = { 'Gövde': 'GVD', 'Kapak': 'KPK', 'Montaj': 'MNT' };
+  const idBad = (Array.isArray(sh67) ? sh67 : []).map((sh) => {
+    const base = sh.title.replace(/ \(devam.*$/, '');
+    const want = { 'TANITIM NO': `IKRA-TEST-KONTROL-KARTI-${CODE[base]}`, 'BELGE TÜRÜ': base === 'Montaj' ? 'Montaj resmi' : 'Parça resmi',
+      HAZIRLAYAN: 'Ikra Enclosure Engine test', BOYUT: 'A3', BİRİM: 'mm', DİL: 'tr', REV: '—' };
+    const w = Object.entries(want).filter(([k, v]) => valOf(sh, k) !== v).map(([k]) => `${k}=${valOf(sh, k)}`);
+    return w.length ? `${sh.title}: ${w.join(', ')}` : null;
+  }).filter(Boolean);
+  check('v221 pafta 3: ISO 7200 anteti (x 230–410, y 251–287): bütün alan adları, birinci açı simgesi (iki daire), değerler (tanıtım no, belge türü, hazırlayan, A3, mm, tr, —); açıklama satırı antetin üstünde 410\'da biter',
+    drawingSheets.length >= 6 && !tbb.length && !idBad.length, J({ tbb: tbb.slice(0, 6), idBad: idBad.slice(0, 6) }));
+  const did = (p, c) => (typeof dw.docId === 'function' ? dw.docId(p, c) : null);
+  const ids4 = [did('ornek-kart', 'GVD'), did('içi ışıklı kutu', 'KPK'), did('kart - v2.1 (yeni)', 'GVD'), did(`${'a'.repeat(23)} b`, 'GVD'), did('  ', 'MNT')];
+  check('v221 pafta 4: docId: Türkçe büyük harf (i → İ), boşluk "-", noktalama atılır, ardışık "-" teke iner, ad en çok 24 karakter ve sonda "-" kalmaz, ad boşsa yalnız kod',
+    J(ids4) === J(['ORNEK-KART-GVD', 'İÇİ-IŞIKLI-KUTU-KPK', 'KART-V21-YENİ-GVD', `${'A'.repeat(23)}-GVD`, 'MNT']), J(ids4));
+  const g67 = Array.isArray(sh67) ? sh67.find((s) => s.title === 'Gövde') : null;
+  const tsG = g67 ? textsOf(tbSplit(g67.svg).body) : [];
+  const tbG = g67 ? textsOf(tbSplit(g67.svg).tb) : [];
+  const small = drawingSheets.flatMap((sh) => textsOf(sh.svg).filter((t) => t.size < 2.469 - 1e-9).map((t) => `${sh.title}: "${t.str.slice(0, 20)}" ${t.size}`));
+  check('v221 pafta 5: ISO 3098 yazı boyları: ölçü değeri h 2,5 (font-size 3.429), görünüş başlığı h 3,5 kalın (4.801), tablo hücresi h 1,8 (2.469), antet başlığı h 5 kalın (6.859); h 1,8\'den küçük yazı yok; fsOf(h) = h / 0,729',
+    tsG.some((t) => t.size === 3.429 && !t.bold && /^\d/.test(t.str)) && tsG.some((t) => t.size === 4.801 && t.bold) &&
+    tsG.some((t) => t.size === 2.469 && t.str === 'H1') && tbG.some((t) => t.size === 6.859 && t.bold && t.str === 'GÖVDE') && !small.length &&
+    typeof dw.fsOf === 'function' && Math.abs(dw.fsOf(3.5) - 3.5 / 0.729) < 1e-12,
+    J({ sizes: [...new Set(tsG.map((t) => `${t.size}${t.bold ? 'b' : ''}`))], tb: tbG.map((t) => [t.str, t.size]).slice(0, 12), small: small.slice(0, 6) }));
+  const pf6 = typeof dw.pageFormat === 'function' ? dw.pageFormat : () => null;
+  const sz6 = rvSheets.map((s) => s.size);
+  check('v221 pafta 6: pageFormat: A3 → a3 420 × 297, A4 ve boyutsuz → a4 297 × 210; incelemeli paftalarda boyutlar rapordan önce hep A3, raporda A4',
+    J(pf6({ size: 'A3' })) === J({ format: 'a3', w: 420, h: 297 }) && J(pf6({ size: 'A4' })) === J({ format: 'a4', w: 297, h: 210 }) &&
+    J(pf6({})) === J({ format: 'a4', w: 297, h: 210 }) && rvSheets.length >= 4 && rep.length >= 1 &&
+    J(sz6) === J([...Array(rvSheets.length - rep.length).fill('A3'), ...Array(rep.length).fill('A4')]),
+    J(rvSheets.map((s) => [s.title, s.size])));
+
+  // Genel tolerans notu standardın baskısını yazar: ISO 2768-1:1989 2026-11'de geri çekildi (yerine ISO 2768:2026), ISO 20457'nin
+  // 2. baskısı 2026-08'de çıktı; çizim hangi baskıya göre okunacağını söyler (V2.21)
+  const tolSheets = async (id) => {
+    const rr = await rulesFor(id);
+    const L = runDesignLoop(an, rr, { userParams: { pcbClearance: 4, topClearance: 12 } }, opts());
+    try {
+      return dw.buildSheets({ views: viewsOf(L.design), design: L.design, rules: rr, lidRules: null, explode: 20, preferred: [], review: null, info: info('Yok') });
+    } catch (e) { return String(e?.stack || e); }
+  };
+  const gOf = (sheets) => (Array.isArray(sheets) ? squash(plainOf(sheets.filter((sh) => sh.title === 'Gövde'))) : String(sheets).slice(0, 300));
+  const tCnc = gOf(await tolSheets('cnc/al6061'));
+  const tInj = gOf(await tolSheets('injection/abs'));
+  check('v221 tolerans: genel tolerans notu baskıyla: CNC Al 6061 gövdesinde "ISO 2768-m (ISO 2768-1:1989)", enjeksiyon ABS gövdesinde "ISO 20457 TG6 (ISO 20457:2018)"; eski yalın yazımlar ("ISO 2768-m;", "TG6.") yok',
+    tCnc.includes(squash('ISO 2768-m (ISO 2768-1:1989)')) && tInj.includes(squash('ISO 20457 TG6 (ISO 20457:2018)')) &&
+    ![tCnc, tInj].some((s) => /ISO2768-m;/.test(s) || /TG6\./.test(s)),
+    J({ cnc: (/.{0,40}2768.{0,60}/.exec(tCnc) || [tCnc.slice(0, 120)])[0], inj: (/.{0,40}20457.{0,60}/.exec(tInj) || [tInj.slice(0, 120)])[0] }));
+
+  // ---------- V2.21 görünüşler: birinci açı (ISO 5456-2), gizli çizgisiz, ölçüler ve koordinat başlangıcı (ISO 129-1), ok
+  // yöntemi (ISO 128-3) ----------
+  // Paftadaki roller (drawing.js): <g data-role="geo" data-view data-box data-map>, <g data-role="title" data-view> (ok
+  // yöntemindeki görünüşün başlığı tek harfle başlar), <g data-role="dim" data-dim="L|W|H|T">, <g data-role="axis" data-view>,
+  // <g data-role="viewarrow" data-letter>
+  const au = await import('../js/drawing-audit.js').catch(() => ({}));
+  const AUD = (svg) => (typeof au.auditSheet === 'function' ? au.auditSheet(svg) : { counts: { alignment: -1 } });
+  const SV = { '-Y': 'front', '+Y': 'back', '+X': 'right', '-X': 'left' };
+  const nr = (a, b, e = 0.01) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= e;
+  // prefix ile başlayan bütün <g> öğeleri (iç içe <g>'ler dahil): { head: açılış etiketi, part: öğenin tamamı }
+  const gAll = (svg, prefix) => {
+    const s = String(svg);
+    const res = [];
+    let k = s.indexOf(prefix);
+    while (k >= 0) {
+      const re = /<g[\s>]|<\/g>/g;
+      re.lastIndex = k;
+      let depth = 0;
+      let m;
+      while ((m = re.exec(s))) {
+        depth += m[0] === '</g>' ? -1 : 1;
+        if (!depth) break;
+      }
+      const end = m ? m.index + 4 : s.length;
+      const part = s.slice(k, end);
+      res.push({ head: (/^<g[^>]*>/.exec(part) || [''])[0], part });
+      k = s.indexOf(prefix, end);
+    }
+    return res;
+  };
+  const attrOf = (head, name) => (new RegExp(` ${name}="([^"]*)"`).exec(head) || [])[1];
+  const geoOf = (svg) => Object.fromEntries(gAll(svg, '<g data-role="geo"').map(({ head }) => {
+    const b = String(attrOf(head, 'data-box') || '').split(' ').map(Number);
+    return [attrOf(head, 'data-view'), { x0: b[0], y0: b[1], x1: b[2], y1: b[3] }];
+  }));
+  const titleOf = (svg) => Object.fromEntries(gAll(svg, '<g data-role="title"').map(({ head, part }) => [attrOf(head, 'data-view'), textsOf(part).map((t) => t.str)]));
+  const movedOf = (svg) => {
+    const t = titleOf(svg);
+    return Object.keys(t).filter((k) => /^[A-Z]$/.test(t[k][0] || ''));
+  };
+  const linesOf = (part) => [...String(part).matchAll(/<line x1="([-\d.]+)" y1="([-\d.]+)" x2="([-\d.]+)" y2="([-\d.]+)"/g)].map((m) => m.slice(1, 5).map(Number));
+  // Ölçü çizgisi: yatay ölçüde tek yatay çizgi (uzatma çizgileri düşey), düşey ölçüde tek düşey çizgi
+  const dimLine = (part) => {
+    const ls = linesOf(part);
+    const h = ls.filter(([, y1, , y2]) => Math.abs(y1 - y2) < 1e-6);
+    const v = ls.filter(([x1, , x2]) => Math.abs(x1 - x2) < 1e-6);
+    if (h.length === 1 && v.length === 2) return { dir: 'h', x0: Math.min(h[0][0], h[0][2]), x1: Math.max(h[0][0], h[0][2]), y: h[0][1] };
+    if (v.length === 1 && h.length === 2) return { dir: 'v', y0: Math.min(v[0][1], v[0][3]), y1: Math.max(v[0][1], v[0][3]), x: v[0][0] };
+    return null;
+  };
+  const dimsOf = (svg) => Object.fromEntries(gAll(svg, '<g data-role="dim"').filter(({ head }) => attrOf(head, 'data-dim'))
+    .map(({ head, part }) => [attrOf(head, 'data-dim'), dimLine(part)]));
+  const bodyOf = (sheets) => (Array.isArray(sheets) ? sheets.find((s) => s.title === 'Gövde') : null);
+  const lidOf = (sheets) => (Array.isArray(sheets) ? sheets.find((s) => s.title === 'Kapak') : null);
+  const fa1 = [sh67, shIn].map((sheets) => {
+    const sh = bodyOf(sheets);
+    if (!sh) return 'pafta yok';
+    const b = geoOf(sh.svg);
+    const mv = movedOf(sh.svg);
+    if (!b.front || !b.top) return `görünüş ${J(Object.keys(b))}`;
+    const why = [];
+    if (b.right && !mv.includes('right') && !(b.right.x1 < b.front.x0)) why.push('sağ');
+    if (b.left && !mv.includes('left') && !(b.left.x0 > b.front.x1)) why.push('sol');
+    const row = ['right', 'front', 'left'].filter((k) => b[k] && !mv.includes(k));
+    if (b.back && !mv.includes('back') && !row.every((k) => b.back.x0 > b[k].x1)) why.push('arka');
+    if (!(b.top.y0 > b.front.y1)) why.push('üst');
+    return why.length ? `${why.join(',')} ${J(b)}` : null;
+  });
+  check('v221 görünüş 1: gövde birinci açı (ISO 5456-2): SAĞ ÖN\'ün solunda, SOL sağında, taşınmamış ARKA en sağda, ÜST ÖN\'ün altında (IP67 ve iç mekân)',
+    fa1.every((x) => x === null), J(fa1));
+  const al2 = [bodyOf(sh67), lidOf(sh67), bodyOf(shIn), lidOf(shIn)].map((sh) => (sh ? [Object.keys(geoOf(sh.svg)).length, AUD(sh.svg).counts.alignment] : null));
+  check('v221 görünüş 2: gövde ve kapak paftalarında birinci açı hizası (denetim: aynı X aynı kâğıt x\'i, satırda aynı Z aynı kâğıt y\'si) hatasız',
+    al2.every((a) => a && a[0] >= 2 && a[1] === 0), J(al2));
+  const withHidden = (V) => Object.fromEntries(Object.entries(V).map(([part, vs]) => [part,
+    Object.fromEntries(Object.entries(vs).map(([k, v]) => [k, { ...v, hidden: ['M0 0L5 5'] }]))]));
+  let sh3;
+  try {
+    sh3 = dw.buildSheets({ views: withHidden(viewsOf(L67.design)), design: L67.design, rules: petg, lidRules: null, explode: 20, preferred: [], review: null, info: info('IP67') });
+  } catch (e) { sh3 = String(e?.stack || e); }
+  const dash3 = Array.isArray(sh3) ? sh3.filter((s) => /1\.2 0\.8/.test(s.svg)).map((s) => s.title) : ['hata'];
+  check('v221 görünüş 3: gizli çizgi hiçbir paftada çizilmez (görünüşlere gizli yol verilse de "1.2 0.8" kesik çizgi deseni yok)',
+    Array.isArray(sh3) && sh3.length >= 3 && !dash3.length, J({ dash3, e: Array.isArray(sh3) ? null : String(sh3).slice(0, 300) }));
+  // Çizilen yükseltiler: ÖN her zaman; SAĞ, SOL, ARKA o yüzde etkin port, duvar panel deliği ya da geçme kancası penceresi varsa
+  const elevWant = (d) => [...new Set(['front', ...d.ports.filter((p) => p.enabled).map((p) => SV[p.side]),
+    ...(d.panel?.items || []).filter((it) => SV[it.face] && Number.isFinite(it.x)).map((it) => SV[it.face]),
+    ...(d.snap?.windows || []).map((w) => SV[w.side])].filter(Boolean))].sort();
+  const el4 = [[L67, sh67], [Lin, shIn]].map(([L, sheets]) => {
+    const sh = bodyOf(sheets);
+    return { want: elevWant(L.design), got: sh ? Object.keys(geoOf(sh.svg)).filter((k) => k !== 'top').sort() : null };
+  });
+  check('v221 görünüş 4: gövdede ÖN ve ÜST her zaman; SAĞ, SOL, ARKA yalnız o yüzde port, panel deliği ya da geçme penceresi varsa çizilir (ISO 128-3: gerekli ve yeterli en az görünüş)',
+    el4.every((e) => J(e.want) === J(e.got)) && el4.some((e) => !e.want.includes('right')), J(el4));
+  const dim5 = [sh67, shIn].flatMap((sheets) => {
+    const sb = bodyOf(sheets);
+    const sl = lidOf(sheets);
+    if (!sb || !sl) return ['pafta yok'];
+    const why = [];
+    const b = geoOf(sb.svg);
+    const mv = movedOf(sb.svg);
+    const dm = dimsOf(sb.svg);
+    const row = ['right', 'front', 'left', 'back'].filter((k) => b[k] && !mv.includes(k));
+    const lm = b[row[0]];
+    const { H, L, W } = dm;
+    if (!(lm && H?.dir === 'v' && nr(H.x, lm.x0 - 8) && nr(H.y0, lm.y0) && nr(H.y1, lm.y1))) why.push(`gövde H (${row[0]}) ${J(H)}`);
+    if (!(b.front && b.top && L?.dir === 'h' && nr(L.x0, b.front.x0) && nr(L.x1, b.front.x1) && nr(L.y, b.front.y1 + 8) && L.y < b.top.y0)) why.push(`gövde L ${J(L)}`);
+    const wv = ['right', 'left'].find((k) => b[k] && !mv.includes(k));
+    const wOk = wv ? W?.dir === 'h' && nr(W.x0, b[wv].x0) && nr(W.x1, b[wv].x1) && nr(W.y, b[wv].y1 + 8)
+      : W?.dir === 'v' && nr(W.x, b.top.x1 + 8) && nr(W.y0, b.top.y0) && nr(W.y1, b.top.y1);
+    if (!wOk) why.push(`gövde W (${wv || 'top'}) ${J(W)}`);
+    const c = geoOf(sl.svg);
+    const dl = dimsOf(sl.svg);
+    if (!(c.front && c.top && dl.L?.dir === 'h' && nr(dl.L.x0, c.front.x0) && nr(dl.L.x1, c.front.x1) && nr(dl.L.y, c.front.y1 + 8))) why.push(`kapak L ${J(dl.L)}`);
+    if (!(c.front && dl.T?.dir === 'v' && nr(dl.T.x, c.front.x0 - 8) && nr(dl.T.y0, c.front.y0) && nr(dl.T.y1, c.front.y1))) why.push(`kapak T ${J(dl.T)}`);
+    if (!(c.top && dl.W?.dir === 'v' && nr(dl.W.x, c.top.x0 - 8) && nr(dl.W.y0, c.top.y0) && nr(dl.W.y1, c.top.y1))) why.push(`kapak W ${J(dl.W)}`);
+    return why;
+  });
+  check('v221 görünüş 5: toplam ölçüler (ISO 129-1, ölçü çizgisi kutudan 8 mm): gövdede H satırın en solundaki görünüşün solunda, L ÖN\'ün altında (ÜST\'ün üstünde), W taşınmamış SAĞ\'ın (yoksa SOL\'un) altında ya da ÜST\'ün sağında; kapakta L ÖN\'ün altında, T ÖN\'ün, W ÜST\'ün solunda',
+    !dim5.length, J(dim5));
+  // Uzatma çizgisi ölçülen geometriden başlar (ISO 129-1). Gerçek görünüşte kutu köşesi çoğu zaman boştur: gövdede altta iki
+  // yanda kulak (ters T), kapağın ÖN'ünde üstte plaka, altta içe çekik dil (T). Dikdörtgen kutu görünüşleri bunu yakalamaz
+  const tShape = (view, kind) => {
+    const m = /^M(\S+) (\S+)L(\S+) \S+L\S+ (\S+)L/.exec(view.visible[0]);
+    const [u0, v0, u1, v1] = [+m[1], +m[2], +m[3], +m[4]];
+    const e = Math.min(5, (u1 - u0) / 4, (v1 - v0) / 3);
+    const P = kind === 'ears' ? [[u0, v1], [u1, v1], [u1, v1 - e], [u1 - e, v1 - e], [u1 - e, v0], [u0 + e, v0], [u0 + e, v1 - e], [u0, v1 - e]]
+      : [[u0, v0], [u1, v0], [u1, v0 + e], [u1 - e, v0 + e], [u1 - e, v1], [u0 + e, v1], [u0 + e, v0 + e], [u0, v0 + e]];
+    return { visible: [`M${P.map(([a, b]) => `${a} ${b}`).join('L')}Z`], hidden: [] };
+  };
+  const ext5 = [[L67, 'IP67'], [Lin, 'iç']].flatMap(([L, nm]) => {
+    const V = viewsOf(L.design);
+    const Vt = { ...V, base: Object.fromEntries(Object.entries(V.base).map(([k, v]) => [k, tShape(v, 'ears')])), lid: { ...V.lid, front: tShape(V.lid.front, 'tongue') } };
+    let sheets;
+    try {
+      sheets = dw.buildSheets({ views: Vt, design: L.design, rules: petg, lidRules: null, explode: 20, preferred: [], review: null, info: info('IP67') });
+    } catch (e) { return [`${nm}: ${String(e?.stack || e).slice(0, 300)}`]; }
+    return [bodyOf(sheets), lidOf(sheets)].flatMap((sh) => {
+      if (!sh) return [`${nm}: pafta yok`];
+      const pts = gAll(sh.svg, '<g data-role="geo"').flatMap(({ part }) => [...part.matchAll(/<path d="([^"]*)"/g)].flatMap((m) => dw.pathSamples(m[1], 0.25)));
+      const dims = gAll(sh.svg, '<g data-role="dim"').filter(({ head }) => attrOf(head, 'data-dim'));
+      if (!dims.length) return [`${nm} ${sh.title}: ölçü yok`];
+      return dims.flatMap(({ head, part }) => {
+        const dl = dimLine(part);
+        if (!dl) return [`${nm} ${sh.title} ${attrOf(head, 'data-dim')}: ölçü çizgisi okunamadı`];
+        const ext = linesOf(part).filter(([x1, y1, x2, y2]) => (dl.dir === 'h' ? Math.abs(x1 - x2) < 1e-6 : Math.abs(y1 - y2) < 1e-6));
+        return ext.map(([x, y]) => [x, y, Math.min(...pts.map(([px, py]) => Math.hypot(px - x, py - y)))]).filter(([, , d]) => !(d <= 0.4))
+          .map(([x, y, d]) => `${nm} ${sh.title} ${attrOf(head, 'data-dim')} (${x}, ${y}) geometriye ${d.toFixed(2)} mm`);
+      });
+    });
+  });
+  check('v221 görünüş 5b: toplam ölçülerin uzatma çizgileri ölçülen geometriden başlar (ISO 129-1; kulaklı gövdede ve dilli kapakta kutu köşesi boştur, çizgi boşlukta başlamaz)',
+    !ext5.length, J(ext5));
+  // Yuvarlatılmış köşede uzatma çizgisi kenarların kesişiminden (kutu köşesi) başlar (ISO 129-1); teğet noktasından başlarsa
+  // köşedeki koordinat başlangıcının eksen okuyla aynı doğru üstünde üst üste biner
+  const roundRect = (view) => {
+    const m = /^M(\S+) (\S+)L(\S+) \S+L\S+ (\S+)L/.exec(view.visible[0]);
+    const [u0, v0, u1, v1] = [+m[1], +m[2], +m[3], +m[4]];
+    const r = Math.min(6, (u1 - u0) / 4, (v1 - v0) / 4);
+    return { visible: [`M${u0 + r} ${v0}L${u1 - r} ${v0}A${r} ${r} 0 0 1 ${u1} ${v0 + r}L${u1} ${v1 - r}A${r} ${r} 0 0 1 ${u1 - r} ${v1}` +
+      `L${u0 + r} ${v1}A${r} ${r} 0 0 1 ${u0} ${v1 - r}L${u0} ${v0 + r}A${r} ${r} 0 0 1 ${u0 + r} ${v0}Z`], hidden: [] };
+  };
+  const ext5c = [[L67, 'IP67'], [Lin, 'iç']].flatMap(([L, nm]) => {
+    const V = viewsOf(L.design);
+    const Vr = { ...V, base: { ...V.base, top: roundRect(V.base.top) }, lid: { ...V.lid, top: roundRect(V.lid.top) } };
+    let sheets;
+    try {
+      sheets = dw.buildSheets({ views: Vr, design: L.design, rules: petg, lidRules: null, explode: 20, preferred: [], review: null, info: info('IP67') });
+    } catch (e) { return [`${nm}: ${String(e?.stack || e).slice(0, 300)}`]; }
+    return [bodyOf(sheets), lidOf(sheets)].flatMap((sh) => {
+      if (!sh) return [`${nm}: pafta yok`];
+      const why = [];
+      const b = geoOf(sh.svg);
+      const dm = gAll(sh.svg, '<g data-role="dim"').filter(({ head }) => attrOf(head, 'data-dim'));
+      const ax = gAll(sh.svg, '<g data-role="axis"').flatMap(({ part }) => linesOf(part));
+      // ÜST'ün yanındaki düşey ölçünün (kapakta W solda; gövdede SAĞ/SOL taşınmışsa W sağda) uzatma çizgileri kutu kenarından
+      for (const { head, part } of dm) {
+        const dl = dimLine(part);
+        if (!dl || dl.dir !== 'v' || !b.top || !(dl.y0 >= b.top.y0 - 0.01 && dl.y1 <= b.top.y1 + 0.01)) continue;
+        const edge = dl.x < b.top.x0 ? b.top.x0 : b.top.x1;
+        for (const [x1, y1, x2, y2] of linesOf(part).filter(([, a, , c]) => Math.abs(a - c) < 1e-6)) {
+          if (!nr(x1, edge)) why.push(`${nm} ${sh.title} ${attrOf(head, 'data-dim')} uzatma ${x1} (kenar ${edge})`);
+          // Eksen oku ile aynı doğru üstünde örtüşme
+          for (const [a1, b1, a2, b2] of ax) {
+            if (Math.abs(b1 - b2) > 1e-6 || Math.abs(b1 - y1) > 0.05) continue;
+            const ov = Math.min(Math.max(x1, x2), Math.max(a1, a2)) - Math.max(Math.min(x1, x2), Math.min(a1, a2));
+            if (ov > 0.2) why.push(`${nm} ${sh.title} ${attrOf(head, 'data-dim')} uzatma eksen okuyla ${ov.toFixed(2)} mm örtüşüyor`);
+          }
+        }
+      }
+      return why;
+    });
+  });
+  check('v221 görünüş 5c: yuvarlatılmış köşede uzatma çizgisi kenarların kesişiminden (kutu köşesi) başlar (ISO 129-1), köşedeki eksen okuyla örtüşmez',
+    !ext5c.length, J(ext5c));
+  // Koordinat başlangıcı (gövde dış köşesi; tabloların sıfır noktası): Ø 2,5 daire, artı yönlerde iki ok, eksen harfleri
+  const axisOf = (svg) => gAll(svg, '<g data-role="axis"').map(({ head, part }) => {
+    const c = /<circle cx="([-\d.]+)" cy="([-\d.]+)" r="([\d.]+)"/.exec(part);
+    const ts = textsOf(part).map((t) => {
+      const bx = boxOf(t);
+      return { s: t.str, x: (bx.x0 + bx.x1) / 2, y: (bx.y0 + bx.y1) / 2 };
+    });
+    return { view: attrOf(head, 'data-view'), c: c ? { x: +c[1], y: +c[2], r: +c[3] } : null, ts };
+  });
+  const ax6 = [sh67, shIn].flatMap((sheets) => {
+    const sb = bodyOf(sheets);
+    const sl = lidOf(sheets);
+    if (!sb || !sl) return ['pafta yok'];
+    const why = [];
+    const views = Object.keys(geoOf(sb.svg)).sort();
+    const ax = axisOf(sb.svg);
+    if (!views.length || J(ax.map((a) => a.view).sort()) !== J(views)) why.push(`gövde ${J(ax.map((a) => a.view))} ≠ ${J(views)}`);
+    const axl = axisOf(sl.svg);
+    if (J(axl.map((a) => a.view)) !== J(['top'])) why.push(`kapak ${J(axl.map((a) => a.view))}`);
+    const lt = (a, s) => a?.ts.find((t) => t.s === s);
+    const at = ax.find((a) => a.view === 'top');
+    if (!(at?.c && nr(at.c.r, 1.25) && lt(at, 'X')?.x > at.c.x + 1 && lt(at, 'Y')?.y < at.c.y - 1)) why.push(`üst ${J(at)}`);
+    const alf = ax.find((a) => a.view === 'left');
+    if (alf && !(alf.c && lt(alf, 'Y')?.x < alf.c.x - 1)) why.push(`sol ${J(alf)}`);
+    const abk = ax.find((a) => a.view === 'back');
+    if (abk && !(abk.c && lt(abk, 'X')?.x < abk.c.x - 1)) why.push(`arka ${J(abk)}`);
+    return why;
+  });
+  check('v221 görünüş 6: koordinat başlangıcı gövdenin her görünüşünde, kapakta yalnız ÜST\'te (Ø 2,5 daire); ÜST\'te X harfi dairenin sağında, Y üstünde; SOL\'da Y, ARKA\'da X solunda (eksen sola doğru artar)',
+    !ax6.length, J(ax6));
+  const va7 = [];
+  if (typeof dw.viewArrow === 'function') dw.viewArrow(va7, { x0: 100, y0: 100, x1: 160, y1: 140 }, 'top', 'A');
+  const g7 = gAll(va7.join(''), '<g data-role="viewarrow"')[0];
+  const pts7 = g7 ? [...linesOf(g7.part).flatMap(([a, b, c, e]) => [[a, b], [c, e]]),
+    ...[...g7.part.matchAll(/<path d="([^"]*)"/g)].flatMap((m) => [...m[1].matchAll(/(-?[\d.]+)[ ,](-?[\d.]+)/g)].map((q) => [+q[1], +q[2]]))] : [];
+  const tip7 = g7 ? (/<path d="M(-?[\d.]+) (-?[\d.]+)/.exec(g7.part) || []).slice(1, 3).map(Number) : [];
+  check('v221 görünüş 7a: viewArrow (kutu 100–160 × 100–140, "top", "A"): ok tümüyle y < 100, ucu x 130\'da ve aşağı bakıyor; grup data-letter="A", "A" yazısı h 3,5 kalın',
+    !!g7 && attrOf(g7.head, 'data-letter') === 'A' && pts7.length >= 3 && pts7.every(([, y]) => y < 100) && nr(tip7[0], 130) &&
+    tip7[1] >= Math.max(...pts7.map((p) => p[1])) - 1e-9 && textsOf(g7.part).some((t) => t.str === 'A' && t.size === 4.801 && t.bold),
+    J({ g: g7?.part?.slice(0, 500), tip7 }));
+  // Ok yöntemi: kart X'te K7 kat uzatılınca 1:2'de tam birinci açı sığmaz; ARKA ÜST'ün sağına taşınır ("A", "(ARKA, +Y)").
+  // Tarama (V2.21): k 1 → 1:1, üç yükselti taşınmış; k 1,1–2,0 → 1:2, yalnız ARKA taşınmış; k ≥ 2,2 → 1:2, ARKA ve SOL.
+  // K7 bu aralığın ortası (sınıra düşmesin)
+  const K7 = 1.5;
+  const stretchX = (A, k) => {
+    const sx = (b) => ({ min: [b.min[0] * k, b.min[1], b.min[2]], max: [b.max[0] * k, b.max[1], b.max[2]] });
+    return { ...A, parts: A.parts.map((p) => ({ ...p, box: sx(p.box) })), meshBoxes: A.meshBoxes.map(sx),
+      board: { ...A.board, box: sx(A.board.box), length: A.board.length * k }, holes: A.holes.map((h) => ({ ...h, x: h.x * k })) };
+  };
+  const L7 = runDesignLoop(stretchX(an, K7), petg, { userParams: { pcbClearance: 4, topClearance: 12 } }, opts({ sealing: lvl('IP67'), panelParts: crowded }));
+  const b7 = bodyOf(sheetsOf(L7, info('IP67')));
+  const t7 = b7 ? titleOf(b7.svg) : {};
+  check(`v221 görünüş 7b: ok yöntemi (kart X'te ${K7} kat): Gövde 1:2, ARKA taşınmış (başlık "A", "(ARKA, +Y)"), ÜST'ün kenarında data-letter="A" oku, hiza hatasız`,
+    !!b7 && b7.scale === 0.5 && J(t7.back) === J(['A', '(ARKA, +Y)']) && gAll(b7.svg, '<g data-role="viewarrow"').some(({ head }) => attrOf(head, 'data-letter') === 'A') &&
+    AUD(b7.svg).counts.alignment === 0, J({ scale: b7?.scale, titles: t7 }));
+  const lid8 = [sh67, shIn].map((sheets) => {
+    const sh = lidOf(sheets);
+    if (!sh) return 'pafta yok';
+    const b = geoOf(sh.svg);
+    if (!(b.bottom && b.front && b.top)) return `görünüş ${J(Object.keys(b))}`;
+    const why = [];
+    if (!(b.bottom.y1 < b.front.y0)) why.push('alt');
+    if (!(b.top.y0 > b.front.y1)) why.push('üst');
+    const a = AUD(sh.svg).counts.alignment;
+    if (a !== 0) why.push(`hiza ${a}`);
+    return why.length ? `${why.join(',')} ${J(b)}` : null;
+  });
+  check('v221 görünüş 8: kapak: ALT (iç yüz) ÖN\'ün üstünde, ÜST altında; üçü aynı X ile hizalı',
+    lid8.every((x) => x === null), J(lid8));
+  let sh9;
+  try {
+    sh9 = dw.buildSheets({ views: viewsOf(L67.design, 30), design: L67.design, rules: petg, lidRules: null, explode: 20, preferred: [], review: null, info: info('IP67') });
+  } catch (e) { sh9 = String(e?.stack || e); }
+  const b9 = bodyOf(sh9);
+  const mv9 = b9 ? movedOf(b9.svg).sort() : null;
+  const want9 = elevWant(L67.design).filter((k) => k !== 'front');
+  check('v221 görünüş 9: hiçbir ölçeğe sığmayan kutu (görünüşler 30 kat): buildSheets hata atmaz; Gövde 1:10, bütün yükseltiler ok yöntemiyle taşınmış (taşma denetimde görünür)',
+    Array.isArray(sh9) && !!b9 && b9.scale === 0.1 && J(mv9) === J(want9) && want9.length === 3,
+    J({ e: Array.isArray(sh9) ? null : String(sh9).slice(0, 300), s: b9?.scale, mv9, want9 }));
+
+  // ---------- V2.21 dış balonlar (spec §7): görünüşün dışında satır ve sütunlarda, tek boy, kesişmeyen kısa öncüler ----------
+  // Sentetik görünüşlerde öğe çizgisi yok: öncü ucunun geometriye uzaklığı (anchorOffGeo) burada sayılmaz, drawing.html denetler
+  const auditBad = (svg) => {
+    const r = AUD(svg);
+    const bad = Object.entries(r.counts).filter(([k, v]) => v && k !== 'anchorOffGeo');
+    return bad.length ? `${J(Object.fromEntries(bad))} ${J(r.issues.filter((s) => !/^anchorOffGeo/.test(s)).slice(0, 4))}` : null;
+  };
+  const bal1 = [[sh67, 'IP67'], [shIn, 'iç']].flatMap(([sheets, nm]) => [bodyOf(sheets), lidOf(sheets)].map((sh) => {
+    if (!sh) return `${nm}: pafta yok`;
+    const bad = auditBad(sh.svg);
+    return bad ? `${nm} ${sh.title}: ${bad}` : null;
+  })).filter(Boolean);
+  check('v221 balon 1: gövde ve kapak paftalarında balonlar görünüşün dışında; denetimin bütün sayıları 0 (öncü ucu uzaklığı hariç), IP67 ve iç mekân',
+    !bal1.length, J(bal1));
+  // Paftada tek balon boyu (ISO 6433): Ø = max(7, en geniş etiket (h 2,5 kalın) + 1,6); yazı 3,429 kalın; uç noktası r 0,45
+  const ringsOf = (svg) => gAll(svg, '<g data-role="balloon"').map(({ head, part }) => {
+    const rs = [...part.matchAll(/<circle cx="[-\d.]+" cy="[-\d.]+" r="([\d.]+)"/g)].map((m) => +m[1]);
+    const t = textsOf(part)[0];
+    return { label: attrOf(head, 'data-label'), ring: Math.max(...rs), dot: Math.min(...rs), n: rs.length, size: t?.size, bold: t?.bold };
+  });
+  const ringRule = (svg) => {
+    const rs = ringsOf(svg);
+    if (!rs.length) return 'balon yok';
+    const D = Math.max(7, ...rs.map((r) => tw.textWidth(String(r.label), 3.429, true) + 1.6));
+    const bad = rs.filter((r) => !(r.n === 2 && Math.abs(r.ring - D / 2) < 0.002 && r.dot === 0.45 && r.size === 3.429 && r.bold));
+    return bad.length ? `D ${D.toFixed(3)}: ${J(bad.slice(0, 4))}` : null;
+  };
+  // Kulaklı kutu: montaj deliği etiketi "M1" (M geniş harf) 7 mm'lik halkaya sığmaz, H1 sığar; paftada yine tek boy olmalı
+  const LinE = runDesignLoop(an, petg, { userParams: { pcbClearance: 4, topClearance: 12 } }, opts({ panelParts: [pp('lp', 'lightpipe', null, null)], mount: EARS }));
+  const shE = sheetsOf(LinE, info('Yok'));
+  const wideE = tw.textWidth('M1', 3.429, true) + 1.6 > 7 && (LinE.design.mount?.holes?.length || 0) > 0;
+  const bal2 = [[sh67, 'IP67'], [shIn, 'iç'], [shE, 'kulaklı']].flatMap(([sheets, nm]) => [bodyOf(sheets), lidOf(sheets)].map((sh) => {
+    if (!sh) return `${nm}: pafta yok`;
+    const bad = ringRule(sh.svg);
+    return bad ? `${nm} ${sh.title}: ${bad}` : null;
+  })).filter(Boolean);
+  check('v221 balon 2: paftadaki bütün halkalar aynı boyda, Ø = max(7, en geniş etiket + 1,6) (ISO 6433; kulaklı kutuda M etiketi 7 mm\'ye sığmaz); balon yazısı h 2,5 kalın (3,429); uç noktası r 0,45',
+    wideE && !bal2.length, J({ wideE, bal2 }));
+  const balE = [bodyOf(shE), lidOf(shE)].map((sh) => {
+    if (!sh) return 'pafta yok';
+    const bad = auditBad(sh.svg);
+    return bad ? `${sh.title}: ${bad}` : null;
+  }).filter(Boolean);
+  check('v221 balon 2b: kulaklı kutunun gövde ve kapak paftalarında denetimin bütün sayıları 0 (öncü ucu uzaklığı hariç)', !balE.length, J(balE));
+  const mntOf = (sheets) => (Array.isArray(sheets) ? sheets.find((s) => s.title === 'Montaj') : null);
+  // Montajda öncü ucu görünür çizgiye 1,5 mm'den yakın (spec denetim maddesi; sentetik izometrik görünüş yalnız dış kutu
+  // olsa da uç parçanın içinde, en yakın çizginin 0,6 mm yanına alınır)
+  const bal3 = [[sh67, 'IP67'], [shIn, 'iç']].map(([sheets, nm]) => {
+    const sh = mntOf(sheets);
+    if (!sh) return `${nm}: montaj paftası yok`;
+    const r = AUD(sh.svg);
+    const bad = Object.entries(r.counts).filter(([, v]) => v);
+    return bad.length ? `${nm}: ${J(Object.fromEntries(bad))} ${J(r.issues.slice(0, 4))}` : ringRule(sh.svg) ? `${nm}: ${ringRule(sh.svg)}` : null;
+  }).filter(Boolean);
+  check('v221 balon 3: montaj paftasında denetimin bütün sayıları 0 (öncü ucu geometriye 1,5 mm\'den yakın dahil); halkalar aynı boyda, Ø = max(7, en geniş etiket + 1,6)',
+    !bal3.length, J(bal3));
+  // Öğesiz görünüşte balon bandı yok: kapakta ALT'ın altı ile ÖN'ün üstü arası ALT'ın alt bandı (0) + pay (4) + ÖN'ün başlığı (7,5)
+  const k5 = lidOf(sh67);
+  const g5 = k5 ? geoOf(k5.svg) : {};
+  const v5 = k5 ? gAll(k5.svg, '<g data-role="balloon"').map(({ head }) => attrOf(head, 'data-view')) : [];
+  check('v221 balon 5: öğesi olmayan görünüşte balon bandı yok: IP67 kapakta ALT ile ÖN arası ≤ 11,5 mm (bant 0 + pay 4 + başlık 7,5), bu iki görünüşte balon yok',
+    !!g5.bottom && !!g5.front && g5.front.y0 - g5.bottom.y1 <= 11.5 + 0.01 && !v5.includes('bottom') && !v5.includes('front') && v5.length > 0,
+    J({ gap: g5.front && g5.bottom ? g5.front.y0 - g5.bottom.y1 : null, v5 }));
+  // Ölçü yazısı önce çizilmiş yazıya binmez: dar görünüşte eksen harfi toplam ölçünün yazısıyla aynı bantta kalır; yazı ölçü
+  // çizgisi boyunca en yakın boş yere kayar, oklar arasında kalır (ISO 129-1: yazı ölçü çizgisine koşut, üstünde, ortasına yakın)
+  {
+    const pl = { x0: 40, y0: 100, x1: 77, y1: 118, samples: () => [...Array.from({ length: 75 }, (_, i) => [40 + i * 0.5, 118]), [40, 100], [77, 100]] };
+    const axT = '<g data-role="axis" data-view="right"><text x="57" y="122.1" font-family="DejaVu Sans" font-size="3.429" font-weight="normal" text-anchor="start">Y</text></g>';
+    const o1 = [axT];
+    const o0 = [];
+    if (typeof dw.overallDim === 'function') {
+      dw.overallDim(o1, pl, 'bottom', 73.6, 'W');
+      dw.overallDim(o0, pl, 'bottom', 73.6, 'W');
+    }
+    const vt = (o) => textsOf(o.join('')).find((t) => t.str === '73,6');
+    const [t1, t0, ty] = [vt(o1), vt(o0), textsOf(axT)[0]];
+    const [b1, b0, by] = [t1, t0, ty].map((t) => (t ? boxOf(t) : null));
+    const ovl = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > -0.5 && Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > -0.5;
+    check('v221 ölçü 1: toplam ölçünün yazısı önce çizilmiş eksen harfine binmez (aradaki boşluk ≥ 0,5), ölçü çizgisi boyunca kayar ve oklar arasında kalır; engel yokken ortadadır',
+      !!b1 && !!b0 && !!by && !ovl(b1, by) && Math.abs((b0.x0 + b0.x1) / 2 - 58.5) < 0.01 && Math.abs(t1.y - t0.y) < 1e-9 && b1.x0 >= 40 + 2.2 && b1.x1 <= 77 - 2.2,
+      J({ b1, b0, by }));
+  }
+  // Kenara açık kapak açıklığı (kesim dış kenarın 1 mm ötesine uzanır): o kenarın ötesinde malzeme yok. Balon o yandan gelse de
+  // öncü ucu kapağın içinde, açıklığın karşı kenarının 0,6 mm ötesinde (spec §7.6; drawing-label open)
+  {
+    const g = Lin.design.geometry;
+    const yE = g.center[1] + g.outer.W / 2;
+    const cut = { part: 'lid', min: [g.center[0] - 6, yE - 5], max: [g.center[0] + 6, yE + 1], r: 0.5, keys: ['x|+Z'], edge: '+Y' };
+    const shA = sheetsOf({ design: { ...Lin.design, geometry: { ...g, faceCuts: [cut] } } }, info('Yok'));
+    const kA = lidOf(shA);
+    const boxA = kA ? geoOf(kA.svg).top : null;
+    const bA = kA ? gAll(kA.svg, '<g data-role="balloon"').find(({ head }) => attrOf(head, 'data-label') === 'A1') : null;
+    const ln = bA ? /<line[^>]*? x1="([-\d.]+)" y1="([-\d.]+)"/.exec(bA.part) : null;
+    const ring = (bA ? [...bA.part.matchAll(/<circle cx="([-\d.]+)" cy="([-\d.]+)" r="([\d.]+)"/g)] : []).map((m) => ({ x: +m[1], y: +m[2], r: +m[3] }))
+      .sort((p, q) => q.r - p.r)[0];
+    const a = ln ? [+ln[1], +ln[2]] : null;
+    check('v221 balon 7: kenara açık kapak açıklığına açık kenarın yanından gelen balonun ucu kapağın içinde (açıklığın karşı kenarının 0,6 mm ötesinde)',
+      !!boxA && !!a && !!ring && ring.y < boxA.y0 && a[1] > boxA.y0 + 0.5 && a[0] > boxA.x0 && a[0] < boxA.x1, J({ boxA, a, ring }));
+  }
 }
 
 // ---------- V2.20 madde 3: tolerans zinciri, çalışma sıcaklığı aralığı, dış ölçü ve montaj deliği kilitleri ----------
@@ -6113,6 +6644,273 @@ try {
       reqE: reqE.map((x) => x.text), reqH: reqH.map((x) => x.text), ch: (L67.changes || []).map((c) => [c.key, c.from, c.to]), rej: (L67.rejected || []).map((c) => [c.key, c.why]) }));
 } catch (e) {
   check('v220 madde 3: test bloğu istisnasız çalışır', false, String(e?.stack || e));
+}
+
+// ---------- V2.21 teknik resim: denetim, kutu, etiket, yerleşim ----------
+try {
+  const J = (v) => JSON.stringify(v);
+  const au = await import('../js/drawing-audit.js').catch(() => ({}));
+  const A = (svg) => (typeof au.auditSheet === 'function' ? au.auditSheet(svg) : { counts: { missingRoles: -1 }, metrics: {} });
+  const KEYS = ['balloonOnGeo', 'balloonInView', 'balloonOnText', 'balloonOnBalloon', 'leaderCross', 'leaderThrough', 'titleOnGeo',
+    'textOnText', 'outOfFrame', 'onTitleBlock', 'anchorOffGeo', 'alignment', 'missingRoles'];
+  // Denetim fikstürü (kâğıt mm): tek görünüş "top" (20 × 10 kutu, (115, 105)'te Ø2 delik) ve deliği gösteren H1 balonu
+  // (uç deliğin 0,6 mm dışında, halka (131, 105)'te, r 3,5). Her ihlal fikstüre tek başına eklenir; koordinatlar yalnız o
+  // ihlali doğuracak biçimde elle seçildi
+  const T = (x, y, str, { size = 2.469, bold = false } = {}) =>
+    `<text x="${x}" y="${y}" font-family="DejaVu Sans" font-size="${size}" font-weight="${bold ? 'bold' : 'normal'}" text-anchor="start">${str}</text>`;
+  const BAL = (label, [ax, ay], [cx, cy], view = 'top', r = 3.5) => {
+    const d = Math.hypot(cx - ax, cy - ay);
+    const ex = cx - ((cx - ax) / d) * r;
+    const ey = cy - ((cy - ay) / d) * r;
+    return `<g data-role="balloon" data-label="${label}" data-view="${view}">` +
+      `<line data-role="leader" x1="${ax}" y1="${ay}" x2="${ex}" y2="${ey}" stroke="#000" stroke-width="0.18"/>` +
+      `<circle cx="${ax}" cy="${ay}" r="0.45" fill="#000"/>` +
+      `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#fff" stroke="#000" stroke-width="0.18"/>` +
+      T(cx - 2.6, cy + 1.25, label, { size: 3.429, bold: true }) + '</g>';
+  };
+  const VIEW = (key, box, map, paths) => `<g data-role="geo" data-view="${key}" data-box="${box}" data-map="${map}">` +
+    paths.map((d) => `<path d="${d}" fill="none" stroke="#000" stroke-width="0.35"/>`).join('') + '</g>';
+  const fx = (extra = '') => '<svg xmlns="http://www.w3.org/2000/svg" width="420mm" height="297mm" viewBox="0 0 420 297">' +
+    VIEW('top', '100 100 120 110', '100 100 1 0 -10', ['M100 100H120V110H100Z', 'M116 105A1 1 0 1 0 114 105A1 1 0 1 0 116 105']) +
+    BAL('H1', [116.6, 105], [131, 105]) + extra + '</svg>';
+  const cases = {
+    balloonOnGeo: BAL('H2', [115, 103.4], [115, 96.5]), // halka dış çizgiye 3,5 mm, merkez kutu dışında
+    balloonInView: BAL('H2', [113.4, 105], [106, 105]), // merkez kutu içinde, çizgilere ≥ 5 mm
+    balloonOnText: T(140, 120, 'NOT') + BAL('H2', [116.51, 105.53], [142, 114.5]), // halka notun üst kenarına 0,3 mm biner
+    balloonOnBalloon: BAL('H2', [116.46, 105.66], [131, 112.2]), // merkezler arası 7,2 < D + 0,5 (halkalar binmez, yakın)
+    leaderCross: BAL('H2', [104, 110.6], [118, 125]) + BAL('H3', [112, 110.6], [100, 125]), // X biçiminde kesişen iki öncü
+    leaderThrough: T(100, 125, 'NOT') + BAL('H2', [104, 110.6], [104, 135]), // dikey öncü notun içinden geçer
+    titleOnGeo: `<g data-role="title" data-view="top">${T(101, 104, 'ÜST', { size: 4.801, bold: true })}</g>`, // üst kenara biner
+    textOnText: T(60, 60, 'AAA') + T(61, 60, 'BBB'),
+    outOfFrame: T(415, 150, 'X'),
+    onTitleBlock: '<g class="title-block" data-role="tb"><rect x="230" y="251" width="180" height="36" fill="none" stroke="#000" stroke-width="0.7"/></g>' +
+      T(300, 270, 'NOT'),
+    anchorOffGeo: BAL('H2', [105, 95], [105, 85]), // uç üst kenardan 5 mm uzakta
+    alignment: VIEW('front', '100.2 70 120.2 80', '100.2 70 1 0 -10', ['M100.2 70H120.2V80H100.2Z']), // ox − s·u0: 100,2 ≠ 100
+  };
+  const c0 = A(fx());
+  check('v221 denetim 1: temiz fikstürde bütün sayılar 0, bir balon', KEYS.every((k) => c0.counts?.[k] === 0) && c0.metrics?.balloons === 1,
+    J({ counts: c0.counts, issues: c0.issues?.slice(0, 5) }));
+  const bad2 = [];
+  for (const [k, extra] of Object.entries(cases)) {
+    const r = A(fx(extra));
+    if (!(r.counts?.[k] === 1 && KEYS.every((q) => q === k || r.counts?.[q] === 0))) bad2.push(`${k}: ${J(r.counts)} ${J(r.issues?.slice(0, 3))}`);
+  }
+  const rm = A('<svg xmlns="http://www.w3.org/2000/svg" width="420mm" height="297mm" viewBox="0 0 420 297"><path d="M10 10L50 10" stroke="#000"/></svg>');
+  if (!(rm.counts?.missingRoles === 1 && KEYS.every((q) => q === 'missingRoles' || rm.counts?.[q] === 0))) bad2.push(`missingRoles: ${J(rm.counts)}`);
+  check('v221 denetim 2: her ihlal tek başına sayılır (o alan 1, ötekiler 0): şekle ve görünüşe binen balon, yazıya ve balona binen balon, kesişen ve yazıdan geçen öncü, geometriye binen başlık, yazıya binen yazı, çerçeve dışı, antete binen yazı, geometriden uzak uç, hiza, rolsüz pafta',
+    bad2.length === 0, bad2.join(' | '));
+  check('v221 denetim 3: öncü ölçütleri: toplam ve en uzun öncü 10,9 mm (uçtan halka kenarına)',
+    Math.abs(c0.metrics?.leaderTotal - 10.9) < 0.01 && Math.abs(c0.metrics?.leaderMax - 10.9) < 0.01, J(c0.metrics));
+
+  // Eğrileri kapsayan kutu ve yol örnekleri: görünüş kutusu uç noktalardan değil eğri tepelerinden bulunur
+  const dw = await import('../js/drawing.js').catch(() => ({}));
+  const box = (d) => (typeof dw.pathBox === 'function' ? dw.pathBox(d) : null);
+  const near = (b, e) => !!b && ['x0', 'y0', 'x1', 'y1'].every((k) => Math.abs(b[k] - e[k]) <= 0.05);
+  check('v221 kutu 1: pathBox yay tepesini katar (M0 0 A5 5 0 0 1 10 0 → y0 −5)', near(box('M0 0A5 5 0 0 1 10 0'), { x0: 0, y0: -5, x1: 10, y1: 0 }), J(box('M0 0A5 5 0 0 1 10 0')));
+  check('v221 kutu 2: pathBox kübik eğri tepesini katar (M0 0 C0 10 10 10 10 0 → y1 7,5)', near(box('M0 0C0 10 10 10 10 0'), { x0: 0, y0: 0, x1: 10, y1: 7.5 }), J(box('M0 0C0 10 10 10 10 0')));
+  check('v221 kutu 3: pathBox ikinci derece eğri (y1 5) ve doğrular (H, V, Z)',
+    near(box('M0 0Q5 10 10 0'), { x0: 0, y0: 0, x1: 10, y1: 5 }) && near(box('M1 2L3 -4H7V9Z'), { x0: 1, y0: -4, x1: 7, y1: 9 }),
+    J([box('M0 0Q5 10 10 0'), box('M1 2L3 -4H7V9Z')]));
+  // Göreli komutlar ve S yansıması: m10 10 h5 v5 → (10…15, 10…15); M0 0 C0 10 5 10 5 5 S10 0 10 0: ikinci eğrinin ilk denetim
+  // noktası (5, 0) yansımasıdır, eğri y 0…7,5 içinde kalır (S yansımasız okunsa (5,5)–(10,0) arası tepe y ≈ 4 olurdu, x1 aynı)
+  check('v221 kutu 3b: pathBox göreli komutları (m, h, v, l) ve S yansımasını işler',
+    near(box('m10 10h5v5h-5z'), { x0: 10, y0: 10, x1: 15, y1: 15 }) && near(box('M2 3l4 -2'), { x0: 2, y0: 1, x1: 6, y1: 3 }) &&
+    near(box('M0 0C0 -10 10 -10 10 0s10 10 10 0'), { x0: 0, y0: -7.5, x1: 20, y1: 7.5 }),
+    J([box('m10 10h5v5h-5z'), box('M2 3l4 -2'), box('M0 0C0 -10 10 -10 10 0s10 10 10 0')]));
+  const smp = (d, st) => (typeof dw.pathSamples === 'function' ? dw.pathSamples(d, st) : null);
+  const sL = smp('M0 0L10 0', 0.5);
+  const sA = smp('M0 0A5 5 0 0 1 10 0', 0.5);
+  const gapsOk = (pts) => pts.every((p, i) => !i || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) <= 0.5 + 1e-9);
+  check('v221 kutu 4: pathSamples doğruyu adım aralıkla (21 nokta, uçlar dahil), yayı çember üzerinde ≤ 0,5 aralıkla örnekler',
+    Array.isArray(sL) && sL.length === 21 && sL[0][0] === 0 && sL[0][1] === 0 && Math.abs(sL[20][0] - 10) < 1e-9 && Math.abs(sL[20][1]) < 1e-9 &&
+    Array.isArray(sA) && sA.length > 2 && sA.every(([x, y]) => Math.abs(Math.hypot(x - 5, y) - 5) < 1e-6) && gapsOk(sA) &&
+    Math.abs(Math.min(...sA.map((p) => p[1])) + 5) < 0.05,
+    J({ nL: sL?.length, nA: sA?.length, minY: sA && Math.min(...sA.map((p) => p[1])) }));
+
+  // Balon yerleştirme (dış etiketleme): yuvalar kutunun dışında satır ve sütunlarda, eşleme en küçük toplam öncü boyuyla
+  // (Macar algoritması), kuralı bozan eşleşme yasaklanıp yeniden çözülür. Denetimler kodun kendi işlevlerinden bağımsızdır
+  const lb = await import('../js/drawing-label.js').catch(() => ({}));
+  const hasLb = ['makeSlots', 'anchorOf', 'assign', 'segmentsCross', 'placeLabels'].every((k) => typeof lb[k] === 'function');
+  const mulberry32 = (a) => () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const orient = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const xing = (a, b) => { // iki öncü [x1, y1, x2, y2] gerçekten kesişiyor mu (uçta değme sayılmaz)
+    const [p, q, r, s] = [[a[0], a[1]], [a[2], a[3]], [b[0], b[1]], [b[2], b[3]]];
+    const d1 = orient(r, s, p); const d2 = orient(r, s, q); const d3 = orient(p, q, r); const d4 = orient(p, q, s);
+    return d1 * d2 < -1e-12 && d3 * d4 < -1e-12;
+  };
+  const crossings = (L) => {
+    let n = 0;
+    for (let i = 0; i < L.length; i++) for (let k = i + 1; k < L.length; k++) if (xing(L[i], L[k])) n++;
+    return n;
+  };
+  const SIDES4 = ['top', 'right', 'bottom', 'left'];
+  check('v221 etiket 1: assign Macar algoritmasıyla en küçük toplamı bulur ([[4,1,3,9],[2,0,5,9],[3,2,2,9]] → [1,0,2], toplam 5)',
+    hasLb && J(lb.assign([[4, 1, 3, 9], [2, 0, 5, 9], [3, 2, 2, 9]])) === '[1,0,2]', hasLb ? J(lb.assign([[4, 1, 3, 9], [2, 0, 5, 9], [3, 2, 2, 9]])) : 'modül yok');
+  {
+    const rnd = mulberry32(7);
+    let worse = 0; let invalid = 0; let unpl = 0; let crossed = 0; const bad = [];
+    for (let c = 0; c < 200 && hasLb; c++) {
+      const n = 3 + Math.floor(rnd() * 14);
+      const fs = Array.from({ length: n }, (_, i) => ({ id: `F${i}`, x: 2 + rnd() * 56, y: 2 + rnd() * 36, shape: { kind: 'circle', r: 0.5 + rnd() * 1.5 }, body: 'void' }));
+      const slots = lb.makeSlots({ x0: 0, y0: 0, x1: 60, y1: 40 }, SIDES4, { D: 7 });
+      const cost = fs.map((f) => slots.map((s) => Math.hypot(s.x - f.x, s.y - f.y)));
+      const a = lb.assign(cost);
+      if (a.length !== n || new Set(a).size !== n || a.some((j) => !(j >= 0 && j < slots.length))) invalid++;
+      const used = new Set();
+      let greedy = 0;
+      for (let i = 0; i < n; i++) {
+        let best = -1;
+        for (let j = 0; j < slots.length; j++) if (!used.has(j) && (best < 0 || cost[i][j] < cost[i][best])) best = j;
+        used.add(best);
+        greedy += cost[i][best];
+      }
+      if (a.reduce((s, j, i) => s + (cost[i][j] ?? Infinity), 0) > greedy + 1e-9) worse++;
+      const r = lb.placeLabels(fs, slots, { D: 7 });
+      if (r.unplaced.length || r.placed.length !== n) unpl++;
+      const k = crossings(r.placed.map((p) => p.leader));
+      crossed += k;
+      if ((r.unplaced.length || k) && bad.length < 3) bad.push({ c, n, unplaced: r.unplaced, k });
+    }
+    check('v221 etiket 2: 200 rastgele örnekte (60 × 40 kutu, 3–16 öğe, D 7) Macar eşlemesi açgözlüden kötü değil, her öğe yerleşir, öncüler kesişmez',
+      hasLb && !worse && !invalid && !unpl && !crossed, J({ worse, invalid, unpl, crossed, bad }));
+  }
+  {
+    const A3 = (f, t) => (hasLb ? lb.anchorOf(f, t) : [NaN, NaN]);
+    const eq = (p, q) => Math.abs(p[0] - q[0]) <= 1e-9 && Math.abs(p[1] - q[1]) <= 1e-9;
+    const cv = A3({ x: 0, y: 0, shape: { kind: 'circle', r: 2 }, body: 'void' }, [10, 0]);
+    const cs = A3({ x: 0, y: 0, shape: { kind: 'circle', r: 2 }, body: 'solid' }, [10, 0]);
+    const rv = A3({ x: 0, y: 0, shape: { kind: 'rect', hw: 3, hh: 1 }, body: 'void' }, [0, 10]);
+    check('v221 etiket 3: anchorOf uç noktayı dış sınırdan 0,6 mm malzemeye kaydırır (boşlukta dışarı, dolu öğede içeri)',
+      eq(cv, [2.6, 0]) && eq(cs, [1.4, 0]) && eq(rv, [0, 1.6]), J({ cv, cs, rv }));
+    // Açık kenarlı öğe (duvar üstüne açılan çentik, kenara açık kesim): yuvaya bakan kenar açıksa orada malzeme yok; uç öğe–balon
+    // doğrusu üstünde karşı (kapalı) kenarın 0,6 mm ötesine alınır, öncü açıklıktan girer
+    const fN = { x: 50, y: 40, shape: { kind: 'rect', hw: 4, hh: 3 }, body: 'void', open: ['top'] };
+    const nr = (p, q) => Math.abs(p[0] - q[0]) <= 1e-6 && Math.abs(p[1] - q[1]) <= 1e-6;
+    const up = A3(fN, [50, 20]);
+    const dn = A3(fN, [50, 60]);
+    const rt = A3(fN, [80, 40]);
+    const dg = A3(fN, [60, 20]);
+    const shut = A3({ ...fN, open: [] }, [50, 20]);
+    const col = Math.abs((dg[0] - 50) * (20 - 40) - (dg[1] - 40) * (60 - 50));
+    check('v221 etiket 3b: açık kenarlı öğede (çentik) yuvaya bakan kenar açıksa uç karşı kapalı kenarın 0,6 mm ötesinde, öğe–balon doğrusu üstünde; kapalı kenara bakan uç değişmez',
+      nr(up, [50, 43.6]) && nr(dn, [50, 43.6]) && nr(rt, [54.6, 40]) && nr(shut, [50, 36.4]) && dg[1] > 43 && col < 1e-6, J({ up, dn, rt, dg, shut }));
+  }
+  {
+    const fs = [0, 1].map((i) => ({ id: `S${i}`, x: 30, y: 20, shape: { kind: 'circle', r: 1 }, body: 'void' }));
+    const r = hasLb ? lb.placeLabels(fs, lb.makeSlots({ x0: 0, y0: 0, x1: 60, y1: 40 }, SIDES4, { D: 7 }), { D: 7 }) : { placed: [], unplaced: [] };
+    const [p, q] = r.placed;
+    check('v221 etiket 4: aynı noktadaki iki öğe iki ayrı yuvaya gider, halka merkezleri arası ≥ D',
+      r.placed.length === 2 && Math.hypot(p.slot.x - q.slot.x, p.slot.y - q.slot.y) >= 7 - 1e-9, J(r.placed.map((x) => x.slot)));
+  }
+  {
+    const rnd = mulberry32(7);
+    const fs = Array.from({ length: 40 }, (_, i) => ({ id: `G${i}`, x: rnd() * 20, y: rnd() * 20, shape: { kind: 'circle', r: 0.5 }, body: 'void' }));
+    const t0 = performance.now();
+    const r = hasLb ? lb.placeLabels(fs, lb.makeSlots({ x0: 0, y0: 0, x1: 20, y1: 20 }, SIDES4, { D: 7, rows: 2 }), { D: 7 }) : { placed: [], unplaced: [] };
+    const ms = performance.now() - t0;
+    const ids = new Set([...r.placed.map((p) => p.id), ...r.unplaced]);
+    check('v221 etiket 5: kalabalık kutuda (20 × 20, 40 öğe, iki sıra) her öğe ya yerleşir ya kalır, 1 s içinde, yerleşenlerin öncüleri kesişmez',
+      hasLb && r.placed.length + r.unplaced.length === 40 && ids.size === 40 && ms < 1000 && crossings(r.placed.map((p) => p.leader)) === 0,
+      J({ placed: r.placed.length, unplaced: r.unplaced.length, ms: Math.round(ms) }));
+  }
+  {
+    const box6 = { x0: 0, y0: 0, x1: 60, y1: 40 };
+    const slots = hasLb ? lb.makeSlots(box6, SIDES4, { D: 7 }) : [];
+    const top = slots.filter((s) => s.side === 'top');
+    const ob = top.length ? { kind: 'rect', x0: Math.min(...top.map((s) => s.x)) - 4, y0: -13, x1: Math.max(...top.map((s) => s.x)) + 4, y1: -4 } : null;
+    const fs = Array.from({ length: 8 }, (_, i) => ({ id: `T${i}`, x: 4 + i * 7, y: 3, shape: { kind: 'circle', r: 1 }, body: 'void' }));
+    const r = hasLb ? lb.placeLabels(fs, slots, { D: 7, obstacles: ob ? [ob] : [] }) : { placed: [], unplaced: [] };
+    const ringHit = r.placed.filter((p) => Math.hypot(Math.max(ob.x0 - p.slot.x, 0, p.slot.x - ob.x1), Math.max(ob.y0 - p.slot.y, 0, p.slot.y - ob.y1)) < 3.5);
+    const inside = (x, y) => x > ob.x0 + 1e-6 && x < ob.x1 - 1e-6 && y > ob.y0 + 1e-6 && y < ob.y1 - 1e-6;
+    const leaderHit = r.placed.filter(({ leader: L }) => Array.from({ length: 201 }, (_, k) => k / 200).some((t) => inside(L[0] + t * (L[2] - L[0]), L[1] + t * (L[3] - L[1]))));
+    check('v221 etiket 6: üst yuvaları örten engel varken hiçbir halka engele değmez, hiçbir öncü engeli kesmez',
+      hasLb && !!ob && r.placed.length + r.unplaced.length === 8 && r.placed.length > 0 && !ringHit.length && !leaderHit.length,
+      J({ placed: r.placed.length, unplaced: r.unplaced, ringHit: ringHit.map((p) => p.id), leaderHit: leaderHit.map((p) => p.id) }));
+  }
+  {
+    const S = hasLb ? lb.makeSlots({ x0: 0, y0: 0, x1: 40, y1: 20 }, SIDES4, { D: 7 }) : [];
+    const topRow = S.filter((s) => s.side === 'top').sort((a, b) => a.x - b.x);
+    const left = S.filter((s) => s.side === 'left');
+    let minGap = Infinity;
+    for (let i = 0; i < S.length; i++) for (let k = i + 1; k < S.length; k++) minGap = Math.min(minGap, Math.hypot(S[i].x - S[k].x, S[i].y - S[k].y));
+    check('v221 etiket 7: makeSlots: üst satır y −8,5, sol sütun x −8,5, satırda aralık 8,5, üst satırda x < 0 olan 3 yuva, yuvalar arası ≥ D',
+      topRow.length > 1 && topRow.every((s) => Math.abs(s.y + 8.5) < 1e-9) && left.length > 0 && left.every((s) => Math.abs(s.x + 8.5) < 1e-9) &&
+      topRow.every((s, i) => !i || Math.abs(s.x - topRow[i - 1].x - 8.5) < 1e-9) && topRow.filter((s) => s.x < 0).length === 3 && minGap >= 7 - 1e-9,
+      J({ top: topRow.map((s) => s.x), left: left.map((s) => s.y), minGap }));
+  }
+
+  // Birinci açı yerleşimi: satır 1 SAĞ, ÖN, SOL, ARKA; ÜST ÖN'ün altında; kapakta ALT, ÖN, ÜST sütunu. Boşluk = karşılıklı
+  // bantlar + 4; başlık bandı 7,5 (taşınan görünüşte 11). Sığmayan yükselti ok yöntemiyle ÜST'ün sağına taşınır
+  const ly = await import('../js/drawing-layout.js').catch(() => ({}));
+  const LS = (o) => (typeof ly.layoutSheet === 'function' ? ly.layoutSheet(o) : undefined);
+  const VB = { front: { x0: 0, y0: -20, x1: 60, y1: 0 }, right: { x0: 0, y0: -20, x1: 40, y1: 0 }, left: { x0: -40, y0: -20, x1: 0, y1: 0 },
+    back: { x0: -60, y0: -20, x1: 0, y1: 0 }, top: { x0: 0, y0: -40, x1: 60, y1: 0 } };
+  const LIDB = { bottom: { x0: 0, y0: 0, x1: 60, y1: 40 }, front: { x0: 0, y0: -5, x1: 60, y1: 0 }, top: { x0: 0, y0: -40, x1: 60, y1: 0 } };
+  const VW = (keys, boxes = VB) => keys.map((key) => ({ key, box: boxes[key], bands: { top: 10, right: 10, bottom: 10, left: 10 } }));
+  const paperOf = (lay, views) => Object.fromEntries(views.map((v) => {
+    const p = lay.pos[v.key];
+    return [v.key, { x0: p.ox, y0: p.oy, x1: p.ox + lay.s * (v.box.x1 - v.box.x0), y1: p.oy + lay.s * (v.box.y1 - v.box.y0) }];
+  }));
+  const colK = (lay, views, k) => lay.pos[k].ox - lay.s * views.find((v) => v.key === k).box.x0; // ox − s·box.x0
+  const rowK = (lay, views, k) => lay.pos[k].oy - lay.s * views.find((v) => v.key === k).box.y0; // oy − s·box.y0
+  {
+    const v = VW(['front', 'right', 'left', 'back', 'top']);
+    const l = LS({ part: 'base', views: v, region: { x0: 0, y0: 0, x1: 300, y1: 200 } });
+    const p = l && paperOf(l, v);
+    check('v221 yerleşim 1: beş görünüş 300 × 200 bölgeye 1:1 sığar; satır SAĞ, ÖN, SOL, ARKA, aralar 24 (bant 10 + 4 + bant 10); ÜST ÖN\'den 31,5 aşağıda (bant 10 + 4 + bant 10 + başlık 7,5); bantlarıyla bölgede',
+      !!l && l.s === 1 && l.moved.length === 0 && p.right.x1 + 24 <= p.front.x0 + 1e-9 && p.left.x0 >= p.front.x1 + 24 - 1e-9 &&
+      p.back.x0 >= p.left.x1 + 24 - 1e-9 && p.top.y0 >= p.front.y1 + 31.5 - 1e-9 &&
+      Object.values(p).every((b) => b.x0 >= 10 - 1e-9 && b.y0 >= 17.5 - 1e-9 && b.x1 <= 290 + 1e-9 && b.y1 <= 190 + 1e-9),
+      J({ s: l?.s, moved: l?.moved, p }));
+  }
+  {
+    const v = VW(['front', 'right', 'left', 'back', 'top'], { ...VB, right: { x0: 0, y0: -22, x1: 40, y1: 0 } });
+    const l = LS({ part: 'base', views: v, region: { x0: 0, y0: 0, x1: 300, y1: 200 } });
+    check('v221 yerleşim 2: farklı yükseklikte yükseltiler de hizalı: satırda oy − s·y0 (taban çizgisi) ve ÖN–ÜST için ox − s·x0 eşit',
+      !!l && !l.moved.length && ['right', 'left', 'back'].every((k) => Math.abs(rowK(l, v, k) - rowK(l, v, 'front')) < 1e-9) &&
+      Math.abs(colK(l, v, 'top') - colK(l, v, 'front')) < 1e-9, J(l));
+  }
+  {
+    const v = VW(['front', 'right', 'left', 'back', 'top']);
+    const l = LS({ part: 'base', views: v, region: { x0: 0, y0: 0, x1: 240, y1: 400 } });
+    check('v221 yerleşim 3: dar bölgede (240 genişlik) ölçek 1:1 kalır, ARKA ok yöntemiyle taşınır ve A harfini alır',
+      !!l && l.s === 1 && J(l.moved) === '["back"]' && l.letters?.back === 'A', J(l && { s: l.s, moved: l.moved, letters: l.letters }));
+  }
+  {
+    const v = VW(['front', 'top']);
+    const l = LS({ part: 'base', views: v, region: { x0: 0, y0: 0, x1: 70, y1: 100 } });
+    check('v221 yerleşim 4: sığmayınca ölçek küçülür (70 × 100 bölge → 1:2)', !!l && l.s === 0.5, J(l));
+  }
+  {
+    const v = VW(['bottom', 'front', 'top'], LIDB);
+    const l = LS({ part: 'lid', views: v, region: { x0: 0, y0: 0, x1: 300, y1: 300 } });
+    const p = l && paperOf(l, v);
+    check('v221 yerleşim 5: kapak sütunu yukarıdan aşağıya ALT, ÖN, ÜST; üçünde ox − s·x0 eşit; 300 × 300 bölgede 2:1',
+      !!l && l.s === 2 && p.bottom.y1 < p.front.y0 && p.front.y1 < p.top.y0 &&
+      ['front', 'top'].every((k) => Math.abs(colK(l, v, k) - colK(l, v, 'bottom')) < 1e-9), J({ s: l?.s, p }));
+  }
+  {
+    const v = VW(['front', 'top', 'right']);
+    const notch = { x0: 150, y0: 100 };
+    const l = LS({ part: 'base', views: v, region: { x0: 0, y0: 0, x1: 300, y1: 200, notch } });
+    const p = l && paperOf(l, v);
+    const intr = p ? Object.entries(p).filter(([, b]) => b.x1 + 10 > notch.x0 + 1e-9 && b.y1 + 10 > notch.y0 + 1e-9).map(([k]) => k) : [];
+    check('v221 yerleşim 6: çentik (antet köşesi) bantlı kutulara kapalı: çentik yoksayılsa 2:1 sığardı, çentikle 1:1 seçilir ve hiçbir görünüş çentiğe girmez',
+      !!l && l.s === 1 && !intr.length, J({ s: l?.s, intr, p }));
+  }
+  {
+    const v = VW(['front', 'top'], { front: { x0: 0, y0: -20, x1: 5000, y1: 0 }, top: { x0: 0, y0: -40, x1: 5000, y1: 0 } });
+    check('v221 yerleşim 7: en küçük ölçekte bile sığmayan görünüşlerde layoutSheet null döner',
+      LS({ part: 'base', views: v, region: { x0: 0, y0: 0, x1: 300, y1: 200 } }) === null, 'işlev yok ya da null dönmedi');
+  }
+} catch (e) {
+  check('v221: test bloğu istisnasız çalışır', false, String(e?.stack || e));
 }
 
 // ---------- Sonuç ----------
